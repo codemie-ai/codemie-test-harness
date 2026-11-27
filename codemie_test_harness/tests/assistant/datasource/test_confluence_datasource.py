@@ -14,10 +14,19 @@
 
 """Tests for Confluence datasource operations - Final version."""
 
+import logging
 import os
+from dataclasses import dataclass
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import (
+    assert_that,
+    contains_string,
+    equal_to,
+    greater_than,
+    is_not,
+    none,
+)
 from requests import HTTPError
 
 from codemie_sdk.models.datasource import DataSourceStatus
@@ -29,6 +38,19 @@ from codemie_test_harness.tests.test_data.pm_tools_test_data import (
     CONFLUENCE_CLOUD_TOOL_PROMPT,
     RESPONSE_FOR_CONFLUENCE_CLOUD_TOOL,
 )
+from codemie_test_harness.tests.test_data.confluence_metadata_search_test_data import (
+    KB_SEARCH_SYSTEM_PROMPT,
+    LONG_PAGE_MIN_TOTAL_PARTS,
+    SearchPageSpec,
+    coverage_entry,
+    coverage_total_pattern,
+    filler_page_spec,
+    kb_query,
+    long_page_spec,
+    page_ids_cql,
+    short_page_spec,
+)
+from codemie_test_harness.tests.utils.confluence_utils import ConfluenceUtils
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -36,6 +58,8 @@ from codemie_test_harness.tests.utils.base_utils import (
     assert_tool_triggered,
 )
 from codemie_test_harness.tests.enums.tools import Default
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(scope="function")
@@ -209,3 +233,290 @@ def test_confluence_datasource_context_menu_reindex_without_setting_id(
     )
 
     assert_that(updated_datasource.status, equal_to(DataSourceStatus.COMPLETED))
+
+
+@dataclass
+class SearchPage:
+    id: str
+    url: str
+    spec: SearchPageSpec
+
+
+@dataclass
+class MetadataSearchPages:
+    short: SearchPage
+    long: SearchPage
+    filler: SearchPage
+
+
+@pytest.fixture(scope="module")
+def confluence_server_utils():
+    return ConfluenceUtils(is_cloud=False)
+
+
+@pytest.fixture(scope="module")
+def metadata_search_pages(confluence_server_utils):
+    """Fresh short, long and filler Confluence Server pages with labels; deleted by id at teardown."""
+    created = []
+
+    def _create(spec: SearchPageSpec) -> SearchPage:
+        page_id = confluence_server_utils.create_page(spec.title, spec.body)
+        created.append(page_id)
+        if spec.label_tokens:
+            confluence_server_utils.add_labels(page_id, spec.label_tokens)
+        return SearchPage(
+            id=page_id,
+            url=confluence_server_utils.get_page_web_url(page_id),
+            spec=spec,
+        )
+
+    try:
+        yield MetadataSearchPages(
+            short=_create(short_page_spec()),
+            long=_create(long_page_spec()),
+            filler=_create(filler_page_spec()),
+        )
+    finally:
+        for page_id in created:
+            confluence_server_utils.delete_confluence_page(page_id)
+
+
+@pytest.fixture(scope="module")
+def metadata_search_integration(integration_utils):
+    integration = integration_utils.create_integration(
+        credential_type=CredentialTypes.CONFLUENCE,
+        credential_values=CredentialsManager.confluence_credentials(),
+    )
+    yield integration
+    if integration:
+        integration_utils.delete_integration(integration)
+
+
+@pytest.fixture(scope="module")
+def metadata_search_datasource(
+    datasource_utils,
+    confluence_server_utils,
+    metadata_search_integration,
+    metadata_search_pages,
+):
+    """Confluence datasource over exactly the short, long and filler pages; indexing COMPLETED."""
+    pages = metadata_search_pages
+    datasource = datasource_utils.create_confluence_datasource(
+        setting_id=metadata_search_integration.id,
+        cql=page_ids_cql(
+            confluence_server_utils.space_key,
+            [pages.short.id, pages.long.id, pages.filler.id],
+        ),
+    )
+    yield datasource
+    if datasource:
+        datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture
+def reindex_datasource(
+    datasource_utils,
+    confluence_server_utils,
+    metadata_search_integration,
+    metadata_search_pages,
+):
+    """Confluence datasource over the short and filler pages, owned by one test; indexing COMPLETED."""
+    pages = metadata_search_pages
+    datasource = datasource_utils.create_confluence_datasource(
+        setting_id=metadata_search_integration.id,
+        cql=page_ids_cql(
+            confluence_server_utils.space_key, [pages.short.id, pages.filler.id]
+        ),
+    )
+    yield datasource
+    if datasource:
+        datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture
+def kb_conversation(conversation_utils):
+    """Factory ``(assistant) -> conversation id``; every conversation is deleted at teardown."""
+    created = []
+
+    def _create(kb_assistant) -> str:
+        conversation_id = conversation_utils.create_conversation(
+            initial_assistant_id=kb_assistant.id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation '{conversation_id}': {e}")
+
+
+def search_kb_output(
+    assistant_utils, conversation_utils, kb_assistant, conversation_id, query
+) -> str:
+    """Send the query in the conversation, check search_kb ran, return its saved tool output."""
+    _, triggered_tools = assistant_utils.ask_assistant(
+        kb_assistant,
+        query,
+        minimal_response=False,
+        conversation_id=conversation_id,
+        add_request_uuid=False,
+    )
+    assert_tool_triggered(Default.SEARCH_KB, triggered_tools)
+    history = conversation_utils.get_conversation_by_id(conversation_id).history
+    return "\n".join(
+        thought.message or ""
+        for item in history
+        for thought in item.thoughts or []
+        if Default.SEARCH_KB in (thought.author_name or "").lower()
+    )
+
+
+@pytest.mark.parametrize(
+    "token_of",
+    [
+        pytest.param(lambda spec: spec.title_token, id="title"),
+        pytest.param(lambda spec: spec.label_tokens[0], id="label"),
+        # Regression only: the header text also reaches the chunk body through window joining.
+        pytest.param(lambda spec: spec.header_token, id="section header"),
+    ],
+)
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
+    assistant,
+    assistant_utils,
+    conversation_utils,
+    kb_context,
+    kb_conversation,
+    metadata_search_datasource,
+    metadata_search_pages,
+    token_of,
+):
+    # @case confluence-data-source-missed-search_TC_001
+    # Grounding: search_kb output Coverage line "**Coverage:** <source>: ..." (codemie
+    # search_kb.py:64, :305); source = base_url + _links.webui (langchain ConfluenceLoader).
+    target = metadata_search_pages.short
+    kb_assistant = assistant(
+        context=kb_context(metadata_search_datasource),
+        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
+    )
+
+    output = search_kb_output(
+        assistant_utils,
+        conversation_utils,
+        kb_assistant,
+        kb_conversation(kb_assistant),
+        kb_query(token_of(target.spec)),
+    )
+
+    assert_that(
+        output,
+        contains_string(coverage_entry(target.url)),
+        "The target page is among the documents search_kb returned",
+    )
+
+
+@pytest.mark.parametrize(
+    "token_of",
+    [
+        pytest.param(lambda spec: spec.title_token, id="title"),
+        pytest.param(lambda spec: spec.label_tokens[0], id="label"),
+    ],
+)
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_words(
+    assistant,
+    assistant_utils,
+    conversation_utils,
+    kb_context,
+    kb_conversation,
+    metadata_search_datasource,
+    metadata_search_pages,
+    token_of,
+):
+    # @case confluence-data-source-missed-search_TC_001
+    # Grounding: Coverage line "<count> of <total> parts included" (codemie search_kb.py:305).
+    target = metadata_search_pages.long
+    kb_assistant = assistant(
+        context=kb_context(metadata_search_datasource),
+        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
+    )
+
+    output = search_kb_output(
+        assistant_utils,
+        conversation_utils,
+        kb_assistant,
+        kb_conversation(kb_assistant),
+        kb_query(token_of(target.spec)),
+    )
+
+    coverage = coverage_total_pattern(target.url).search(output)
+    assert_that(
+        coverage,
+        is_not(none()),
+        f"The long page is among the documents search_kb returned, with a verified total. "
+        f"Output: {output[:2000]}",
+    )
+    assert_that(
+        int(coverage.group(2)),
+        greater_than(LONG_PAGE_MIN_TOTAL_PARTS),
+        "The long page is indexed as more than 20 parts",
+    )
+
+
+@pytest.mark.datasource
+@pytest.mark.confluence
+@pytest.mark.api
+def test_search_confluence_datasource_finds_page_by_label_and_title_after_full_reindex(
+    assistant,
+    assistant_utils,
+    conversation_utils,
+    datasource_utils,
+    kb_context,
+    kb_conversation,
+    reindex_datasource,
+    metadata_search_pages,
+):
+    # @case confluence-data-source-missed-search_TC_002
+    target = metadata_search_pages.short
+
+    reindexed = datasource_utils.update_confluence_datasource(
+        reindex_datasource.id, full_reindex=True, skip_reindex=False
+    )
+    assert_that(reindexed.status, equal_to(DataSourceStatus.COMPLETED))
+
+    kb_assistant = assistant(
+        context=kb_context(reindex_datasource),
+        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
+    )
+    label_output = search_kb_output(
+        assistant_utils,
+        conversation_utils,
+        kb_assistant,
+        kb_conversation(kb_assistant),
+        kb_query(target.spec.label_tokens[1]),
+    )
+    assert_that(
+        label_output,
+        contains_string(coverage_entry(target.url)),
+        "A label query finds the page after a full reindex",
+    )
+
+    title_output = search_kb_output(
+        assistant_utils,
+        conversation_utils,
+        kb_assistant,
+        kb_conversation(kb_assistant),
+        kb_query(target.spec.title_token),
+    )
+    assert_that(
+        title_output,
+        contains_string(coverage_entry(target.url)),
+        "A title query finds the page after a full reindex",
+    )

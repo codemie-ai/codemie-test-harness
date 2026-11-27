@@ -144,6 +144,27 @@ class ConfluenceUtils:
         response.raise_for_status()
         return response.json()["id"]
 
+    def add_labels(self, page_id: str, labels: list[str]) -> None:
+        """Add global labels to a page (``POST /rest/api/content/{id}/label``)."""
+        response = requests.post(
+            url=f"{self.confluence_url}{self.search_api_path}/{page_id}/label",
+            headers=self.headers,
+            auth=self.auth,
+            json=[{"prefix": "global", "name": label} for label in labels],
+            verify=True,
+            timeout=60,
+        )
+        response.raise_for_status()
+
+    def get_page_web_url(self, page_id: str) -> str:
+        """Web URL of a page as the CodeMie Confluence loader stores it in ``source``.
+
+        The loader builds it as ``base_url.strip("/") + page["_links"]["webui"]``, where
+        ``base_url`` is the integration URL (``CONFLUENCE_URL``).
+        """
+        response = self._get(f"{self.confluence_url}{self.search_api_path}/{page_id}")
+        return self.confluence_url.strip("/") + response.json()["_links"]["webui"]
+
     def _get(self, url: str, headers: Optional[dict] = None, **kwargs):
         """GET with this instance's auth; raises on an error status."""
         response = requests.get(
