@@ -163,6 +163,10 @@ def test_edit_assistant_tools_interactions(
     assistant_page.search_assistants(assistant.name)
     edit_page = assistant_page.click_assistant_edit(assistant.name)
 
+    # The assistant has no datasource, so the form disables every tool that needs
+    # one (Codebase, Git, Search Knowledge Base). Such a tool cannot be selected
+    # and is not saved; record it instead of clicking it.
+    disabled_tools = set()
     for section, content in TOOLKIT_TOOLS.items():
         if section == Section.AVAILABLE_TOOLS:
             edit_page.tools.select_section(section.value)
@@ -171,6 +175,9 @@ def test_edit_assistant_tools_interactions(
                     edit_page.tools.select_toolkit(section.value, label)
                 for tool in tools:
                     if tool in unavailable_tools:
+                        continue
+                    if edit_page.tools.is_tool_disabled(tool.value):
+                        disabled_tools.add(tool)
                         continue
                     edit_page.tools.select_tool(tool.value)
 
@@ -184,12 +191,18 @@ def test_edit_assistant_tools_interactions(
     if Section.AVAILABLE_TOOLS in TOOLKIT_TOOLS:
         content = TOOLKIT_TOOLS[Section.AVAILABLE_TOOLS]
         for toolkit, tools in content.items():
+            saved_tools = [
+                tool
+                for tool in tools
+                if tool not in unavailable_tools and tool not in disabled_tools
+            ]
+            # A toolkit whose tools were all disabled has nothing saved to show.
+            if not saved_tools:
+                continue
             toolkit_label = view_page.should_see_toolkit_visible_as_any(
                 toolkit_labels(toolkit)
             )
-            for tool in tools:
-                if tool in unavailable_tools:
-                    continue
+            for tool in saved_tools:
                 view_page.should_see_toolkit_contains(toolkit_label, tool.value)
 
 
