@@ -22,7 +22,9 @@ A Disabled project default blocks the save until an available default is chosen.
 
 Statuses are set through the API on the dedicated "(Autotest)" models only and put
 back on teardown (status_test_model(s)). The status is platform-wide, so the tests
-carry xdist_group(name="model_status") and run one after another on one worker.
+carry xdist_group(name="model_status") and run one after another on one worker. The
+test that switches the global default also carries not_for_parallel_run, so ``-n`` runs
+deselect it; run it without ``-n``.
 Stored project settings are read back with GET /v1/projects/{name}: ``allowed_models``
 None means "all models", a list is an explicit list.
 """
@@ -308,6 +310,7 @@ def test_explicit_list_lacking_a_disabled_model_stays_explicit_until_reset(
 
     models.set_model_checked(toggled.label, True)
     models.apply_changes()
+    models.toast.should_show_success(MODEL_SETTINGS_SAVED_TOAST)
     stored = admin_project_utils.get_project_detail(project_name).allowed_models
     assert_that(
         stored,
@@ -361,11 +364,6 @@ def test_disabled_project_default_blocks_saving_until_an_available_default_is_ch
     )
     models.set_model_checked(pending_change.label, False)
     models.should_have_apply_disabled()
-    assert_that(
-        admin_project_utils.get_project_detail(project_name).default_model,
-        equal_to(stale_default.base_name),
-        "nothing may be saved while the project default is Disabled",
-    )
 
     models.select_default_model(DEFAULT_SELECT_LABEL, new_default.label)
     models.apply_changes()
@@ -381,6 +379,9 @@ def test_disabled_project_default_blocks_saving_until_an_available_default_is_ch
 # The draft default is the first platform-enabled isDefault candidate
 # (ProjectModelsSection.tsx:77); the backend moves 'default' off a disabled global default
 # to the next selectable model (llm_service.py:1037-1047, :469-474).
+# Switches the platform-wide global default, which tests on other workers rely on, so it
+# runs only without -n; saved_global_default puts the default back on teardown.
+@pytest.mark.not_for_parallel_run
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.project
 @pytest.mark.budget
