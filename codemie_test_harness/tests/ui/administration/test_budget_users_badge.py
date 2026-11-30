@@ -32,16 +32,6 @@ from codemie_test_harness.tests.ui.pageobject.administration.user_management_pag
     UserManagementPage,
 )
 
-# The saved-filter defect: asserted only after the setup steps have passed, so a broken
-# Project selector or badge fails the test instead of reporting the known defect.
-SAVED_PROJECT_FILTER_DEFECT = pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="A Project filter saved on an earlier User Management visit is merged into "
-    "the users query on arrival via the budget Users badge, so the budget's assigned "
-    "user is filtered out; the list should be filtered by that budget only",
-)
-
 
 def _open_budget_row(page, budget_name: str) -> BudgetsManagementPage:
     budgets_page = BudgetsManagementPage(page).navigate_to()
@@ -148,7 +138,6 @@ def test_users_badge_arrival_is_not_narrowed_by_a_saved_project_filter(
     assign_budget_user,
     platform_user,
     project,
-    request,
 ):
     """AC-3: a Project filter chosen on an earlier visit to User Management (kept per user,
     filters.ts:114) must not narrow the arrival through the badge: the URL carries only
@@ -163,7 +152,6 @@ def test_users_badge_arrival_is_not_narrowed_by_a_saved_project_filter(
 
     budgets_page = _open_budget_row(page, manual_budget["name"])
     budgets_page.click_users_badge(manual_budget["name"])
-    request.applymarker(SAVED_PROJECT_FILTER_DEFECT)
 
     users_page = UserManagementPage(page)
     users_page.should_be_filtered_by_budget_only_in_url(manual_budget["budget_id"])
