@@ -237,6 +237,11 @@ def test_confluence_datasource_context_menu_reindex_without_setting_id(
     assert_that(updated_datasource.status, equal_to(DataSourceStatus.COMPLETED))
 
 
+# The metadata search tests share module-scoped pages and a datasource; one group keeps
+# them on one xdist worker under --dist=loadgroup, so the setup is built once.
+METADATA_SEARCH_GROUP = "confluence_metadata_search"
+
+
 @dataclass
 class SearchPage:
     id: str
@@ -366,6 +371,35 @@ def kb_conversation(conversation_utils):
             logger.warning(f"Failed to delete conversation '{conversation_id}': {e}")
 
 
+@pytest.fixture
+def kb_search(
+    assistant, assistant_utils, conversation_utils, kb_context, kb_conversation
+):
+    """Factory ``(datasource) -> search(query) -> search_kb output``.
+
+    Creates one KB-search assistant over the datasource; every ``search`` call asks it the
+    query in a new conversation.
+    """
+
+    def _for(datasource):
+        kb_assistant = assistant(
+            context=kb_context(datasource), system_prompt=KB_SEARCH_SYSTEM_PROMPT
+        )
+
+        def search(query: str) -> str:
+            return search_kb_output(
+                assistant_utils,
+                conversation_utils,
+                kb_assistant,
+                kb_conversation(kb_assistant),
+                query,
+            )
+
+        return search
+
+    return _for
+
+
 def search_kb_output(
     assistant_utils, conversation_utils, kb_assistant, conversation_id, query
 ) -> str:
@@ -423,7 +457,9 @@ METADATA_SEARCH_DEFECT = (
     [
         pytest.param(lambda spec: spec.title_token, id="title"),
         pytest.param(lambda spec: spec.label_tokens[0], id="label"),
-        # Regression only: the header text also reaches the chunk body through window joining.
+        # Strict xfail on the known defect, not a passing regression guard: XPASS fails the
+        # run once the product is fixed (the header text also reaches the chunk body through
+        # window joining, yet the page is still not returned).
         pytest.param(
             lambda spec: spec.header_token,
             id="section header",
@@ -433,15 +469,12 @@ METADATA_SEARCH_DEFECT = (
         ),
     ],
 )
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
 @pytest.mark.datasource
 @pytest.mark.confluence
 @pytest.mark.api
 def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
-    assistant,
-    assistant_utils,
-    conversation_utils,
-    kb_context,
-    kb_conversation,
+    kb_search,
     metadata_search_datasource,
     metadata_search_pages,
     token_of,
@@ -450,18 +483,9 @@ def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
     # Grounding: search_kb output Coverage line "**Coverage:** <source>: ..." (codemie
     # search_kb.py:64, :305); source = base_url + _links.webui (langchain ConfluenceLoader).
     target = metadata_search_pages.short
-    kb_assistant = assistant(
-        context=kb_context(metadata_search_datasource),
-        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
-    )
+    search = kb_search(metadata_search_datasource)
 
-    output = search_kb_output(
-        assistant_utils,
-        conversation_utils,
-        kb_assistant,
-        kb_conversation(kb_assistant),
-        kb_query(token_of(target.spec)),
-    )
+    output = search(kb_query(token_of(target.spec)))
 
     assert_target_page_returned(
         output,
@@ -490,15 +514,12 @@ def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
         ),
     ],
 )
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
 @pytest.mark.datasource
 @pytest.mark.confluence
 @pytest.mark.api
 def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_words(
-    assistant,
-    assistant_utils,
-    conversation_utils,
-    kb_context,
-    kb_conversation,
+    kb_search,
     metadata_search_datasource,
     metadata_search_pages,
     token_of,
@@ -506,18 +527,9 @@ def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_wor
     # @case confluence-data-source-missed-search_TC_001
     # Grounding: Coverage line "<count> of <total> parts included" (codemie search_kb.py:305).
     target = metadata_search_pages.long
-    kb_assistant = assistant(
-        context=kb_context(metadata_search_datasource),
-        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
-    )
+    search = kb_search(metadata_search_datasource)
 
-    output = search_kb_output(
-        assistant_utils,
-        conversation_utils,
-        kb_assistant,
-        kb_conversation(kb_assistant),
-        kb_query(token_of(target.spec)),
-    )
+    output = search(kb_query(token_of(target.spec)))
 
     coverage = coverage_total_pattern(target.url).search(output)
     assert_target_page_returned(
@@ -533,51 +545,47 @@ def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_wor
     )
 
 
+@pytest.mark.xdist_group(name=METADATA_SEARCH_GROUP)
 @pytest.mark.datasource
 @pytest.mark.confluence
 @pytest.mark.api
 def test_search_confluence_datasource_finds_page_by_label_and_title_after_full_reindex(
-    assistant,
-    assistant_utils,
-    conversation_utils,
     datasource_utils,
-    kb_context,
-    kb_conversation,
+    kb_search,
     reindex_datasource,
     metadata_search_pages,
 ):
     # @case confluence-data-source-missed-search_TC_002
     target = metadata_search_pages.short
+    update_date_before = datasource_utils.get_datasource(
+        reindex_datasource.id
+    ).update_date
 
-    reindexed = datasource_utils.update_confluence_datasource(
+    datasource_utils.update_confluence_datasource(
         reindex_datasource.id, full_reindex=True, skip_reindex=False
     )
+    # The datasource was COMPLETED before the update, so a COMPLETED status alone may be
+    # stale: wait for the update date to move, then for indexing to complete again.
+    datasource_utils.wait_for_update_date_change(
+        reindex_datasource.id, initial_update_date=update_date_before
+    )
+    reindexed = datasource_utils.wait_for_indexing(reindex_datasource.id)
     assert_that(reindexed.status, equal_to(DataSourceStatus.COMPLETED))
+    assert_that(
+        reindexed.update_date,
+        greater_than(update_date_before),
+        "The full reindex updated the datasource",
+    )
 
-    kb_assistant = assistant(
-        context=kb_context(reindex_datasource),
-        system_prompt=KB_SEARCH_SYSTEM_PROMPT,
-    )
-    label_output = search_kb_output(
-        assistant_utils,
-        conversation_utils,
-        kb_assistant,
-        kb_conversation(kb_assistant),
-        kb_query(target.spec.label_tokens[1]),
-    )
+    search = kb_search(reindex_datasource)
+    label_output = search(kb_query(target.spec.label_tokens[1]))
     assert_that(
         label_output,
         contains_string(coverage_entry(target.url)),
         "A label query finds the page after a full reindex",
     )
 
-    title_output = search_kb_output(
-        assistant_utils,
-        conversation_utils,
-        kb_assistant,
-        kb_conversation(kb_assistant),
-        kb_query(target.spec.title_token),
-    )
+    title_output = search(kb_query(target.spec.title_token))
     assert_that(
         title_output,
         contains_string(coverage_entry(target.url)),

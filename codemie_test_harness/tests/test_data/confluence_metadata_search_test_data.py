@@ -17,7 +17,7 @@
 The search_kb tool output starts with one Coverage line per returned source
 (codemie search_kb.py, ``COVERAGE_KEY`` and ``_coverage_line``):
 ``**Coverage:** <source>: <count> of <total> parts included``. A Confluence page's
-``source`` is its web URL (``ConfluenceUtils.get_page_web_url``).
+``source`` is its web URL (``ConfluenceUtils.page_web_url``).
 
 Title, label and header tokens are random words that no page body contains. The query adds
 extra words that only the filler page body carries, so the target page reaches the top 10
@@ -37,7 +37,8 @@ FILLER_MIN_PARTS = 3 * TOP_K
 # overlap by 1 (confluence_datasource_processor.py, join_markdown_chunks_by_window), so a page
 # of N short sections is indexed as about N / 2 parts.
 LONG_PAGE_SECTIONS = 70
-FILLER_PAGE_SECTIONS = 90
+# About 1.5 * FILLER_MIN_PARTS parts: a margin in case the window join changes.
+FILLER_PAGE_SECTIONS = 3 * FILLER_MIN_PARTS
 
 QUERY_EXTRA_WORDS = "quarterly plan document"
 COVERAGE_KEY = "**Coverage:** "
