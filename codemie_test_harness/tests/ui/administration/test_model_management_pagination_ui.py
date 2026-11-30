@@ -21,7 +21,7 @@ the ``status_test_model`` teardown and carries ``xdist_group(name="model_status"
 """
 
 import pytest
-from hamcrest import assert_that, greater_than
+from hamcrest import assert_that, empty, greater_than, is_not
 
 from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
     ModelsManagementPage,
@@ -183,6 +183,9 @@ def test_select_all_selects_only_the_current_page_and_a_page_change_clears_it(
         for model in page_slice(models, last_page, DEFAULT_PAGE_SIZE)
         if is_selectable(model)
     ]
+    assert_that(
+        selectable, is_not(empty()), "precondition: the last page has a selectable row"
+    )
     models_page = ModelsManagementPage(page)
     models_page.navigate_to()
     models_page.go_to_page(last_page)

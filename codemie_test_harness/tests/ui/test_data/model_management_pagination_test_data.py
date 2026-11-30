@@ -41,7 +41,9 @@ EMPTY_LIST_TEXT = "No data available"
 # Status the paged status-change test stages and applies.
 PAGED_STATUS_CHANGE = ModelStatus.DEPRECATED
 
-# Router type whose status is computed by the platform; such rows cannot be selected.
+# Router type whose row the page renders read-only, with no selection checkbox. The page
+# keys this on the switchyard type alone; rows of other router types (litellm_auto, for
+# one) keep their checkbox and status select.
 _COMPUTED_STATUS_ROUTER = "switchyard"
 
 
