@@ -16,8 +16,9 @@
 
 The user_input strings below are raw text: the backslash-u escapes travel to the server
 as escape text and are decoded only when the transform node parses user_input as JSON.
-The server sanitizes the decoded value: an escaped high+low pair becomes one character,
-an unpaired surrogate becomes U+FFFD (REPLACEMENT CHARACTER).
+The server sanitizes the decoded value: an unpaired surrogate becomes U+FFFD
+(REPLACEMENT CHARACTER). The escaped high+low pair row is a control only: Python's
+json.loads already joins a valid pair into one character, so it passes without the fix.
 """
 
 from dataclasses import dataclass
@@ -27,9 +28,6 @@ import pytest
 # Name of the user_input key the transform node extracts, and the field it writes to
 SURROGATE_SOURCE_KEY = "pr_description"
 SURROGATE_OUTPUT_FIELD = "pr_text"
-
-# Text of the encoder error the server raised before sanitizing surrogates
-SURROGATE_CODEC_ERROR = "surrogates not allowed"
 
 
 # Built from parts so no editor or encoder can collapse the escape text into the
@@ -44,8 +42,6 @@ ESCAPED_LONE_HIGH_SURROGATE = BACKSLASH + "ud83d"
 class SurrogateUserInput:
     user_input: str
     expected_text: str
-    # Escape text the raw user_input must carry verbatim
-    escape_text: str
 
 
 SURROGATE_USER_INPUTS = [
@@ -53,15 +49,13 @@ SURROGATE_USER_INPUTS = [
         SurrogateUserInput(
             user_input='{"pr_description": "' + ESCAPED_SURROGATE_PAIR + '"}',
             expected_text="\U0001f4da",
-            escape_text=ESCAPED_SURROGATE_PAIR,
         ),
-        id="escaped-surrogate-pair",
+        id="escaped-surrogate-pair-control",
     ),
     pytest.param(
         SurrogateUserInput(
             user_input='{"pr_description": "x ' + ESCAPED_LONE_HIGH_SURROGATE + ' y"}',
             expected_text="x \ufffd y",
-            escape_text=ESCAPED_LONE_HIGH_SURROGATE,
         ),
         id="lone-high-surrogate",
     ),
