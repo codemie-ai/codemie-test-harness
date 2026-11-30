@@ -73,6 +73,7 @@ from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
 )
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
+from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
 from codemie_test_harness.tests.utils.admin_project_budget_utils import (
     AdminProjectBudgetUtils,
 )
@@ -82,6 +83,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_fo
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
+    ADO_FIELD_REFERENCE_SKILL_NAME,
     FILES_PATH,
 )
 from codemie_test_harness.tests.utils.ado_seed import AdoSeed, SeedTestPlan
@@ -1207,41 +1209,50 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
 
 
 @pytest.fixture
-def manual_budget(maintainer_client, lite_llm_budget_utils):
-    """A manually created platform budget with no assigned users, owned by the maintainer.
+def manual_budgets(maintainer_client, lite_llm_budget_utils):
+    """The test's `ManualBudgets`: manual platform budgets created as the maintainer (only a
+    maintainer creates and deletes budgets) and the users assigned to them.
 
-    Yields the created budget (``budget_id``, ``name``, ...). Only a maintainer creates,
-    updates and deletes budgets, so the teardown deletes it as that maintainer when the
-    test has not (a 404 or 409 is expected then) and removes any LiteLLM leftover.
+    `manual_budget`, `assign_budget_user` and `manual_budget_factory` share it. The teardown
+    unassigns the users, deletes each budget in CodeMie when the test has not (a 404 or 409
+    is expected then) and removes any LiteLLM leftover, every step even when one fails.
     """
-    budget_utils = AdminBudgetUtils(maintainer_client)
-    budget = budget_utils.create_budget(
-        f"autotest-del-{secrets.token_hex(4)}", "platform"
-    )
-    yield budget
-    with contextlib.suppress(HTTPError):
-        budget_utils.delete_budget(budget["budget_id"])
-    lite_llm_budget_utils.delete_budget(budget["budget_id"])
+    budgets = ManualBudgets(AdminBudgetUtils(maintainer_client), lite_llm_budget_utils)
+    yield budgets
+    budgets.cleanup()
 
 
 @pytest.fixture
-def assign_budget_user(manual_budget, maintainer_client):
+def manual_budget(manual_budgets):
+    """A manually created platform budget with no assigned users, owned by the maintainer.
+
+    Returns the created budget (``budget_id``, ``name``, ...); ``manual_budgets`` removes it.
+    """
+    return manual_budgets.create()
+
+
+@pytest.fixture
+def assign_budget_user(manual_budget, manual_budgets):
     """Factory ``(user_id)``: assigns the user to ``manual_budget`` as their platform budget.
 
     The assignments are removed before the budget is, whether or not the user still exists.
     """
-    budget_utils = AdminBudgetUtils(maintainer_client)
-    assigned = []
 
     def _assign(user_id: str):
-        budget_utils.assign_user_budget(user_id, "platform", manual_budget["budget_id"])
-        assigned.append(user_id)
+        manual_budgets.assign(manual_budget["budget_id"], user_id)
 
-    yield _assign
+    return _assign
 
-    for user_id in assigned:
-        with contextlib.suppress(HTTPError):
-            budget_utils.unassign_user_budget(user_id, "platform")
+
+@pytest.fixture
+def manual_budget_factory(manual_budgets):
+    """Factory ``(*user_ids)``: one more manual platform budget owned by the maintainer, with
+    the given users assigned to it as their platform budget; returns the created budget.
+
+    For tests that need budgets besides ``manual_budget`` (an empty one next to an assigned
+    one, a second budget to switch a filter to). ``manual_budgets`` removes them.
+    """
+    return manual_budgets.create
 
 
 @pytest.fixture
@@ -1411,14 +1422,14 @@ def status_test_model(llm_model_status_utils, regular_client):
     """An Enabled "(Autotest)" chat model whose status the test may change.
 
     Only the dedicated test models are ever changed, never a regular model. The status
-    is platform-wide, so the model is put back to Enabled on teardown and tests using
-    it must carry ``xdist_group(name="model_status")``.
+    is platform-wide, so the model is put back to the status it had before the test on
+    teardown and tests using it must carry ``xdist_group(name="model_status")``.
     """
     models = llm_model_status_utils.pick_autotest_models(1, regular_client)
     if not models:
         pytest.skip('No Enabled "(Autotest)" chat model on this stand')
     yield models[0]
-    llm_model_status_utils.restore_enabled([models[0].base_name])
+    llm_model_status_utils.restore_statuses([(models[0].base_name, models[0].status)])
 
 
 @pytest.fixture
@@ -1428,7 +1439,7 @@ def status_test_models(llm_model_status_utils, regular_client):
     if len(models) < 2:
         pytest.skip('Fewer than two Enabled "(Autotest)" chat models on this stand')
     yield models
-    llm_model_status_utils.restore_enabled([m.base_name for m in models])
+    llm_model_status_utils.restore_statuses([(m.base_name, m.status) for m in models])
 
 
 @pytest.fixture
@@ -1450,6 +1461,19 @@ def skill_utils(client):
     from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
 
     return SkillsUtils(client)
+
+
+@pytest.fixture(scope="session")
+def ado_field_reference_skill(skill_utils):
+    """The preconfigured azure-devops-work-item-fields Skill, seeded at
+    startup — fetched (never created or deleted) so ADO field-reference
+    tests exercise the real shipped Skill content."""
+    found = skill_utils.get_skill_by_name(ADO_FIELD_REFERENCE_SKILL_NAME)
+    assert found is not None, (
+        f"Preconfigured skill '{ADO_FIELD_REFERENCE_SKILL_NAME}' not found; "
+        "expected to be seeded at startup"
+    )
+    return skill_utils.get_skill_by_id(found.id)
 
 
 @pytest.fixture(scope="session")
