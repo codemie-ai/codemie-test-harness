@@ -29,7 +29,20 @@ from hamcrest import (
     instance_of,
     is_not,
     empty,
+    not_none,
 )
+
+
+def _listed_user_count(budget_utils, budget_id: str) -> int:
+    """user_count of the budget as GET /v1/admin/budgets lists it; fails with a clear message
+    when the budget is not in the list at all."""
+    listed = budget_utils.find_budget_in_list(budget_id)
+    assert_that(
+        listed,
+        not_none(),
+        f"budget {budget_id} should be listed by GET /v1/admin/budgets",
+    )
+    return listed["user_count"]
 
 
 # @case budget-user-count-redirect_TC_002
@@ -63,12 +76,12 @@ def test_budget_list_returns_user_count_and_skips_soft_deleted_users(
         "every listed budget should carry an integer user_count",
     )
     assert_that(
-        maintainer_budget_utils.find_budget_in_list(empty_budget_id)["user_count"],
+        _listed_user_count(maintainer_budget_utils, empty_budget_id),
         equal_to(0),
         "a budget with no assigned users should list user_count 0",
     )
     assert_that(
-        maintainer_budget_utils.find_budget_in_list(budget_id)["user_count"],
+        _listed_user_count(maintainer_budget_utils, budget_id),
         equal_to(2),
         "a budget with two assigned users should list user_count 2",
     )
@@ -76,7 +89,7 @@ def test_budget_list_returns_user_count_and_skips_soft_deleted_users(
     user_utils.deactivate_user(second_platform_user.user_id)
 
     assert_that(
-        maintainer_budget_utils.find_budget_in_list(budget_id)["user_count"],
+        _listed_user_count(maintainer_budget_utils, budget_id),
         equal_to(1),
         "a soft-deleted user should no longer be counted in user_count",
     )

@@ -26,9 +26,9 @@ For the Auditor role:
 
 import re
 from typing import List
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 
-from hamcrest import assert_that, empty
+from hamcrest import assert_that, empty, equal_to
 from playwright.sync_api import expect, TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
@@ -39,6 +39,17 @@ from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIAN
 # aria-label and tooltip are this text (ResourceCounterBadge.tsx renders it as a link).
 USERS_BADGE_LABEL = "Users assigned to this budget"
 USER_MANAGEMENT_PATH = "/settings/administration/users"
+
+
+def _is_budget_filtered_users_request(response) -> bool:
+    """The users list request User Management sends for a budget filter: GET
+    /v1/admin/users with `budgets` in its `filters` JSON (FE store/user.ts getUsers)."""
+    url = urlparse(response.url)
+    return (
+        response.request.method == "GET"
+        and url.path.endswith("/v1/admin/users")
+        and '"budgets"' in unquote(url.query)
+    )
 
 
 class BudgetsManagementPage(BasePage):
@@ -262,10 +273,22 @@ class BudgetsManagementPage(BasePage):
 
     @step
     def click_users_badge(self, budget_name: str):
-        """Click the Users badge of a budget row (navigates to User Management)."""
+        """Click the Users badge of a budget row and wait until User Management has loaded
+        its users list filtered by a budget (GET /v1/admin/users with `budgets` in its
+        filters), failing when that request does not succeed. So a check of the list that
+        follows reads the loaded result, not the empty table shown while it loads."""
         badge = self.users_badge(budget_name)
         expect(badge).to_be_visible(timeout=15000)
-        badge.click()
+        with self.page.expect_response(
+            _is_budget_filtered_users_request, timeout=30000
+        ) as users_response:
+            badge.click()
+        response = users_response.value
+        assert_that(
+            response.ok,
+            equal_to(True),
+            f"GET {response.url} should succeed, got HTTP {response.status}",
+        )
         return self
 
     # ── Assertions ────────────────────────────────────────────────────────────
@@ -400,16 +423,25 @@ class BudgetsManagementPage(BasePage):
         expect(badge.locator("svg")).to_be_visible()
         expect(badge).to_have_text(str(count), timeout=15000)
         badge.hover()
-        expect(self.page.get_by_role("tooltip")).to_have_text(
-            USERS_BADGE_LABEL, timeout=5000
-        )
+        # Scoped to this label and to the newest tooltip, so a tooltip left in the DOM by an
+        # earlier hover (another row or control) is neither a strict-mode clash nor asserted.
+        expect(
+            self.page.get_by_role("tooltip").filter(has_text=USERS_BADGE_LABEL).last
+        ).to_have_text(USERS_BADGE_LABEL, timeout=5000)
         return self
 
     @step
     def should_see_users_badge_on_every_row(self):
-        """Assert every budget row on the current page carries exactly one Users badge."""
+        """Assert every budget row on the current page carries a Users badge.
+
+        Counts the rows that have no badge and expects none, so the check retries against
+        whatever rows are rendered at that moment instead of comparing with a row count read
+        once (which a late re-render after the page-size change would make stale)."""
         expect(self.budget_rows.first).to_be_visible(timeout=15000)
-        expect(self.users_badges).to_have_count(self.budget_rows.count(), timeout=15000)
+        rows_without_badge = self.budget_rows.filter(
+            has_not=self.page.get_by_role("link", name=USERS_BADGE_LABEL, exact=True)
+        )
+        expect(rows_without_badge).to_have_count(0, timeout=15000)
         return self
 
     @step

@@ -684,17 +684,6 @@ class UserManagementPage(BasePage):
         return self
 
     @step
-    def reset_saved_filters(self):
-        """Open the page and press 'Clear All' when any filter is set, so the filters the
-        page keeps for the signed-in user (filters.ts setFilters) are back to their initial
-        state. Meant for fixture teardown, whatever state the test left the page in."""
-        self.navigate_to()
-        if self.clear_all_filters_button.is_visible():
-            self.clear_all_filters()
-        expect(self.clear_all_filters_button).to_have_count(0, timeout=15000)
-        return self
-
-    @step
     def should_be_filtered_by_budget_only_in_url(self, budget_id: str):
         """Assert the browser is on the Users management page with exactly ?budgets=<id> and
         no other query parameter."""
@@ -752,8 +741,13 @@ class UserManagementPage(BasePage):
     @step
     def should_show_empty_list_without_error(self):
         """Assert the users table shows its empty state ('No data available') and that no
-        error toast or 'Not found' page is shown instead."""
+        error toast or 'Not found' page is shown instead.
+
+        Waits for the page's requests to finish first: the table shows the same empty cell
+        while the list is still loading, and a failed request is reported by an error toast
+        ('Failed to fetch users') only once it has returned."""
         expect(self.page_heading).to_be_visible(timeout=15000)
+        self.page.wait_for_load_state("networkidle", timeout=30000)
         expect(self.empty_list_cell).to_be_visible(timeout=30000)
         expect(self.page.get_by_text("Not found", exact=True)).to_have_count(0)
         self.toast.should_not_show(variants=("error",))
