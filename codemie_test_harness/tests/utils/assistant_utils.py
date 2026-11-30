@@ -413,8 +413,10 @@ class AssistantUtils(BaseUtils):
     def get_prebuilt_assistant(self):
         return self.client.assistants.get_prebuilt()
 
-    def get_assistant_context(self, project_name: str):
-        return self.client.assistants.get_context(project_name)
+    def get_assistant_context(self, project_name: str, completed_only: bool = False):
+        return self.client.assistants.get_context(
+            project_name, completed_only=completed_only
+        )
 
     def get_assistant_tools(self):
         return self.client.assistants.get_tools()
