@@ -51,30 +51,44 @@ ENDPOINT_CHANGED_HELP = (
 )
 
 
+def _require_settings(
+    credential_type: CredentialTypes,
+    values: list[CredentialValues],
+    required: tuple[tuple[str, str], ...],
+) -> list[CredentialValues]:
+    """Return the values, or raise when a required one is blank (setting not configured)."""
+    stored = {value.key: value.value for value in values}
+    for key, setting in required:
+        if not stored.get(key):
+            raise MissingRequiredSettingError(
+                f"Setting '{setting}' is not configured, so the {credential_type} "
+                f"integration for this case cannot be created."
+            )
+    return values
+
+
 @dataclass(frozen=True)
 class RefusedEndpointChange:
     """A stored integration and the by-id test request that must be refused.
 
     ``required`` lists ``(stored key, setting name)`` pairs the stand must provide: a blank
     stored value means the setting is not configured and the case cannot run there.
+    ``skip_on_azure`` is the reason to skip the case on an Azure stand, decided at run time.
     """
 
     credential_type: CredentialTypes
     build_stored: Callable[[], list[CredentialValues]]
     supplied: list[CredentialValues]
     required: tuple[tuple[str, str], ...] = ()
+    skip_on_azure: str = ""
 
     def stored_values(self) -> list[CredentialValues]:
         """The credential values to store; the case is blocked when a required one is blank."""
-        values = self.build_stored()
-        stored = {value.key: value.value for value in values}
-        for key, setting in self.required:
-            if not stored.get(key):
-                raise MissingRequiredSettingError(
-                    f"Setting '{setting}' is not configured, so the {self.credential_type} "
-                    f"integration for this case cannot be created."
-                )
-        return values
+        if self.skip_on_azure and EnvironmentResolver.is_azure():
+            pytest.skip(self.skip_on_azure)
+        return _require_settings(
+            self.credential_type, self.build_stored(), self.required
+        )
 
 
 def _jira_without_url() -> list[CredentialValues]:
@@ -84,6 +98,14 @@ def _jira_without_url() -> list[CredentialValues]:
 
 
 _JIRA_URL_AND_TOKEN = (("url", "JIRA_URL"), ("token", "JIRA_TOKEN"))
+
+
+def jira_stored_values() -> list[CredentialValues]:
+    """The Jira values to store; the case is blocked when the url or token is blank."""
+    return _require_settings(
+        CredentialTypes.JIRA, CredentialsManager.jira_credentials(), _JIRA_URL_AND_TOKEN
+    )
+
 
 jira_changed_endpoint_test_data = [
     pytest.param(
@@ -136,7 +158,7 @@ jira_changed_endpoint_test_data = [
 # The same stored endpoint, spelled the way a client may send it back.
 jira_unchanged_endpoint_test_data = [
     pytest.param(lambda url: url, id="identical_url"),
-    pytest.param(lambda url: f"{url}/", id="url_with_trailing_slash"),
+    pytest.param(lambda url: url.rstrip("/") + "/", id="url_with_trailing_slash"),
 ]
 
 # Integration creation does not validate MS Exchange credentials live, and the refusal happens
@@ -166,15 +188,9 @@ other_types_changed_endpoint_test_data = [
                 ("kubernetes_url", "KUBERNETES_URL"),
                 ("kubernetes_token", "KUBERNETES_TOKEN"),
             ),
+            skip_on_azure="Still have an issue with encoding long strings",
         ),
-        marks=[
-            pytest.mark.kubernetes,
-            pytest.mark.cloud,
-            pytest.mark.skipif(
-                EnvironmentResolver.is_azure(),
-                reason="Still have an issue with encoding long strings",
-            ),
-        ],
+        marks=[pytest.mark.kubernetes, pytest.mark.cloud],
         id="kubernetes_url",
     ),
     pytest.param(

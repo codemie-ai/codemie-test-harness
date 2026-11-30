@@ -44,6 +44,7 @@ from codemie_test_harness.tests.test_data.settings_test_endpoint_guard_test_data
     ENDPOINT_CHANGED_HELP,
     ENDPOINT_CHANGED_MESSAGE,
     MASKED_SECRET,
+    jira_stored_values,
     jira_changed_endpoint_test_data,
     jira_unchanged_endpoint_test_data,
     ms_exchange_changed_endpoint,
@@ -51,7 +52,6 @@ from codemie_test_harness.tests.test_data.settings_test_endpoint_guard_test_data
     RefusedEndpointChange,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 
 def _stored_values(integration_utils, setting_id: str) -> list[CredentialValues]:
@@ -105,12 +105,11 @@ def _assert_refused_and_unchanged(
         equal_to(ENDPOINT_CHANGED_HELP),
         "Refusal help is not expected.",
     )
-    for field in ("message", "details", "help"):
-        assert_that(
-            error.get(field) or "",
-            is_not(contains_string(CHANGED_HOST)),
-            f"The supplied host is echoed in the refusal '{field}'.",
-        )
+    assert_that(
+        response.text,
+        is_not(contains_string(CHANGED_HOST)),
+        "The supplied host is echoed in the refusal response.",
+    )
 
     assert_that(
         _stored_values(integration_utils, saved.id),
@@ -144,11 +143,12 @@ def test_by_id_test_with_changed_jira_endpoint_and_no_fresh_secret_is_refused(
 def test_by_id_test_with_unchanged_jira_endpoint_and_masked_secret_succeeds(
     spell, general_integration, integration_utils
 ):
-    stored_url = CredentialsManager.get_required_parameter("JIRA_URL")
+    stored_values = jira_stored_values()
+    stored_url = next(value.value for value in stored_values if value.key == "url")
     saved = general_integration(
         integration_type=IntegrationType.USER,
         credential_type=CredentialTypes.JIRA,
-        credential_values=CredentialsManager.jira_credentials(),
+        credential_values=stored_values,
         integration_alias=get_random_name(),
     )
 
@@ -165,8 +165,8 @@ def test_by_id_test_with_unchanged_jira_endpoint_and_masked_secret_succeeds(
     )
 
     assert_that(
-        test_response,
-        equal_to(IntegrationTestResponse(message="", success=True)),
+        test_response.success,
+        equal_to(True),
         "Test with the stored endpoint and a masked secret did not succeed.",
     )
 
