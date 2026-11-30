@@ -950,8 +950,7 @@ def test_delete_project_integration_allowed_for_project_admin(
 @pytest.mark.api
 def test_delete_integration_of_other_project_denied_for_project_admin(
     project,
-    platform_user,
-    user_utils,
+    integration_utils,
     project_admin_non_owner_utils,
     create_integration_in_project,
 ):
@@ -959,17 +958,6 @@ def test_delete_integration_of_other_project_denied_for_project_admin(
     """A Project Admin of project A gets 403 on an integration under project B; it stays in project B."""
     other_project = project()
     other = create_integration_in_project(other_project.name)
-    user_utils.assign_user_to_project(
-        platform_user.user_id, other_project.name, is_project_admin=True
-    )
-    other_admin_utils = IntegrationUtils(platform_user.client)
-    wait_for_entity(
-        lambda: other_admin_utils.list_integrations(
-            IntegrationType.PROJECT, per_page=200
-        ),
-        entity_name=other.alias,
-        timeout=60,
-    )
 
     with expected_http_errors(), pytest.raises(HTTPError) as exc_info:
         project_admin_non_owner_utils.delete_integration_by_id(
@@ -983,11 +971,10 @@ def test_delete_integration_of_other_project_denied_for_project_admin(
     assert_error_details(
         response, 403, f"{ACCESS_DENIED_DETAILS} '{other_project.name}'"
     )
-    retained = other_admin_utils.get_integration_by_id(
-        other.id, IntegrationType.PROJECT
-    )
     assert_that(
-        retained,
-        not_none(),
+        integration_utils.list_integration_ids_in_project(
+            other_project.name, IntegrationType.PROJECT
+        ),
+        has_item(other.id),
         "Integration under project B was removed by a Project Admin of project A.",
     )
