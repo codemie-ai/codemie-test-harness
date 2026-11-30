@@ -14,15 +14,17 @@
 
 """Datasource schedule edited by another member of the datasource's project.
 
-A shared datasource has one PROJECT schedule row. When a second project member
-changes its cron, the row is updated in place: no second row appears for the
-datasource, the row keeps its id (and with it the creator as owner, since the
-in-place update leaves the owner unchanged), and both members read the new cron.
+A shared datasource has one schedule row owned by its project. When a second
+project member changes its cron, the row is updated in place: no second row
+appears for the datasource, the row keeps its id, name and project, it stays a
+project-owned row (the editor gets no personal row), and both members read the
+new cron. The scheduler API exposes no owner user, so the row's project
+ownership is what the test can check.
 """
 
 import pytest
 from codemie_sdk.models.integration import CredentialTypes, IntegrationType
-from hamcrest import assert_that, equal_to, has_length
+from hamcrest import assert_that, empty, equal_to, has_length
 
 from codemie_test_harness.tests.test_data.datasource_schedule_test_data import (
     datasource_schedule_edit,
@@ -33,6 +35,9 @@ from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
+
+PROJECT_OWNER = "project"
+USER_OWNER = "user"
 
 
 @pytest.fixture
@@ -56,9 +61,7 @@ def schedule_edit():
 
 
 @pytest.fixture
-def project_jira_integration(
-    client, shared_project, scoped_integrations, jira_seed_issue
-):
+def project_jira_integration(client, shared_project, scoped_integrations):
     """Project-level Jira integration of the shared project, created by the admin client.
 
     Plain members cannot create PROJECT settings; both members can use the integration.
@@ -75,16 +78,22 @@ def project_jira_integration(
 
 @pytest.fixture
 def shared_jira_datasource(
-    platform_user, shared_project, project_jira_integration, schedule_edit
+    platform_user,
+    shared_project,
+    project_jira_integration,
+    jira_seed_issue,
+    schedule_edit,
 ):
     """Jira datasource of platform_user shared with the project, with a schedule.
 
     Sharing makes the schedule a PROJECT row, which the second member can list.
+    The JQL selects the seed issue, so indexing has an issue to fetch.
     """
     datasource_utils = DataSourceUtils(platform_user.client)
     datasource = datasource_utils.create_jira_datasource(
         project_name=shared_project.name,
         setting_id=project_jira_integration.id,
+        jql=jira_seed_issue.jql,
         project_space_visible=True,
         cron_expression=schedule_edit.initial_cron,
         timezone=schedule_edit.timezone,
@@ -104,6 +113,7 @@ def shared_jira_datasource(
 def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
     platform_user,
     second_platform_user,
+    shared_project,
     project_jira_integration,
     shared_jira_datasource,
     schedule_edit,
@@ -111,69 +121,82 @@ def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
     # @case datasource-reindex-schedule-ownership-switches_TC_001
     creator_schedulers = SchedulerUtils(platform_user.client)
     editor_schedulers = SchedulerUtils(second_platform_user.client)
+    datasource_id = shared_jira_datasource.id
 
     created_rows = creator_schedulers.list_schedulers_for_resource(
-        shared_jira_datasource.id
+        datasource_id, owner_type=PROJECT_OWNER
     )
     assert_that(
         created_rows,
         has_length(1),
-        "A new scheduled datasource must have exactly one schedule row.",
+        "A new scheduled shared datasource must have exactly one project-owned schedule row.",
     )
-    schedule_id = created_rows[0].id
+    created = created_rows[0]
     assert_that(
-        created_rows[0].schedule.cron,
+        created.project.name,
+        equal_to(shared_project.name),
+        "The schedule row must belong to the datasource's project.",
+    )
+    assert_that(
+        created.schedule.cron,
         equal_to(schedule_edit.initial_cron),
         "The schedule row must hold the cron the datasource was created with.",
     )
 
     # Edit only the cron, as the other member, without a reindex.
     DataSourceUtils(second_platform_user.client).update_jira_datasource(
-        shared_jira_datasource.id,
+        datasource_id,
         setting_id=project_jira_integration.id,
         cron_expression=schedule_edit.edited_cron,
         timezone=schedule_edit.timezone,
     )
 
-    creator_rows = creator_schedulers.list_schedulers_for_resource(
-        shared_jira_datasource.id
-    )
+    for member, schedulers in (
+        ("creator", creator_schedulers),
+        ("editing member", editor_schedulers),
+    ):
+        rows = schedulers.list_schedulers_for_resource(datasource_id)
+        assert_that(
+            rows,
+            has_length(1),
+            f"The {member} must see one schedule row after the edit, not a second one.",
+        )
+        row = rows[0]
+        assert_that(
+            row.id,
+            equal_to(created.id),
+            f"The {member} must see the original schedule row, updated in place.",
+        )
+        assert_that(
+            (row.name, row.project.name),
+            equal_to((created.name, created.project.name)),
+            f"The {member} must see the schedule row keep its name and project.",
+        )
+        assert_that(
+            row.schedule.cron,
+            equal_to(schedule_edit.edited_cron),
+            f"The {member} must see the edited cron on the schedule row.",
+        )
+        assert_that(
+            [
+                r.id
+                for r in schedulers.list_schedulers_for_resource(
+                    datasource_id, owner_type=PROJECT_OWNER
+                )
+            ],
+            equal_to([created.id]),
+            f"The {member} must still list the row as project-owned.",
+        )
+
     assert_that(
-        creator_rows,
-        has_length(1),
-        "The creator must still see one schedule row after another member's edit.",
-    )
-    assert_that(
-        creator_rows[0].id,
-        equal_to(schedule_id),
-        "The edit must update the creator's schedule row in place, keeping its id.",
-    )
-    assert_that(
-        creator_rows[0].schedule.cron,
-        equal_to(schedule_edit.edited_cron),
-        "The creator's schedule row must hold the edited cron.",
+        editor_schedulers.list_schedulers_for_resource(
+            datasource_id, owner_type=USER_OWNER
+        ),
+        empty(),
+        "The edit must not move the schedule to a personal row of the editing member.",
     )
 
-    editor_rows = editor_schedulers.list_schedulers_for_resource(
-        shared_jira_datasource.id
-    )
-    assert_that(
-        editor_rows,
-        has_length(1),
-        "The editing member must see one schedule row, not a second one of their own.",
-    )
-    assert_that(
-        editor_rows[0].id,
-        equal_to(schedule_id),
-        "The editing member must see the creator's schedule row, keeping its id.",
-    )
-    assert_that(
-        editor_rows[0].schedule.cron,
-        equal_to(schedule_edit.edited_cron),
-        "The editing member must see the edited cron on the schedule row.",
-    )
-
-    stored = platform_user.client.datasources.get(shared_jira_datasource.id)
+    stored = platform_user.client.datasources.get(datasource_id)
     assert_that(
         stored.cron_expression,
         equal_to(schedule_edit.edited_cron),
