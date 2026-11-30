@@ -25,22 +25,23 @@ import pytest
 from hamcrest import assert_that, equal_to
 
 from codemie_test_harness.tests.test_data.provider_callback_test_data import (
-    PROVIDER_CALLBACK_COMPLETED_PAYLOAD,
+    PROVIDER_CALLBACK_ERROR_PAYLOAD,
     provider_callback_rejected_otp_test_data,
 )
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 
 
 # @case strip-datasource-credentials_TC_003
-@pytest.mark.datasource
-@pytest.mark.provider
-@pytest.mark.aice
-@pytest.mark.api
 @pytest.mark.parametrize("otp", provider_callback_rejected_otp_test_data)
 @pytest.mark.skipif(
     EnvironmentResolver.is_sandbox(),
     reason="AICE is not configured for sandbox environments",
 )
+@pytest.mark.xdist_group("aice_provider_callback_otp")
+@pytest.mark.datasource
+@pytest.mark.provider
+@pytest.mark.aice
+@pytest.mark.api
 def test_provider_callback_rejects_invalid_otp_for_completed_datasource(
     client,
     datasource_utils,
@@ -55,7 +56,7 @@ def test_provider_callback_rejects_invalid_otp_for_completed_datasource(
 
     response = client.datasources.send_provider_callback(
         code_exploration_datasource.id,
-        PROVIDER_CALLBACK_COMPLETED_PAYLOAD,
+        PROVIDER_CALLBACK_ERROR_PAYLOAD,
         otp=otp,
     )
 

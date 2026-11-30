@@ -14,7 +14,11 @@
 
 import pytest
 
-PROVIDER_CALLBACK_COMPLETED_PAYLOAD = {"status": "Completed"}
+# Would put a completed datasource into an error state if the callback got through.
+PROVIDER_CALLBACK_ERROR_PAYLOAD = {
+    "status": "Error",
+    "errors": "rejected-callback-probe",
+}
 
 # Header values the provider callback must reject. `None` omits the
 # X-Callback-OTP header altogether, "" sends it empty.
