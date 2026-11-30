@@ -599,11 +599,17 @@ class DataSourceUtils(BaseUtils):
                 "project_space_visible", datasource.shared_with_project
             ),
             "custom_fields": kwargs.get("custom_fields"),
+            # None leaves the field out of the request body (the SDK drops None values).
+            "cron_expression": kwargs.get("cron_expression"),
+            "timezone": kwargs.get("timezone"),
         }
 
         update_datasource_request = UpdateJiraDataSourceRequest(**update_request_params)
         self.client.datasources.update(datasource_id, update_datasource_request)
 
+        if update_request_params["skip_reindex"]:
+            # No reindex was requested, so there is no indexing run to wait for.
+            return self.get_datasource(datasource_id)
         return self.wait_for_indexing(datasource_id)
 
     def wait_for_fetching(
