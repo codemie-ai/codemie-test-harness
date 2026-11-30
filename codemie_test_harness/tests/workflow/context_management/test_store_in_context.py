@@ -59,18 +59,23 @@ def test_workflow_store_in_context_true_default(
             StateModel(
                 id="extract_data",
                 assistant_id="extract_data",
-                task=f'Extract the user ID from the input and output it as JSON: {{"user_id": "{TEST_DATA["user_id"]}"}}',
+                task=(
+                    f'Output exactly this JSON and nothing else: {{"user_id": "{TEST_DATA["user_id"]}"}}. '
+                    # execute_workflow appends a REQUEST_UUID cache-buster to the input;
+                    # without this line the LLM may return it as the user ID.
+                    "The REQUEST_UUID in the input is not a user ID; ignore it."
+                ),
                 output_schema='{"user_id": "string"}',
                 next={"state_id": "process_data"},
             ),
             StateModel(
                 id="process_data",
                 assistant_id="process_data",
+                # The variable appears once: every occurrence is substituted, so
+                # naming it again in the instructions would confuse the LLM.
                 task=(
-                    "Access the user_id from context: {{user_id}}. "
-                    "If you see the actual value (not {{user_id}} as literal text), "
-                    "say 'Context variable resolved: ' followed by the actual user_id value. "
-                    "If you see {{user_id}} as literal curly braces, say 'Variable not resolved'."
+                    "The user_id from context is: {{user_id}}. "
+                    "Reply with 'Context variable resolved: ' followed by exactly that value."
                 ),
                 next={"state_id": "end"},
             ),
