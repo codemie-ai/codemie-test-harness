@@ -263,6 +263,24 @@ class ToolsSection(BasePage):
         return self
 
     @step
+    def is_tool_disabled(self, tool: str) -> bool:
+        """
+        Tell whether a listed tool cannot be selected right now.
+
+        The form disables an unselected tool that needs a datasource the assistant
+        does not have. A tool that is not listed in this environment is not
+        reported as disabled.
+
+        Args:
+            tool: Name of the tool to check
+
+        Returns:
+            bool: True when the tool is listed and its checkbox is disabled
+        """
+        tool_locator = self.tool_label_spans_under_toolkit(tool)
+        return tool_locator.count() > 0 and not tool_locator.first.is_enabled()
+
+    @step
     def select_tool_option(self, toolkit_name: str, label: str, checked: bool = True):
         """
         Select or deselect a tool option within a toolkit.
