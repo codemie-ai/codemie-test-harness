@@ -1427,6 +1427,38 @@ class ChatPage(BasePage):
         )
         return self
 
+    @property
+    def inline_file_download_buttons(self) -> Locator:
+        """'Download file' buttons anywhere in the chat: a markdown link to a decodable
+        sandbox file renders as an inline chip carrying one."""
+        return self.chat_history_container.get_by_role("button", name="Download file")
+
+    @property
+    def file_download_anchors(self) -> Locator:
+        """Anchors that point at the files endpoint, as a link the front end left live."""
+        return self.chat_history_container.locator("a[href*='/v1/files/']")
+
+    @step
+    def should_show_inline_file_chip(self, name: str, timeout: int = 30000):
+        """One inline chip shows the decoded file name and a download button."""
+        expect(self.chat_history_container.get_by_text(name, exact=True)).to_have_count(
+            1, timeout=timeout
+        )
+        expect(self.inline_file_download_buttons).to_have_count(1)
+        return self
+
+    @step
+    def should_not_show_inline_file_chips(self):
+        """No inline file chip is in the chat."""
+        expect(self.inline_file_download_buttons).to_have_count(0)
+        return self
+
+    @step
+    def should_not_have_file_download_links(self):
+        """No anchor in the chat points at the files endpoint."""
+        expect(self.file_download_anchors).to_have_count(0)
+        return self
+
     @step
     def open_file_mention_list(self):
         """Type `@` in the message input to open the mention list."""

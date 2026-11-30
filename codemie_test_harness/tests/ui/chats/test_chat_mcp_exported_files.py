@@ -35,6 +35,7 @@ from hamcrest import assert_that, contains_string, empty, is_not
 from requests import HTTPError
 
 from codemie_sdk.models.conversation import ConversationCreateRequest, HistoryItem
+from codemie_test_harness.rp_guard import get_rp_logger, log_with_attachment
 from codemie_test_harness.tests.enums.tools import McpServerFilesystem
 from codemie_test_harness.tests.test_data.mcp_export_files_test_data import (
     CHINESE_NAME_STEM,
@@ -56,6 +57,7 @@ from codemie_test_harness.tests.ui.pageobject.chats.chat_page import ChatPage
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.sandbox_file_link_test_data import (
     build_invented_sandbox_link,
+    build_issued_sandbox_link,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
@@ -107,6 +109,14 @@ def _filesystem_tool_calls(history) -> list:
         for thought in item.thoughts or []
         if thought.author_name.lower() in tool_names
     ]
+
+
+def _assert_history_carries_link(chat_history, chat_id: str, link: str):
+    assert_that(
+        " ".join(item.message for item in _assistant_items(chat_history(chat_id))),
+        contains_string(link),
+        "The assistant's answer must carry the sandbox link",
+    )
 
 
 @pytest.fixture
@@ -184,18 +194,33 @@ def seeded_reply_chat(client, assistant_factory, conversation_utils):
 
 
 @pytest.fixture
-def reader_chat_page(new_context, platform_user):
+def reader_chat_page(request, new_context, platform_user):
     """A ``ChatPage`` of a second, signed-in user in its own browser context, who is not
-    the owner of the chats the test creates."""
-    page = new_context().new_page()
-    user_id = platform_user.user_id
-    LoginPage(page).login_suppressing_popups(
+    the owner of the chats the test creates.
+
+    The autouse ``screenshot_on_failure`` captures the default ``page``, which stays idle
+    here, so on failure this fixture attaches a screenshot of the reader's page.
+    """
+    reader_page = new_context().new_page()
+    LoginPage(reader_page).login_suppressing_popups(
         platform_user.email,
         platform_user.password,
-        user_id,
+        platform_user.user_id,
         CredentialsManager.get_parameter("FRONTEND_URL", ""),
     )
-    return ChatPage(page)
+    yield ChatPage(reader_page)
+
+    if hasattr(request.node, "rep_call") and request.node.rep_call.failed:
+        test_name = request.node.name
+        log_with_attachment(
+            get_rp_logger(request.config),
+            f"Test failed - Reader screenshot captured: {test_name}",
+            {
+                "name": f"{test_name}_reader_failure_screenshot.png",
+                "data": reader_page.screenshot(full_page=True),
+                "mime": "image/png",
+            },
+        )
 
 
 # @case downloadable-chat-artifacts-mcp-files_TC_002
@@ -323,40 +348,37 @@ def test_exported_file_with_non_latin_name_shows_decoded_name_and_downloads(
 
 # @case unify-sandbox-artifact-link-format_TC_002
 @pytest.mark.chat
-@pytest.mark.mcp
-@pytest.mark.timeout(600)
 @pytest.mark.ui
 def test_sandbox_link_with_invented_token_gets_no_chip(
-    export_chat, seeded_reply_chat, open_chat, chat_history
+    seeded_reply_chat, open_chat, chat_history
 ):
-    """A sandbox link whose token the back end never issued gets no chip and no sandbox:
-    link, while a link to a file the back end did export shows its chip in the same run.
+    """A sandbox link whose token the back end never issued gets no inline chip and no
+    live files link, while a link with a well-formed token shows its chip in the same run.
 
     AC-6: the strict token decoder refuses an invented token.
 
-    The answer is written to the saved history through the API, so no model has to copy
-    the link. The history must hold the link and the page must show its label, so a chat
-    that lost the link cannot pass. The exported file is the positive control: the same
-    chip logic does show a real chip.
+    Both answers are written to the saved history through the API, so no model has to
+    copy a link. Each history must hold its link and each page must show its label, so
+    a chat that lost the link cannot pass. The well-formed link is the positive control:
+    it goes through the same inline path, so a regression to a lenient decoder, which
+    would turn the invented token into a chip, is the only way the two can differ.
     """
-    exported = build_csv_file()
-    control_page = open_chat(export_chat(export_prompt(exported)))
-    control_page.generated_files.should_show_file(exported.name, exported.mime_type)
+    issued = build_issued_sandbox_link()
+    issued_chat_id = seeded_reply_chat(issued.reply)
+    _assert_history_carries_link(chat_history, issued_chat_id, issued.link)
+
+    control_page = open_chat(issued_chat_id)
+    control_page.should_show_assistant_text(issued.label)
+    control_page.should_show_inline_file_chip(issued.file_name)
 
     invented = build_invented_sandbox_link()
     invented_chat_id = seeded_reply_chat(invented.reply)
-    assert_that(
-        " ".join(
-            item.message for item in _assistant_items(chat_history(invented_chat_id))
-        ),
-        contains_string(invented.link),
-        "The assistant's answer must carry the invented sandbox link",
-    )
+    _assert_history_carries_link(chat_history, invented_chat_id, invented.link)
 
     chat_page = open_chat(invented_chat_id)
     chat_page.should_show_assistant_text(invented.label)
-    chat_page.generated_files.should_not_show_files()
-    chat_page.generated_files.should_not_have_undelivered_links()
+    chat_page.should_not_show_inline_file_chips()
+    chat_page.should_not_have_file_download_links()
 
 
 # @case unify-sandbox-artifact-link-format_TC_003
