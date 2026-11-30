@@ -24,11 +24,12 @@ BULK_TWO_CATEGORY_DISTRIBUTION = {"platform": 60.0, "cli": 40.0}
 BULK_CLI_TYPED_HARD_LIMIT = 20.0
 
 # Per-member overrides for two selected members, sized so that the two members together fit
-# each category share above (platform 60.0 -> 30.0 each, cli 40.0 -> 20.0 each).
+# each category share above (platform 60.0 -> 30.0 each, cli 40.0 -> 20.0 each). The cli
+# override stays below BULK_CLI_TYPED_HARD_LIMIT, so saving the typed value is a real change.
 BULK_PLATFORM_MEMBER_MAX = 30.0
 BULK_PLATFORM_MEMBER_SOFT = 15.0
-BULK_CLI_MEMBER_MAX = 20.0
-BULK_CLI_MEMBER_SOFT = 10.0
+BULK_CLI_MEMBER_MAX = 15.0
+BULK_CLI_MEMBER_SOFT = 7.5
 
 # Hard limit the Platform card shows after 'Use project allocation': the platform amount of
 # the single-category group of the project fixture (100.0), with or without decimals.

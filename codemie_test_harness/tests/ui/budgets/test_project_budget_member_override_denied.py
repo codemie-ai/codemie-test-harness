@@ -60,6 +60,6 @@ def test_regular_member_does_not_see_member_override_controls(
     members.should_list_member(pa_email)
     members.should_not_show_allocation_column()
     members.should_not_show_override_controls()
-    members.should_not_show_bulk_selection_bar()
+    members.should_not_show_bulk_selection()
     details_page.should_not_have_manage_budget_button()
     details_page.should_not_show_budgets_and_integrations_tabs()

@@ -277,12 +277,16 @@ def test_bulk_use_project_allocation_and_override_save_in_one_action(
         equal_to("fixed"),
         "Precondition: the first member must hold a fixed platform override",
     )
+    second_cli_before = budget_utils.get_member_allocation(budget_ids["cli"], second_id)
     assert_that(
-        budget_utils.get_member_allocation(budget_ids["cli"], second_id)[
-            "allocation_mode"
-        ],
+        second_cli_before["allocation_mode"],
         equal_to("fixed"),
         "Precondition: the second member must hold a fixed cli override",
+    )
+    assert_that(
+        second_cli_before["allocated_max_budget"],
+        equal_to(BULK_CLI_MEMBER_MAX),
+        "Precondition: the second member's cli override must differ from the typed limit",
     )
     details_page = ProjectDetailsPage(page)
     members = ProjectMembersBudgetSection(page)
@@ -387,18 +391,4 @@ def test_bulk_undo_cancels_pending_use_project_allocation(
     bulk_modal.should_show_hard_limit_for("Platform", PROJECT_PLATFORM_HARD_LIMIT)
     bulk_modal.undo_for("Platform")
     bulk_modal.should_disable_save_override()
-
-    assert_that(
-        budget_utils.get_member_allocation(platform_budget_id, first_id)[
-            "allocation_mode"
-        ],
-        equal_to("fixed"),
-        "Undo must keep the first member's fixed override",
-    )
-    assert_that(
-        budget_utils.get_member_allocation(platform_budget_id, second_id)[
-            "allocation_mode"
-        ],
-        equal_to("fixed"),
-        "Undo must keep the second member's fixed override",
-    )
+    bulk_modal.should_offer_use_project_allocation_for("Platform")

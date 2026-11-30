@@ -262,12 +262,9 @@ class ProjectMembersBudgetSection(BasePage):
         return self
 
     @step
-    def should_not_show_bulk_selection_bar(self):
-        """Verify no 'N selected' bar is offered, so no bulk actions menu either.
-
-        The 'Bulk Actions' trigger and its 'Override budgets' item live inside this bar.
-        """
-        expect(self.bulk_actions_bar).to_have_count(0)
+    def should_not_show_bulk_selection(self):
+        """Verify no member row offers a selection checkbox, so 'Bulk Actions' cannot be opened."""
+        expect(self.page.locator("[data-selection-checkbox]")).to_have_count(0)
         return self
 
     @step
