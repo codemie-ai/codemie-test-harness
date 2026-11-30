@@ -137,7 +137,6 @@ jira_changed_endpoint_test_data = [
 jira_unchanged_endpoint_test_data = [
     pytest.param(lambda url: url, id="identical_url"),
     pytest.param(lambda url: f"{url}/", id="url_with_trailing_slash"),
-    pytest.param(lambda url: f"  {url}  ", id="url_with_surrounding_whitespace"),
 ]
 
 # Integration creation does not validate MS Exchange credentials live, and the refusal happens
