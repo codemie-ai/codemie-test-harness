@@ -71,6 +71,11 @@ def coverage_total_pattern(page_url: str) -> re.Pattern:
     )
 
 
+def coverage_lines(output: str) -> list[str]:
+    """The Coverage lines of a search_kb output, one per returned source."""
+    return [line for line in output.splitlines() if COVERAGE_KEY in line]
+
+
 def page_ids_cql(space_key: str, page_ids: list[str]) -> str:
     """CQL selecting exactly these pages."""
     return f'space = "{space_key}" AND id in ({", ".join(page_ids)})'
@@ -119,9 +124,14 @@ def long_page_spec() -> SearchPageSpec:
 
 
 def filler_page_spec() -> SearchPageSpec:
-    """A page of at least FILLER_MIN_PARTS parts whose body carries the query's extra words."""
+    """A page of at least FILLER_MIN_PARTS parts that fills the top_k results by body match.
+
+    Only the body paragraphs carry the query's extra words. The h2 headers are neutral: the
+    Confluence search also matches the query against each chunk's header metadata, so a header
+    holding the extra words would outrank a target that matches on one token only.
+    """
     sections = "".join(
-        f"<h2>Quarterly plan document {number}</h2>"
+        f"<h2>Period {number}</h2>"
         f"<p>This quarterly plan document lists the goals for period {number}. "
         "Find the quarterly plan document details here.</p>"
         for number in range(1, FILLER_PAGE_SECTIONS + 1)

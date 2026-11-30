@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 SEED_SEARCH_TIMEOUT_SECONDS = 60
 SEED_SEARCH_POLL_SECONDS = 3
+CQL_SEARCH_TIMEOUT_SECONDS = 180
+CQL_SEARCH_POLL_SECONDS = 5
 
 
 class ConfluenceUtils:
@@ -126,6 +128,10 @@ class ConfluenceUtils:
 
     def create_page(self, title: str, body: str) -> str:
         """Create a page in this instance's configured space; returns its id."""
+        return self.create_page_content(title, body)["id"]
+
+    def create_page_content(self, title: str, body: str) -> dict:
+        """Create a page in this instance's configured space; returns the created content."""
         endpoint = f"{self.confluence_url}{self.search_api_path}"
         payload = {
             "type": "page",
@@ -142,7 +148,7 @@ class ConfluenceUtils:
             timeout=60,
         )
         response.raise_for_status()
-        return response.json()["id"]
+        return response.json()
 
     def add_labels(self, page_id: str, labels: list[str]) -> None:
         """Add global labels to a page (``POST /rest/api/content/{id}/label``)."""
@@ -163,7 +169,66 @@ class ConfluenceUtils:
         ``base_url`` is the integration URL (``CONFLUENCE_URL``).
         """
         response = self._get(f"{self.confluence_url}{self.search_api_path}/{page_id}")
-        return self.confluence_url.strip("/") + response.json()["_links"]["webui"]
+        return self.page_web_url(response.json())
+
+    def page_web_url(self, content: dict) -> str:
+        """Web URL of a page from its content JSON, e.g. the response of ``create_page_content``.
+
+        Reading ``_links.webui`` from the create response avoids a GET that can return 404
+        right after the page is created.
+        """
+        return self.confluence_url.strip("/") + content["_links"]["webui"]
+
+    def wait_until_cql_finds_pages(
+        self,
+        cql: str,
+        labels_by_page_id: dict[str, list[str]],
+        timeout_seconds: int = CQL_SEARCH_TIMEOUT_SECONDS,
+    ) -> None:
+        """Poll a CQL search until it returns every page, each carrying its expected labels.
+
+        A just-created page reaches the Confluence search index with a delay; a datasource
+        created over it before then imports no pages.
+        """
+        endpoint = f"{self.confluence_url}{self.search_api_path}/search"
+        params = {
+            "cql": cql,
+            "limit": max(len(labels_by_page_id), 25),
+            "expand": "metadata.labels",
+        }
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            response = requests.get(
+                url=endpoint,
+                headers=self.headers,
+                auth=self.auth,
+                params=params,
+                verify=True,
+                timeout=60,
+            )
+            response.raise_for_status()
+            found = {
+                page["id"]: {
+                    label["name"]
+                    for label in page.get("metadata", {})
+                    .get("labels", {})
+                    .get("results", [])
+                }
+                for page in response.json().get("results", [])
+            }
+            missing = [
+                page_id
+                for page_id, labels in labels_by_page_id.items()
+                if page_id not in found or not set(labels) <= found[page_id]
+            ]
+            if not missing:
+                return
+            if time.monotonic() > deadline:
+                raise TimeoutError(
+                    f"CQL '{cql}' did not return pages {missing} with their labels "
+                    f"after {timeout_seconds}s; returned {sorted(found)}"
+                )
+            time.sleep(CQL_SEARCH_POLL_SECONDS)
 
     def _get(self, url: str, headers: Optional[dict] = None, **kwargs):
         """GET with this instance's auth; raises on an error status."""

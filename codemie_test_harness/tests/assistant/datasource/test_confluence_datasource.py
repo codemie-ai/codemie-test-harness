@@ -39,10 +39,12 @@ from codemie_test_harness.tests.test_data.pm_tools_test_data import (
     RESPONSE_FOR_CONFLUENCE_CLOUD_TOOL,
 )
 from codemie_test_harness.tests.test_data.confluence_metadata_search_test_data import (
+    COVERAGE_KEY,
     KB_SEARCH_SYSTEM_PROMPT,
     LONG_PAGE_MIN_TOTAL_PARTS,
     SearchPageSpec,
     coverage_entry,
+    coverage_lines,
     coverage_total_pattern,
     filler_page_spec,
     kb_query,
@@ -260,22 +262,33 @@ def metadata_search_pages(confluence_server_utils):
     created = []
 
     def _create(spec: SearchPageSpec) -> SearchPage:
-        page_id = confluence_server_utils.create_page(spec.title, spec.body)
+        content = confluence_server_utils.create_page_content(spec.title, spec.body)
+        page_id = content["id"]
         created.append(page_id)
         if spec.label_tokens:
             confluence_server_utils.add_labels(page_id, spec.label_tokens)
         return SearchPage(
             id=page_id,
-            url=confluence_server_utils.get_page_web_url(page_id),
+            url=confluence_server_utils.page_web_url(content),
             spec=spec,
         )
 
     try:
-        yield MetadataSearchPages(
+        pages = MetadataSearchPages(
             short=_create(short_page_spec()),
             long=_create(long_page_spec()),
             filler=_create(filler_page_spec()),
         )
+        # Datasources select these pages by the same CQL; wait until Confluence search
+        # returns all of them with their labels, or indexing imports no pages.
+        all_pages = [pages.short, pages.long, pages.filler]
+        confluence_server_utils.wait_until_cql_finds_pages(
+            page_ids_cql(
+                confluence_server_utils.space_key, [page.id for page in all_pages]
+            ),
+            {page.id: page.spec.label_tokens for page in all_pages},
+        )
+        yield pages
     finally:
         for page_id in created:
             confluence_server_utils.delete_confluence_page(page_id)
@@ -365,13 +378,44 @@ def search_kb_output(
         add_request_uuid=False,
     )
     assert_tool_triggered(Default.SEARCH_KB, triggered_tools)
+    # Thought authors are display names: "search_kb_<index>" saved as "Search Kb <Index>"
+    # (codemie agents/callbacks/utils/name_resolver.py:85, agent_streaming_callback.py:85).
+    author = Default.SEARCH_KB.value.replace("_", " ")
     history = conversation_utils.get_conversation_by_id(conversation_id).history
-    return "\n".join(
+    output = "\n".join(
         thought.message or ""
         for item in history
         for thought in item.thoughts or []
-        if Default.SEARCH_KB in (thought.author_name or "").lower()
+        if author in (thought.author_name or "").lower()
     )
+    assert_that(
+        output,
+        contains_string(COVERAGE_KEY),
+        "search_kb left its output, with Coverage lines, in the saved conversation",
+    )
+    return output
+
+
+class TargetPageNotReturned(AssertionError):
+    """The searched page is missing from search_kb results: the known product defect."""
+
+
+def assert_target_page_returned(actual, matcher, reason):
+    # Same hamcrest check; only the exception type changes, so the xfail marks below
+    # cover this check alone and every other assertion still fails the row.
+    try:
+        assert_that(actual, matcher, reason)
+    except AssertionError as error:
+        raise TargetPageNotReturned(str(error)) from error
+
+
+# Known product defect: strict so the rows fail loudly once the product is fixed;
+# raises= limits it to TargetPageNotReturned, so setup errors stay ERROR.
+METADATA_SEARCH_DEFECT = (
+    "Known product defect: a Confluence page excluded from LLM routing (more than "
+    "20 chunks) or matched only by section header is not returned in the top_k "
+    "results when another page's body is semantically close to the query"
+)
 
 
 @pytest.mark.parametrize(
@@ -380,7 +424,13 @@ def search_kb_output(
         pytest.param(lambda spec: spec.title_token, id="title"),
         pytest.param(lambda spec: spec.label_tokens[0], id="label"),
         # Regression only: the header text also reaches the chunk body through window joining.
-        pytest.param(lambda spec: spec.header_token, id="section header"),
+        pytest.param(
+            lambda spec: spec.header_token,
+            id="section header",
+            marks=pytest.mark.xfail(
+                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
+            ),
+        ),
     ],
 )
 @pytest.mark.datasource
@@ -413,18 +463,31 @@ def test_search_confluence_datasource_finds_page_by_metadata_with_extra_words(
         kb_query(token_of(target.spec)),
     )
 
-    assert_that(
+    assert_target_page_returned(
         output,
         contains_string(coverage_entry(target.url)),
-        "The target page is among the documents search_kb returned",
+        f"The target page is among the documents search_kb returned. "
+        f"Returned sources: {coverage_lines(output)}",
     )
 
 
 @pytest.mark.parametrize(
     "token_of",
     [
-        pytest.param(lambda spec: spec.title_token, id="title"),
-        pytest.param(lambda spec: spec.label_tokens[0], id="label"),
+        pytest.param(
+            lambda spec: spec.title_token,
+            id="title",
+            marks=pytest.mark.xfail(
+                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
+            ),
+        ),
+        pytest.param(
+            lambda spec: spec.label_tokens[0],
+            id="label",
+            marks=pytest.mark.xfail(
+                strict=True, raises=TargetPageNotReturned, reason=METADATA_SEARCH_DEFECT
+            ),
+        ),
     ],
 )
 @pytest.mark.datasource
@@ -457,11 +520,11 @@ def test_search_confluence_datasource_finds_long_page_by_metadata_with_extra_wor
     )
 
     coverage = coverage_total_pattern(target.url).search(output)
-    assert_that(
+    assert_target_page_returned(
         coverage,
         is_not(none()),
         f"The long page is among the documents search_kb returned, with a verified total. "
-        f"Output: {output[:2000]}",
+        f"Returned sources: {coverage_lines(output)}",
     )
     assert_that(
         int(coverage.group(2)),
