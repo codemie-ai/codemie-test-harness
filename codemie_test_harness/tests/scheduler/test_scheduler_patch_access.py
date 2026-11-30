@@ -37,6 +37,7 @@ import pytest
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 from hamcrest import (
+    all_of,
     assert_that,
     contains_string,
     equal_to,
@@ -424,13 +425,12 @@ def test_patch_scheduler_with_unknown_id_is_not_found(request, caller_fixture):
         contains_string("Scheduler not found"),
         "The 404 body must carry the standard not-found message.",
     )
-    for internal_text in (
-        "An internal error occurred",
-        "An unexpected error occurred",
-        "Internal Server Error",
-    ):
-        assert_that(
-            response.text,
-            not_(contains_string(internal_text)),
-            "The 404 body must not carry internal-error text.",
-        )
+    assert_that(
+        response.text,
+        all_of(
+            not_(contains_string("An internal error occurred")),
+            not_(contains_string("An unexpected error occurred")),
+            not_(contains_string("Internal Server Error")),
+        ),
+        "The 404 body must not carry internal-error text.",
+    )
