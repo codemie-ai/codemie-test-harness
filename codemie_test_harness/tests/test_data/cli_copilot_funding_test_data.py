@@ -58,6 +58,13 @@ class CopilotSessionSeed(CliSessionSeed):
             for event in super().events(project_name)
         ]
 
+    def evidence_headers(self) -> dict | None:
+        """The evidence the CLI sends this session's hook events with (read by
+        ingest_cli_sessions): that of a managed session, none for a native one."""
+        if self.entrypoint != MANAGED:
+            return None
+        return managed_copilot_headers(self.session_id)
+
 
 def managed_copilot_headers(session_id: str) -> dict:
     """The headers the CLI adds to every analytics batch of a codemie-copilot session whose

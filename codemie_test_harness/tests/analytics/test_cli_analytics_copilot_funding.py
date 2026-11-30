@@ -20,11 +20,11 @@ Unknown and its cost stays out of API spend. Both sessions are sent to the modul
 one user, so the project's Overview holds exactly these two.
 
 The SDK models of the session detail and the Overview drop the classification and funding
-fields, so both are read raw (CliAnalyticsApi).
+fields, so both are read raw (AnalyticsUtils.get_cli_session_detail, get_cli_overview).
 """
 
 import pytest
-from hamcrest import assert_that, close_to, equal_to, has_entries
+from hamcrest import assert_that, close_to, has_entries
 
 from codemie_test_harness.tests.test_data.cli_analytics_test_data import (
     COST_TOLERANCE,
@@ -37,46 +37,21 @@ from codemie_test_harness.tests.test_data.cli_copilot_funding_test_data import (
     MANAGED,
     NATIVE,
     get_copilot_funding_seeds,
-    managed_copilot_headers,
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
-from codemie_test_harness.tests.utils.cli_analytics_api_utils import CliAnalyticsApi
 
 
 @pytest.fixture(scope="module")
-def copilot_sessions(
-    analytics_utils,
-    cost_model,
-    cli_analytics_project,
-    cli_analytics_users,
-    ingest_cli_sessions,
-):
-    """A managed and a native Copilot session in the module's project, rolled up."""
+def copilot_sessions(seed_cli_sessions, cost_model):
+    """A managed and a native Copilot session in the module's project, rolled up, keyed
+    by entrypoint. The managed one is sent with the CLI's evidence (its seed's
+    evidence_headers). seed_cli_sessions keeps the first seeds of the module, so a rerun
+    of a failed setup sends only the session not yet accepted."""
     seeds = get_copilot_funding_seeds(
         cost_model.deployment_name or cost_model.base_name
     )
-    # The native session is sent the legacy way, which also makes its user a member of the
-    # project; the managed session is then sent by the same user with the CLI's evidence.
-    ingest_cli_sessions([seeds[NATIVE]])
-    managed = seeds[MANAGED]
-    cli_analytics_users[managed.user].analytics_utils.ingest_cli_evidence_hooks(
-        managed.events(cli_analytics_project),
-        cli_analytics_project,
-        managed_copilot_headers(managed.session_id),
-    )
-    for seed in seeds.values():
-        analytics_utils.wait_for_cli_session(seed.session_id)
-    return seeds
-
-
-def _read_data(analytics_utils, path: str, **params) -> dict:
-    response = CliAnalyticsApi(analytics_utils.client).read(path, **params)
-    assert_that(
-        response.status_code,
-        equal_to(200),
-        f"GET {path}: {response.text[:300]}",
-    )
-    return response.json()["data"]
+    stored = seed_cli_sessions(list(seeds.values()))
+    return {entrypoint: stored[seed.key] for entrypoint, seed in seeds.items()}
 
 
 @pytest.mark.cli_analytics
@@ -90,7 +65,7 @@ def test_copilot_session_is_classified_by_its_route(
     claimed as CodeMie-funded and stays unknown with no origin."""
     seed = copilot_sessions[entrypoint]
 
-    detail = _read_data(analytics_utils, f"/sessions/{seed.session_id}")
+    detail = analytics_utils.get_cli_session_detail(seed.session_id)["data"]
 
     assert_that(  # repro:symptom
         detail,
@@ -111,9 +86,7 @@ def test_overview_counts_routed_copilot_cost_as_api_spend(
     native_cost = session_catalog_cost(copilot_sessions[NATIVE], cost_model.cost)
 
     overview = poll_until(
-        lambda: _read_data(
-            analytics_utils, "/overview", projects=cli_analytics_project
-        ),
+        lambda: analytics_utils.get_cli_overview(cli_analytics_project),
         lambda data: data["kpis"]["total_sessions"] >= len(copilot_sessions),
         PRESENCE_TIMEOUT_S,
         PRESENCE_POLL_S,
