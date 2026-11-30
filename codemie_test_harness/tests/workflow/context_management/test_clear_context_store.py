@@ -60,7 +60,12 @@ def test_workflow_clear_context_store_false_default(
             StateModel(
                 id="generate_user",
                 assistant_id="data_gen",
-                task=f'Output JSON: {{"user_id": "{TEST_DATA["user_id"]}"}}',
+                task=(
+                    f'Output exactly this JSON and nothing else: {{"user_id": "{TEST_DATA["user_id"]}"}}. '
+                    # execute_workflow appends a REQUEST_UUID cache-buster to the input;
+                    # without this line the LLM may return it as the user ID.
+                    "The REQUEST_UUID in the input is not a user ID; ignore it."
+                ),
                 output_schema='{"user_id": "string"}',
                 next={"state_id": "generate_project"},
             ),
@@ -126,7 +131,12 @@ def test_workflow_clear_context_store_true(
             StateModel(
                 id="generate_user",
                 assistant_id="data_gen",
-                task=f'Output JSON: {{"user_id": "{TEST_DATA["user_id"]}"}}',
+                task=(
+                    f'Output exactly this JSON and nothing else: {{"user_id": "{TEST_DATA["user_id"]}"}}. '
+                    # execute_workflow appends a REQUEST_UUID cache-buster to the input;
+                    # without this line the LLM may return it as the user ID.
+                    "The REQUEST_UUID in the input is not a user ID; ignore it."
+                ),
                 output_schema='{"user_id": "string"}',
                 next={"state_id": "generate_project"},
             ),
