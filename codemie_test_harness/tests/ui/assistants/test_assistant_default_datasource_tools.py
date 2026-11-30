@@ -20,8 +20,10 @@ created through the API; the form is driven through the UI.
 """
 
 import pytest
-from hamcrest import assert_that, empty, equal_to
+from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
+from hamcrest import assert_that, empty, equal_to, has_item
 
+from codemie_test_harness.tests.enums.tools import Toolkit
 from codemie_test_harness.tests.test_data.default_datasource_tools_test_data import (
     SEARCH_KB,
 )
@@ -132,3 +134,41 @@ def test_deselected_search_kb_stays_deselected_after_save_and_new_kb_datasource(
     edit_page.tools.open_toolkit(CODEBASE_TOOLS_GROUP)
 
     edit_page.tools.should_have_tool_unchecked(SEARCH_KB_LABEL)
+
+
+@pytest.mark.assistant
+@pytest.mark.datasource
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_selected_tool_without_datasource_stays_enabled_and_saved(
+    page, assistant_factory, assistant_utils
+):
+    """A tool already on the assistant keeps working after its datasource is gone."""
+    tool_label = "List Branches In Repo"
+    test_assistant = assistant_factory.create(
+        toolkits=[
+            ToolKitDetails(
+                toolkit=Toolkit.GIT,
+                tools=[ToolDetails(name="list_branches_in_repo")],
+            )
+        ]
+    )
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    edit_page = assistants_page.click_assistant_edit(test_assistant.name)
+
+    edit_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
+    edit_page.tools.open_toolkit(Toolkit.GIT.value)
+    assert not edit_page.tools.is_tool_disabled(tool_label), (
+        "A selected tool must stay enabled when its datasource is missing"
+    )
+    edit_page.click_save()
+    assistants_page.should_see_updating_popup(
+        AssistantPopUpMessages.ASSISTANT_UPDATED_SUCCESS.value
+    )
+
+    saved = assistant_utils.get_assistant_by_id(test_assistant.id)
+    saved_tools = [tool.name for kit in saved.toolkits for tool in kit.tools]
+    assert_that(saved_tools, has_item("list_branches_in_repo"))
