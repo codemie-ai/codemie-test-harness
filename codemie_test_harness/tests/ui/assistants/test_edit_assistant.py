@@ -28,6 +28,11 @@ from codemie_test_harness.tests.ui.test_data.assistant_test_data import (
     toolkit_labels,
     AssistantValidationErrors,
     CodebaseTool,
+    GitTool,
+    Toolkit,
+)
+from codemie_test_harness.tests.ui.test_data.default_datasource_tools_ui_test_data import (
+    SEARCH_KB_LABEL,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
@@ -167,12 +172,17 @@ def test_edit_assistant_tools_interactions(
     # one (Codebase, Git, Search Knowledge Base). Such a tool cannot be selected
     # and is not saved; record it instead of clicking it.
     disabled_tools = set()
+    search_kb_disabled = False
     for section, content in TOOLKIT_TOOLS.items():
         if section == Section.AVAILABLE_TOOLS:
             edit_page.tools.select_section(section.value)
             for toolkit, tools in content.items():
                 for label in toolkit_labels(toolkit):
                     edit_page.tools.select_toolkit(section.value, label)
+                if toolkit == Toolkit.CODEBASE_TOOLS:
+                    search_kb_disabled = edit_page.tools.is_tool_disabled(
+                        SEARCH_KB_LABEL
+                    )
                 for tool in tools:
                     if tool in unavailable_tools:
                         continue
@@ -180,6 +190,17 @@ def test_edit_assistant_tools_interactions(
                         disabled_tools.add(tool)
                         continue
                     edit_page.tools.select_tool(tool.value)
+
+    # Skipping disabled tools must not hide a gate regression: tools known to need
+    # a datasource stay disabled for an assistant without one.
+    expected_disabled = set(GitTool) | (
+        set(CodebaseTool) - unavailable_tools - {CodebaseTool.SONAR}
+    )
+    assert expected_disabled <= disabled_tools, (
+        "Tools that need a datasource should be disabled: "
+        f"{sorted(t.value for t in expected_disabled - disabled_tools)}"
+    )
+    assert search_kb_disabled, f"{SEARCH_KB_LABEL} should be disabled without a KB"
 
     edit_page.click_save()
     edit_page.click_save_with_validation_skip()
