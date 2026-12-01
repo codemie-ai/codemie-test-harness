@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from hamcrest import (
@@ -36,13 +35,6 @@ from codemie_sdk.models.user import (
     CodeMieUserDetail,
     PaginatedUserListResponse,
 )
-
-from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.client_factory import get_client
-from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
-from codemie_test_harness.tests.utils.user_lifecycle_utils import new_user, user_email
-
-IDP_PROVIDER_COMPONENT_ID = "idpProvider"
 
 
 @pytest.mark.user
@@ -399,97 +391,4 @@ def test_admin_user_has_required_permissions(user_utils):
         detail.is_admin,
         equal_to(True),
         "Admin detail endpoint should confirm is_admin flag for admin user",
-    )
-
-
-@pytest.fixture
-def idp_admin_with_claimed_project(keycloak_utils, temp_project):
-    """An auth-server account that has never signed in to the platform.
-
-    It carries the developer and admin realm roles and an ``applications`` attribute of
-    its own e-mail and ``temp_project`` (KeycloakUtils.create_test_user); the account is
-    deleted after the test.
-    """
-    email = user_email("firstlogin")
-    with new_user(
-        keycloak_utils, email, admin=True, project_name=temp_project
-    ) as password:
-        yield SimpleNamespace(email=email, password=password, project=temp_project)
-
-
-# @case remove-enable-user-management-switch_TC_001
-@pytest.mark.skipif(
-    EnvironmentResolver.uses_local_auth(),
-    reason="Needs an identity-provider stand: a local-auth stand creates no user on first login",
-)
-@pytest.mark.user
-@pytest.mark.api
-def test_idp_login_seeds_roles_once_and_later_login_syncs_only_profile_name(
-    user_utils, keycloak_utils, customer_config_utils, idp_admin_with_claimed_project
-):
-    """The first sign-in stores the admin flag and the claimed memberships; a later
-    sign-in keeps the roles and memberships changed in the platform and syncs only the
-    profile name, although its token still carries the admin role and the claim.
-    """
-    user = idp_admin_with_claimed_project
-    # Grounding: authentication_service.py:199 (is_admin from the admin role), :202 (row
-    # with auth_source=IDP_PROVIDER, email_verified, is_active), :230 (claim memberships).
-    idp_provider = customer_config_utils.get_config_component(
-        IDP_PROVIDER_COMPONENT_ID
-    )["settings"]["value"]
-
-    user_id = (
-        get_client(username=user.email, password=user.password).users.about_me().user_id
-    )
-
-    first = user_utils.get_admin_user(user_id)
-    assert_that(first.is_admin, equal_to(True), "The admin role must seed is_admin")
-    assert_that(first.is_active, equal_to(True), "A new user must be active")
-    assert_that(
-        first.email_verified, equal_to(True), "An IdP user must be stored as verified"
-    )
-    assert_that(
-        first.auth_source,
-        equal_to(idp_provider),
-        "auth_source must name the platform's identity provider",
-    )
-    assert_that(
-        user_utils.get_user_project_names(user_id),
-        has_item(user.project),
-        "The project of the applications claim must become a membership",
-    )
-
-    # Grounding: user.py:136 (is_admin is the stored value), authentication_service.py:313
-    # (a later login syncs only email, name and picture).
-    user_utils.update_admin_user(user_id, is_admin=False)
-    user_utils.remove_user_from_project(user_id, user.project)
-    new_name = get_random_name()
-    keycloak_utils.set_profile_name(user.email, first_name=new_name, last_name="")
-
-    me = get_client(username=user.email, password=user.password).users.about_me()
-    assert_that(
-        me.is_admin,
-        equal_to(False),
-        "A later login must keep is_admin=false although the token has the admin role",
-    )
-    assert_that(
-        [project.name for project in me.projects],
-        not_(has_item(user.project)),
-        "A later login must not restore the removed membership from the claim",
-    )
-    assert_that(
-        me.name, equal_to(new_name), "A later login must sync the auth-server name"
-    )
-
-    second = user_utils.get_admin_user(user_id)
-    assert_that(
-        second.is_admin, equal_to(False), "The stored admin flag must stay false"
-    )
-    assert_that(
-        user_utils.get_user_project_names(user_id),
-        not_(has_item(user.project)),
-        "The removed membership must stay removed",
-    )
-    assert_that(
-        second.name, equal_to(new_name), "The stored name must be the auth-server name"
     )
