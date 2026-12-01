@@ -282,6 +282,23 @@ class WorkflowConfigPanel:
         """'Require input contracts' switch."""
         return self.config_panel.get_by_role("switch", name="Require input contracts")
 
+    @property
+    def workflow_runtime_validation_select(self) -> Locator:
+        """Workflow-level 'Runtime validation' select (contractModes.ts
+        WORKFLOW_RUNTIME_SELECT_ID); shown while runtime contract checks are on."""
+        return self.config_panel.locator("#workflow_runtime_validation_select")
+
+    @property
+    def workflow_runtime_validation_hint_button(self) -> Locator:
+        """'More information' button next to the workflow 'Runtime validation' label."""
+        return (
+            self.config_panel.locator(
+                'label[for="workflow_runtime_validation_select-input"]'
+            )
+            .locator("..")
+            .get_by_role("button", name="More information")
+        )
+
     def save_validation_option(self, label: str) -> Locator:
         """Option of the opened 'Save validation' list; the list renders at page level."""
         return self.page.get_by_role("option", name=label, exact=True)
@@ -830,6 +847,15 @@ class WorkflowConfigPanel:
         expect(
             self.config_panel.get_by_text("Require input contracts", exact=True)
         ).to_be_visible()
+        return self
+
+    @step
+    def should_have_runtime_validation_hint(self, hint: str):
+        """The workflow 'Runtime validation' select is shown and its help reads ``hint``."""
+        expect(self.workflow_runtime_validation_select).to_be_visible()
+        expect(self.workflow_runtime_validation_hint_button).to_have_attribute(
+            "data-tooltip-content", hint
+        )
         return self
 
     # ------ Config Panel Verifications ------

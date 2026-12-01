@@ -31,6 +31,13 @@ from codemie_test_harness.tests.ui.pageobject.workflows.workflow_config_panel im
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_issues_panel import (
     WorkflowIssuesPanel,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
+    WorkflowVersionHistoryPopup,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.execution_findings_section import (
+    NODE_FINDINGS_BADGE_TEST_ID,
+    SUMMARY_PATTERN,
+)
 
 # Node outline of a node flagged by issues (frontend editor/nodes/common.ts NODE_OUTLINE_CLASS).
 NODE_OUTLINE_CLASS = {
@@ -361,6 +368,15 @@ class BaseWorkflowFormPage(BasePage):
         expect(self._config_panel.yaml_tab).to_be_visible()
         return self._config_panel
 
+    @step
+    def open_visual_version_history(self) -> WorkflowVersionHistoryPopup:
+        """Open the graph version comparison from the editor's
+        'Version History (visual editor)' button."""
+        self._config_panel.version_history_visual_editor_button.click()
+        popup = WorkflowVersionHistoryPopup(self.page)
+        popup.should_be_visible()
+        return popup
+
     @property
     def workflow_config_panel(self) -> WorkflowConfigPanel:
         """The workflow configuration panel, whichever tab it shows."""
@@ -554,6 +570,17 @@ class BaseWorkflowFormPage(BasePage):
         expect(node).not_to_have_class(
             re.compile("|".join(NODE_OUTLINE_CLASS.values()))
         )
+        return self
+
+    @step
+    def should_have_no_node_findings_badge(self):
+        """The editor canvas renders its nodes without a runtime findings badge or summary
+        (badges exist only in execution mode, useWorkflowEditorExecution.ts)."""
+        expect(self.non_default_canvas_nodes.first).to_be_visible()
+        expect(self.canvas.get_by_test_id(NODE_FINDINGS_BADGE_TEST_ID)).to_have_count(0)
+        expect(
+            self.page.get_by_role("button").filter(has_text=SUMMARY_PATTERN)
+        ).to_have_count(0)
         return self
 
     @step
