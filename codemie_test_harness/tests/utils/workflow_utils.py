@@ -30,8 +30,8 @@ from codemie_sdk.models.workflow import (
     WorkflowUpdateRequest,
     WorkflowMode,
     WorkflowExecution,
-    WorkflowExecutionFinding,
 )
+from codemie_sdk.models.workflow_validation import WorkflowFinding
 from codemie_sdk.models.workflow_state import (
     WorkflowExecutionState,
     WorkflowExecutionStatusEnum,
@@ -1134,7 +1134,7 @@ class WorkflowUtils(BaseUtils):
         execution: WorkflowExecution,
         state_id: Optional[str] = None,
         check: Optional[str] = None,
-    ) -> List[WorkflowExecutionFinding]:
+    ) -> List[WorkflowFinding]:
         """The runtime contract findings of ``execution``, narrowed to one state and check when given."""
         return [
             finding
