@@ -20,10 +20,13 @@ This module contains tests for webhook functionality including:
 - Webhook triggering verification
 """
 
+import secrets
+
 import pytest
 from codemie_sdk.models.datasource import DataSourceStatus
 from requests import HTTPError
 
+from codemie_sdk.models.integration import CredentialValues
 from codemie_sdk.models.workflow import ExecutionStatus
 from hamcrest import (
     assert_that,
@@ -32,6 +35,7 @@ from hamcrest import (
     has_length,
     has_item,
     any_of,
+    not_none,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -492,6 +496,191 @@ class TestGitLabWebhookEventFilter:
         )
 
         assert_that(response.status_code, equal_to(401))
+
+
+_MASKED_VALUE = "**********"
+
+_WEBHOOK_SECRET_KEYS = ("github_webhook_secret", "gitlab_webhook_token")
+
+# (is_platform_admin, is_project_admin): project member, project admin, platform admin.
+_SECRET_VISIBILITY_ROLES = [
+    pytest.param(False, False, id="project_member"),
+    pytest.param(False, True, id="project_admin"),
+    pytest.param(True, False, id="platform_admin"),
+]
+
+_SIGNED_CALL_PROVIDERS = ["github", "gitlab"]
+
+
+def _send_signed_call(webhook_utils, provider, webhook_id, secret):
+    """Send the provider's authenticated delivery, signed or tokened with ``secret``."""
+    if provider == "github":
+        return webhook_utils.trigger_github_webhook(webhook_id, secret=secret)
+    return webhook_utils.trigger_gitlab_webhook(webhook_id, token=secret, action="open")
+
+
+def _credentials_by_key(integration):
+    return {cv.key: cv.value for cv in integration.credential_values}
+
+
+class TestWebhookSecretProtection:
+    """GitHub and GitLab webhook secrets are masked in responses and still authenticate calls."""
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    @pytest.mark.parametrize(
+        "is_platform_admin,is_project_admin", _SECRET_VISIBILITY_ROLES
+    )
+    def test_webhook_secrets_are_masked_for_every_role(
+        self,
+        is_platform_admin,
+        is_project_admin,
+        project_with_member_factory,
+        assistant,
+        webhook_integration,
+    ):
+        """A project member, a project admin and a platform admin all get both secrets masked."""
+        # @case webhook-secrets-stored-plaintext_TC_002
+        project_name, member_utils = project_with_member_factory(
+            is_platform_admin, is_project_admin
+        )
+        project_assistant = assistant(project_name=project_name)
+        created = webhook_integration(
+            get_random_name(),
+            "assistant",
+            project_assistant.id,
+            project_name=project_name,
+            extra_credentials={
+                "github_webhook_secret": get_random_name(),
+                "gitlab_webhook_token": get_random_name(),
+            },
+        )
+
+        available = member_utils.client.integrations.list_available()
+
+        listed = next((row for row in available if row.id == created.id), None)
+        assert_that(
+            listed, not_none(), "The role cannot see the project's WEBHOOK integration."
+        )
+        credentials = _credentials_by_key(listed)
+        for key in _WEBHOOK_SECRET_KEYS:
+            assert_that(
+                credentials.get(key),
+                equal_to(_MASKED_VALUE),
+                f"{key} is not masked in GET /v1/settings/user/available.",
+            )
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    @pytest.mark.parametrize("provider", _SIGNED_CALL_PROVIDERS)
+    def test_signed_call_is_accepted_and_wrong_secret_is_rejected(
+        self, provider, assistant, webhook_integration, webhook_utils
+    ):
+        """A call authenticated with the saved secret is accepted; a wrong secret gets 401."""
+        # @case webhook-secrets-stored-plaintext_TC_004
+        project_assistant = assistant()
+        webhook_id = get_random_name()
+        secret = get_random_name()
+        secret_key = (
+            "github_webhook_secret" if provider == "github" else "gitlab_webhook_token"
+        )
+        webhook_integration(
+            webhook_id,
+            "assistant",
+            project_assistant.id,
+            extra_credentials={secret_key: secret},
+        )
+
+        accepted = _send_signed_call(webhook_utils, provider, webhook_id, secret)
+        rejected = _send_signed_call(
+            webhook_utils, provider, webhook_id, f"{secret}-wrong"
+        )
+
+        assert_that(accepted.status_code, equal_to(200))
+        assert_that(
+            accepted.json()["message"], equal_to("Webhook invoked successfully")
+        )
+        assert_that(rejected.status_code, equal_to(401))
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_resave_with_masked_secrets_keeps_stored_secrets(
+        self, assistant, webhook_integration, integration_utils, webhook_utils
+    ):
+        """Saving the integration as listed (secrets sent as the mask) leaves the stored secrets unchanged."""
+        # @case webhook-secrets-stored-plaintext_TC_005
+        project_assistant = assistant()
+        webhook_id = get_random_name()
+        github_secret = get_random_name()
+        gitlab_token = get_random_name()
+        created = webhook_integration(
+            webhook_id,
+            "assistant",
+            project_assistant.id,
+            extra_credentials={
+                "github_webhook_secret": github_secret,
+                "gitlab_webhook_token": gitlab_token,
+            },
+        )
+
+        resave_request = created.model_copy(
+            update={
+                "credential_values": [
+                    CredentialValues(key=cv.key, value=_MASKED_VALUE)
+                    if cv.key in _WEBHOOK_SECRET_KEYS
+                    else cv
+                    for cv in created.credential_values
+                ]
+            }
+        )
+        update_response = integration_utils.update_integration(resave_request)
+
+        assert_that(
+            update_response["message"], equal_to("Specified credentials updated")
+        )
+        for provider, secret in (("github", github_secret), ("gitlab", gitlab_token)):
+            response = _send_signed_call(webhook_utils, provider, webhook_id, secret)
+            assert_that(
+                response.status_code,
+                equal_to(200),
+                f"The original {provider} secret is no longer accepted after the masked re-save.",
+            )
+            overwritten = _send_signed_call(
+                webhook_utils, provider, webhook_id, _MASKED_VALUE
+            )
+            assert_that(
+                overwritten.status_code,
+                equal_to(401),
+                f"The mask was stored as the {provider} secret by the re-save.",
+            )
+
+    @pytest.mark.webhook
+    @pytest.mark.api
+    def test_numeric_gitlab_token_is_saved_and_accepted(
+        self, assistant, webhook_integration, webhook_utils
+    ):
+        """A JSON number sent as gitlab_webhook_token is stored as its string form and authenticates."""
+        # @case webhook-secrets-stored-plaintext_TC_006
+        project_assistant = assistant()
+        webhook_id = get_random_name()
+        numeric_token = 1_000_000_000 + secrets.randbelow(9_000_000_000)
+
+        created = webhook_integration(
+            webhook_id,
+            "assistant",
+            project_assistant.id,
+            extra_credentials={"gitlab_webhook_token": numeric_token},
+        )
+
+        assert_that(created, not_none(), "The integration was not created.")
+        accepted = webhook_utils.trigger_gitlab_webhook(
+            webhook_id, token=str(numeric_token), action="open"
+        )
+        rejected = webhook_utils.trigger_gitlab_webhook(
+            webhook_id, token=str(numeric_token + 1), action="open"
+        )
+        assert_that(accepted.status_code, equal_to(200))
+        assert_that(rejected.status_code, equal_to(401))
 
 
 @pytest.mark.webhook
