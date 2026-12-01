@@ -48,19 +48,17 @@ def enough_datasources():
     existing = client.datasources.list(per_page=200)
     created = []
 
-    if len(existing) <= _MIN_DATASOURCES:
-        needed = _TARGET_DATASOURCES - len(existing)
-        for _ in range(needed):
-            ds = utils.create_file_datasource(files=[_TXT_FILE])
-            created.append(ds)
+    try:
+        if len(existing) <= _MIN_DATASOURCES:
+            needed = _TARGET_DATASOURCES - len(existing)
+            for _ in range(needed):
+                ds = utils.create_file_datasource(files=[_TXT_FILE])
+                created.append(ds)
 
-    yield
-
-    for ds in created:
-        try:
-            utils.delete_datasource(ds)
-        except Exception as e:
-            logger.warning(f"Failed to delete datasource {ds}: {e}")
+        yield
+    finally:
+        for ds in created:
+            utils.safe_delete_datasource(ds)
 
 
 @pytest.fixture

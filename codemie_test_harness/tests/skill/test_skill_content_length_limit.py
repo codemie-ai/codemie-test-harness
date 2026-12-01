@@ -48,7 +48,10 @@ def skill_content_limit_manager(client):
     # Teardown: delete the key (restores built-in default) and remove created skills.
     client.dynamic_config.delete("SKILL_MAX_CONTENT_LENGTH")
     for skill_id in skill_ids_to_clean:
-        client.skills.delete(skill_id)
+        try:
+            client.skills.delete(skill_id)
+        except Exception:
+            pass
 
 
 @pytest.mark.not_for_parallel_run

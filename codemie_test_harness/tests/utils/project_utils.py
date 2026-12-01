@@ -696,6 +696,14 @@ class ProjectUtils(BaseUtils):
         self.delete_project_scoped_entities(project_name)
         self.delete_project(project_name)
 
+    def delete_project_cascade_quietly(self, project_name: str) -> None:
+        """``delete_project_cascade`` for a finalizer: a project the test already deleted,
+        or any other failure, is logged and never masks the test's own result."""
+        try:
+            self.delete_project_cascade(project_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete project {project_name}: {e}")
+
     def delete_matching_projects(
         self, name_predicate: Callable[[str], bool], search: Optional[str] = None
     ) -> int:

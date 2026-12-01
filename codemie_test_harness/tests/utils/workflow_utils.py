@@ -601,7 +601,14 @@ class WorkflowUtils(BaseUtils):
         return template.format(**values) if values else template
 
     def delete_workflow(self, workflow):
-        for conversation in self.client.conversations.list():
+        try:
+            conversations = self.client.conversations.list()
+        except Exception as e:
+            logger.warning(
+                f"Failed to list conversations of workflow {workflow.id}: {e}"
+            )
+            conversations = []
+        for conversation in conversations:
             if conversation.initial_assistant_id == workflow.id:
                 try:
                     self.client.conversations.delete(conversation.id)
