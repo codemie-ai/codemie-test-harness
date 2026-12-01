@@ -40,6 +40,7 @@ pytestmark = [
 # /v1/messages endpoint tests
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -108,6 +109,7 @@ def test_messages_endpoint_without_authentication(proxy_utils, default_llm):
     assert_that(response.status_code, equal_to(302))
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy
@@ -141,6 +143,7 @@ def test_messages_endpoint_with_integration_header(
     assert_that(response.status_code, equal_to(200))
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.llm
 @pytest.mark.proxy

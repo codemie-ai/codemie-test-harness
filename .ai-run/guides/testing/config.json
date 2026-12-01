@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-11-17T10:36:16Z",
+  "generated": "2026-12-01T13:33:43Z",
   "test_repo": {
     "separate": false,
     "root": "."
@@ -24,7 +24,9 @@
     "mode": "worktree",
     "root": "../.stlc-worktrees",
     "setup": "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install",
-    "copy": ["codemie_test_harness/.env"],
+    "copy": [
+      "codemie_test_harness/.env"
+    ],
     "base": "remote-default",
     "cleanup": "ask"
   },
@@ -93,7 +95,19 @@
     "commit": {
       "status": "detected",
       "pattern": "<type>(test-harness): <subject>",
-      "types_observed": ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"],
+      "types_observed": [
+        "feat",
+        "fix",
+        "docs",
+        "style",
+        "refactor",
+        "perf",
+        "test",
+        "build",
+        "ci",
+        "chore",
+        "revert"
+      ],
       "example": "test(test-harness): add cost center rollup tests"
     },
     "mr_title": {
@@ -173,7 +187,12 @@
         "commit": {
           "status": "detected",
           "pattern": "<type>(python): <subject>",
-          "types_observed": ["feat", "fix", "chore", "ci"],
+          "types_observed": [
+            "feat",
+            "fix",
+            "chore",
+            "ci"
+          ],
           "example": "feat(python): add budget archive method"
         },
         "mr_title": {
@@ -183,5 +202,25 @@
         }
       }
     }
-  ]
+  ],
+  "prod_suite": {
+    "enabled": true,
+    "layers": {
+      "api": {
+        "marker": "@pytest.mark.prod_regression"
+      },
+      "e2e_ui": {
+        "marker": "@pytest.mark.prod_regression"
+      }
+    },
+    "ticket_types": [
+      "feature"
+    ],
+    "selection": "critical-paths",
+    "exclude_roles": [
+      "maintainer",
+      "auditor"
+    ],
+    "max_test_seconds": 240
+  }
 }

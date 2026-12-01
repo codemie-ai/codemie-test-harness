@@ -277,6 +277,7 @@ def test_field_absent_from_override_keeps_yaml_value(
 
 
 @pytest.mark.customer_configuration
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_runtime_component_override_write_rejected(customer_config_utils):
     """

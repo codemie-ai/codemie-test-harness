@@ -23,6 +23,7 @@ import requests
 from hamcrest import assert_that, equal_to, is_in, less_than
 
 
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke
@@ -41,6 +42,7 @@ def test_swagger_endpoint_is_accessible(swagger_utils):
 
 
 @pytest.mark.sanity
+@pytest.mark.prod_regression
 @pytest.mark.api
 @pytest.mark.swagger
 @pytest.mark.smoke

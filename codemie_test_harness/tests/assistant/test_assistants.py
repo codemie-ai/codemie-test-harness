@@ -84,6 +84,7 @@ def test_create_assistant(assistant_utils, default_llm):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_all_assistants(search_utils):
     response = search_utils.list_assistants(filters=None)
@@ -95,6 +96,7 @@ def test_get_all_assistants(search_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_prebuilt_assistants(assistant_utils):
     response = assistant_utils.get_prebuilt_assistant()
@@ -144,6 +146,7 @@ def test_get_assistant_context(assistant_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_available_tools(assistant_utils):
     response = assistant_utils.get_assistant_tools()
@@ -188,6 +191,7 @@ def test_get_assistant_by_slug(assistant_utils):
 @pytest.mark.sanity
 @pytest.mark.smoke
 @pytest.mark.assistant
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_list_assistants_minimal_response(assistant_utils):
     assistants = assistant_utils.get_assistants()
