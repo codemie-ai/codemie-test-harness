@@ -76,6 +76,10 @@ NON_OBJECT_OUTPUT_ACTUAL = "array"
 WARN_RUN_SUMMARY = "2 contract findings on 2 nodes"
 # Graph of that workflow in a read-only view: Start, src, inp and End.
 WARN_WORKFLOW_GRAPH_NODES = 4
+# Saving that workflow in the editor reports one contract warning: the output contract of
+# ``src`` disagrees with its own mappings on the type of ``count`` (EditWorkflowPage.tsx
+# warningsToast). The toast reads 'Workflow saved with 1 warning'.
+WARN_WORKFLOW_SAVE_WARNINGS = 1
 
 INPUT_GROUP_ONE = "Input contract (1 finding)"
 OUTPUT_GROUP_ONE = "Output contract (1 finding)"
@@ -113,6 +117,9 @@ STRICT_FAILURE_REASON = (
     f"Contract input check failed for state '{STRICT_STATE_ID}' (1 finding(s))"
 )
 STRICT_RUN_SUMMARY = "1 contract finding on 1 node"
+# The workflow's own states. A failed run also gets the backend's generic failure row
+# 'AI/Run Thoughts' (workflow.py _handle_task_exception), which is not one of them.
+STRICT_WORKFLOW_STATE_IDS = [STRICT_PREP_STATE_ID, STRICT_STATE_ID]
 FAILED_ROW_STATUS = "Failed"
 
 # ---------------------------------------------------------------------------

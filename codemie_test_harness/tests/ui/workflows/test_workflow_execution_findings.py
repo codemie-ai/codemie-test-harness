@@ -82,10 +82,12 @@ from codemie_test_harness.tests.ui.test_data.workflow_execution_findings_test_da
     STRICT_PREP_STATE_ID,
     STRICT_RUN_SUMMARY,
     STRICT_STATE_ID,
+    STRICT_WORKFLOW_STATE_IDS,
     TYPED_FIELD,
     WARN_MODE,
     WARN_RUN_SUMMARY,
     WARN_WORKFLOW_GRAPH_NODES,
+    WARN_WORKFLOW_SAVE_WARNINGS,
     build_capped_findings_yaml,
     build_iterator_findings_yaml,
     build_provenance_yaml,
@@ -294,7 +296,8 @@ def test_findings_badge_shown_only_in_execution_view(page, ui_run, project_membe
     panel = edit_page.open_node_config_panel(INPUT_FINDING_STATE_ID)
     panel.select_runtime_validation(STRICT_MODE)
     panel.click_save()
-    edit_page.save_workflow()
+    # The fixture's deliberate type mismatch makes the save report one contract warning.
+    edit_page.save_workflow_with_warnings(WARN_WORKFLOW_SAVE_WARNINGS)
 
     edit_page.navigate_to(run.workflow.id)
     popup = edit_page.open_visual_version_history()
@@ -328,9 +331,12 @@ def test_strict_contract_failure_shows_reason_error_cards_and_one_failed_row(ui_
     run = ui_run(build_strict_failure_yaml(), ExecutionStatus.FAILED)
     findings = run.executions_page.findings
 
+    findings.wait_for_summary(STRICT_RUN_SUMMARY)
     findings.should_show_summary(STRICT_RUN_SUMMARY)
     findings.should_have_summary_severity("error")
-    findings.should_have_failed_rows([STRICT_STATE_ID])
+    findings.should_have_failed_workflow_rows(
+        [STRICT_STATE_ID], STRICT_WORKFLOW_STATE_IDS
+    )
     findings.should_have_no_row_chip(STRICT_PREP_STATE_ID)
     findings.should_have_rows_with_chip(STRICT_STATE_ID, 1, ONE_FINDING_CHIP)
 
@@ -343,6 +349,7 @@ def test_strict_contract_failure_shows_reason_error_cards_and_one_failed_row(ui_
         INPUT_FINDING_EXPECTED,
         INPUT_FINDING_ACTUAL,
     )
+    findings.should_have_card_mode_badge(INPUT_FINDING_MESSAGE, STRICT_MODE)
     run.executions_page.should_have_step_result_containing(STRICT_FAILURE_REASON)
 
 

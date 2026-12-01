@@ -56,6 +56,14 @@ CARD_BORDER_CLASS_BY_MODE = {
     "warn": "border-aborted-secondary",
     "strict": "border-border-error/50",
 }
+# StatusBadge.tsx: text colour of the mode badge, amber for WARNING and red for ERROR.
+CARD_BADGE_CLASS_BY_MODE = {
+    "warn": "text-aborted-primary",
+    "strict": "text-failed-secondary",
+}
+# The findings of a run can show up a few seconds after its final status (about 2 s on the
+# stand for a strict failure); a wait for them gets this much time.
+FINDINGS_ARRIVAL_TIMEOUT_MS = 15_000
 
 
 class ExecutionFindingsSection(BasePage):
@@ -218,6 +226,40 @@ class ExecutionFindingsSection(BasePage):
         expect(failed).to_have_count(len(names))
         for name in names:
             expect(self.row(name).get_by_text("Failed", exact=True)).to_be_visible()
+        return self
+
+    @step
+    def should_have_failed_workflow_rows(self, names: list[str], state_ids: list[str]):
+        """Among the workflow's own states ``state_ids``, exactly ``names`` show 'Failed'.
+
+        Each state has one row (it was not retried), so a failed state is not also shown
+        as succeeded. Rows the backend adds to every failed run, such as 'AI/Run Thoughts'
+        (workflow.py _handle_task_exception), are not workflow states and are not counted.
+        """
+        for state_id in state_ids:
+            expect(self.row(state_id)).to_have_count(1)
+            expect(self.row(state_id).get_by_text("Failed", exact=True)).to_have_count(
+                1 if state_id in names else 0
+            )
+        return self
+
+    @step
+    def wait_for_summary(self, text: str):
+        """Wait until the findings arrive and the summary shows ``text``."""
+        expect(self.summary_button).to_contain_text(
+            text, timeout=FINDINGS_ARRIVAL_TIMEOUT_MS
+        )
+        return self
+
+    @step
+    def should_have_card_mode_badge(self, message: str, mode: str):
+        """The mode badge of the card ``message`` reads ``mode`` in its severity colour;
+        the card shows the mode, never the outcome word 'ERROR' (FindingCard.tsx)."""
+        card = self.finding_card(message)
+        badge = card.get_by_role("status", name=mode, exact=True)
+        expect(badge).to_have_text(mode)
+        expect(badge).to_contain_class(CARD_BADGE_CLASS_BY_MODE[mode])
+        expect(card).not_to_contain_text("ERROR")
         return self
 
     @step
