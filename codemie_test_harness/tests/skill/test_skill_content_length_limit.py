@@ -27,6 +27,9 @@ from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_response,
 )
+from codemie_test_harness.tests.utils.logger_util import setup_logger
+
+logger = setup_logger(__name__)
 
 
 @pytest.fixture
@@ -50,8 +53,8 @@ def skill_content_limit_manager(client):
     for skill_id in skill_ids_to_clean:
         try:
             client.skills.delete(skill_id)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Failed to delete skill {skill_id}: {e}")
 
 
 @pytest.mark.not_for_parallel_run

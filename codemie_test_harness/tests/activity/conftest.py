@@ -155,17 +155,6 @@ def trail_project(project_utils):
 
 
 @pytest.fixture
-def audit_project_name(project_utils):
-    """A fresh project name for a test that creates the project itself.
-
-    The project is removed after the test when it still exists; a test may delete it itself.
-    """
-    name = get_random_name()
-    yield name
-    project_utils.delete_project_cascade_quietly(name)
-
-
-@pytest.fixture
 def trail_project_admin(trail_project, platform_user, project_utils):
     """platform_user, made administrator of trail_project; unassigned again on teardown."""
     project_utils.assign_user_to_project(
