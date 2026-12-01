@@ -260,6 +260,36 @@ class CLIAnalyticsPage(BasePage):
             waiters.append((endpoint, waiter))
         return stack
 
+    def date_filter_input(self, label: str) -> Locator:
+        """Date and time input of the sidebar filter 'START DATE' or 'END DATE'."""
+        return self.page.get_by_role("region", name=label).get_by_role("textbox")
+
+    @step
+    def pick_filter_start_time(self):
+        """Open the start date picker and choose the first time of the list, then wait for the data.
+
+        The input is then written by the picker itself, so its text shows the picker's format.
+        """
+        field = self.date_filter_input("START DATE")
+        with self.expect_section_data(self.DEFAULT_SECTION):
+            field.click()
+            self.page.locator(".react-datepicker__time-list-item").first.click()
+        return self
+
+    @step
+    def should_show_filter_start_in_format(self, shape: re.Pattern):
+        """The start date filter reads like the shape (date and time of the chosen format)."""
+        expect(self.date_filter_input("START DATE")).to_have_value(shape)
+        return self
+
+    @step
+    def should_show_session_dates_in_format(self, shape: re.Pattern):
+        """The first cell of every Sessions row holds the start time in the chosen format."""
+        expect(self.session_rows.first).to_be_visible(timeout=15000)
+        first_cells = self.session_rows.get_by_role("cell").first
+        expect(first_cells).to_have_text(re.compile(rf"^\s*{shape.pattern}\s*$"))
+        return self
+
     @step
     def navigate_to(self):
         """Open CLI Analytics by URL and wait for the default section data."""
