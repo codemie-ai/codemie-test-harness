@@ -15,6 +15,7 @@
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1089,14 +1090,19 @@ class WorkflowUtils(BaseUtils):
     def get_state_rows(
         self, workflow_id: str, execution_id: str, state_name: str
     ) -> list:
-        """Every execution-state row of the run for the YAML state ``state_name``, one per attempt or item."""
+        """Every execution-state row of the run for the YAML state ``state_name``, one per attempt or item.
+
+        An agent node run per item names its rows ``"<state> <i> of <n>"`` (``"<state> <outer>-<i>/<n>"``
+        when nested), per the backend's ``AgentNode.get_node_name``; those rows belong to the state too.
+        """
+        row_name = re.compile(rf"{re.escape(state_name)}(?: \d+ of \d+| \d+-\d+/\d+)?")
         states_service = self.client.workflows.executions(workflow_id).states(
             execution_id
         )
         return [
             state
             for state in self._list_all_states(states_service)
-            if state.name == state_name
+            if state.name and row_name.fullmatch(state.name)
         ]
 
     def get_state_row_output(

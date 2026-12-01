@@ -626,6 +626,9 @@ def extra_keys_workflow() -> WorkflowYamlModel:
 
 SEED_STATE = "seed"
 CONSUMER_STATE = "consume"
+# The remover variant only: writes the field, then picks the branch that runs ``seed`` or goes straight to ``consume``.
+LOAD_STATE = "load_customer"
+KEEP_FLAG = "keep_customer"
 
 PROVENANCE_PRODUCER = "producer"
 PROVENANCE_REMOVER = "remover"
@@ -636,17 +639,19 @@ def provenance_workflow(variant: str) -> WorkflowYamlModel:
     """``consume`` requires ``customer_id`` (warn); ``seed`` decides why it is missing at run time.
 
     producer: ``seed`` maps ``customer_id``, but its script fails and ``on_error: skip`` drops it.
-    remover: ``seed`` writes ``customer_id`` and its transition resets it.
+    remover: ``load_customer`` writes ``customer_id``; its condition (``keep_customer`` is false, so
+        ``otherwise``) runs ``seed``, whose transition resets the field before ``consume``. The other branch
+        goes straight to ``consume``. One alternative keeps the field, so the save-time linker reports a
+        warning (not every alternative provides it) and the workflow saves; a straight removal on every path
+        is a blocking error at save time.
     none: nothing writes ``customer_id``.
     """
-    next_state = {"state_id": CONSUMER_STATE}
+    if variant == PROVENANCE_REMOVER:
+        return _provenance_remover_workflow()
     on_error = "fail"
     if variant == PROVENANCE_PRODUCER:
         mappings = [failing_script(REQUIRED_FIELD)]
         on_error = "skip"
-    elif variant == PROVENANCE_REMOVER:
-        mappings = [constant(REQUIRED_FIELD, "C-1")]
-        next_state["reset_keys_in_context_store"] = [REQUIRED_FIELD]
     else:
         mappings = [constant("other", "value")]
     return WorkflowYamlModel(
@@ -656,13 +661,51 @@ def provenance_workflow(variant: str) -> WorkflowYamlModel:
             transform_node(f"{CONSUMER_STATE}_node", [constant("consumed", "yes")]),
         ],
         states=[
-            transform_state(SEED_STATE, next_state=next_state),
-            transform_state(
-                CONSUMER_STATE,
-                input_schema=input_contract({REQUIRED_FIELD: "string"}),
-                runtime_validation=WARN,
-            ),
+            transform_state(SEED_STATE, next_state={"state_id": CONSUMER_STATE}),
+            _provenance_consumer_state(),
         ],
+    )
+
+
+def _provenance_remover_workflow() -> WorkflowYamlModel:
+    return WorkflowYamlModel(
+        enable_summarization_node=False,
+        custom_nodes=[
+            transform_node(
+                f"{LOAD_STATE}_node",
+                [constant(REQUIRED_FIELD, "C-1"), constant(KEEP_FLAG, False)],
+            ),
+            transform_node(f"{SEED_STATE}_node", [constant("other", "value")]),
+            transform_node(f"{CONSUMER_STATE}_node", [constant("consumed", "yes")]),
+        ],
+        states=[
+            transform_state(
+                LOAD_STATE,
+                next_state={
+                    "condition": {
+                        "expression": KEEP_FLAG,
+                        "then": CONSUMER_STATE,
+                        "otherwise": SEED_STATE,
+                    }
+                },
+            ),
+            transform_state(
+                SEED_STATE,
+                next_state={
+                    "state_id": CONSUMER_STATE,
+                    "reset_keys_in_context_store": [REQUIRED_FIELD],
+                },
+            ),
+            _provenance_consumer_state(),
+        ],
+    )
+
+
+def _provenance_consumer_state():
+    return transform_state(
+        CONSUMER_STATE,
+        input_schema=input_contract({REQUIRED_FIELD: "string"}),
+        runtime_validation=WARN,
     )
 
 
