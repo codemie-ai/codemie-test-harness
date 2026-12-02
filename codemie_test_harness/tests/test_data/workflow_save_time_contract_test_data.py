@@ -1139,7 +1139,11 @@ def shadowed_literal_binding_yaml(llm_model: str) -> str:
 
 
 def name_matched_removal_yaml(llm_model: str) -> str:
-    """No bindings: both parameters are read from the context by name; ``content`` is removed before the tool."""
+    """No bindings: both parameters are read from the context by name; ``content`` is removed before the tool.
+
+    ``cleaner`` declares an output contract without ``file_path``: a known writer that leaves it as ``writer``
+    set it. Without a contract it would be an unknown writer, which makes ``file_path`` unverified.
+    """
     return _tool_workflow(
         llm_model,
         [
@@ -1148,7 +1152,11 @@ def name_matched_removal_yaml(llm_model: str) -> str:
                 to(CLEANER_STATE, clear_context_store=KEEP_CURRENT),
                 output_schema=schema({FILE_PATH: "string", CONTENT: "string"}),
             ),
-            agent(CLEANER_STATE, to(TOOL_STATE, reset_keys_in_context_store=[CONTENT])),
+            agent(
+                CLEANER_STATE,
+                to(TOOL_STATE, reset_keys_in_context_store=[CONTENT]),
+                output_schema=STATUS_SCHEMA,
+            ),
         ],
         {},
     )
@@ -1358,9 +1366,8 @@ def parity_yaml(llm_model: str) -> str:
     )
 
 
-# --- TC-022: built-in templates -------------------------------------------------------------------------------
+# --- TC-020: autonomous template ------------------------------------------------------------------------------
 
-UNSTRUCTURED_DATA_TEMPLATE = "Test Cases Generation from Unstructured Data"
 AUTONOMOUS_DISABLED_STATUS = 410
 AUTONOMOUS_TEMPLATE = "Autonomous Onboarding Workflow Example"
 

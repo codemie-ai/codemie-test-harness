@@ -23,10 +23,7 @@ from typing import List, Optional
 import time
 
 
-import requests
-from dataclasses import dataclass
-
-from codemie_sdk.exceptions import ApiError, ContractValidationError
+from codemie_sdk.exceptions import ApiError
 from codemie_sdk.models.workflow import (
     ExecutionStatus,
     WorkflowCreateRequest,
@@ -64,20 +61,6 @@ from time import sleep
 workflow_endpoint = "/v1/workflows"
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class TemplateDryRun:
-    """The pre-save dry-run of one built-in template.
-
-    Exactly one of ``result`` (accepted), ``contract_error`` (rejected by contract validation) and
-    ``rejected_status`` (rejected by an earlier validation layer, so no contract was checked) is set.
-    """
-
-    name: str
-    result: Optional[WorkflowDryRunResult] = None
-    contract_error: Optional[ContractValidationError] = None
-    rejected_status: Optional[int] = None
 
 
 class WorkflowUtils(BaseUtils):
@@ -662,42 +645,6 @@ class WorkflowUtils(BaseUtils):
             for template in self.get_prebuilt_workflows()
             if template.name == name
         )
-
-    @staticmethod
-    def contract_rejected_templates(runs: List[TemplateDryRun]) -> List[str]:
-        """Names of the templates whose dry-run was rejected by contract validation, with the first error."""
-        return [
-            f"{run.name}: {run.contract_error.errors[0].message if run.contract_error.errors else ''}"
-            for run in runs
-            if run.contract_error is not None
-        ]
-
-    @staticmethod
-    def template_dry_run(runs: List[TemplateDryRun], name: str) -> TemplateDryRun:
-        return next(run for run in runs if run.name == name)
-
-    def dry_run_prebuilt_templates(self) -> List[TemplateDryRun]:
-        """Pre-save dry-run of every built-in template that is not autonomous, as the stand returns them.
-
-        A template an earlier validation layer rejects (for example a ``${input:...}`` placeholder in place of
-        a datasource id) is kept with its HTTP status: that layer runs before the contract check.
-        """
-        runs = []
-        for template in self.get_prebuilt_workflows():
-            if template.mode == WorkflowMode.AUTONOMOUS:
-                continue
-            try:
-                result = self.dry_run_workflow(template.yaml_config, template.mode)
-                runs.append(TemplateDryRun(template.name, result=result))
-            except ContractValidationError as error:
-                runs.append(TemplateDryRun(template.name, contract_error=error))
-            except requests.HTTPError as error:
-                runs.append(
-                    TemplateDryRun(
-                        template.name, rejected_status=error.response.status_code
-                    )
-                )
-        return runs
 
     def publish_workflow_to_marketplace(
         self, workflow_id: str, categories: List[str]

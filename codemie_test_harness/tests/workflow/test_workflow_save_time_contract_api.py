@@ -218,7 +218,9 @@ def test_rejected_save_reports_the_contract_validation_error_type(
                 path="",
                 config_path="input_schema",
                 config_section="states",
-                config_line=instance_of(int),
+                # The state has no input_schema key, so there is no line to point at; findings on keys that
+                # exist carry an int config_line (test_contract_finding_locates_its_field_in_the_configuration).
+                config_line=none(),
                 outcome=OUTCOME_ERROR,
             )
         ),

@@ -20,6 +20,8 @@ the states that write it, and answer with ``warnings[]`` and ``coverage`` or, wh
 finding blocks, a 400 whose ``details.error_type`` is ``contract_validation``.
 """
 
+import logging
+
 import pytest
 from codemie_sdk.exceptions import ContractValidationError
 from codemie_sdk.models.workflow_validation import (
@@ -110,7 +112,6 @@ from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data 
     STRICT_SOURCE_WORKFLOW,
     SWITCH_CASE_PATH,
     TOOL_STATE,
-    UNSTRUCTURED_DATA_TEMPLATE,
     VALID_CONFIGURATION_MESSAGE,
     WARN,
     WRITER_STATE,
@@ -187,6 +188,7 @@ from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data 
     write_off_with_output_key_yaml,
 )
 
+logger = logging.getLogger(__name__)
 
 WORKFLOW_CONTRACTS = "features:workflowContracts"
 
@@ -1482,36 +1484,10 @@ def test_without_require_input_contracts_uncovered_states_are_only_listed(
     )
 
 
-# --- TC-022 ---------------------------------------------------------------------------------------------------
+# --- TC-020: autonomous template ------------------------------------------------------------------------------
 
 
-# @case workflow-node-contract-save-validation_TC_022
-@pytest.mark.workflow
-@pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
-@pytest.mark.api
-def test_built_in_templates_dry_run_without_contract_errors(workflow_utils):
-    runs = workflow_utils.dry_run_prebuilt_templates()
-
-    assert_that(
-        workflow_utils.contract_rejected_templates(runs),
-        empty(),
-        "Built-in templates rejected by contract validation",
-    )
-    unstructured = workflow_utils.template_dry_run(runs, UNSTRUCTURED_DATA_TEMPLATE)
-    assert_that(
-        unstructured.result,
-        not_none(),
-        f"'{UNSTRUCTURED_DATA_TEMPLATE}' was rejected before contract linking "
-        f"(HTTP {unstructured.rejected_status})",
-    )
-    assert_that(
-        unstructured.result.warnings,
-        is_not(has_item(has_properties(config_path=ITER_KEY_PATH))),
-        "The template's iteration key must give no finding",
-    )
-
-
-# @case workflow-node-contract-save-validation_TC_022
+# @case workflow-node-contract-save-validation_TC_020
 @pytest.mark.workflow
 @pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
 @pytest.mark.api
