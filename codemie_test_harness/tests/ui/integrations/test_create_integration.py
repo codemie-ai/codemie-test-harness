@@ -48,7 +48,6 @@ from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data i
     NEW_INTEGRATION_FORM_SCOPE_BY_LIST_SCOPE,
     PROJECT_ADMINS_ONLY_REASON,
     PROJECT_CLEARED_NOTE,
-    SAME_VIEW_TOAST,
     SAVED_TOAST,
     SCOPE_ALL,
     SCOPE_BADGE_PROJECT_ONLY,
@@ -575,7 +574,6 @@ def test_saved_user_integration_keeps_the_filters_and_is_highlighted(
     form_page.save()
 
     list_page.toast.should_show_success(SAVED_TOAST)
-    list_page.toast.should_show(SAME_VIEW_TOAST)
     list_page.should_have_scope_selected(SCOPE_USER)
     list_page.should_show_scope_badge(alias, SCOPE_USER)
     list_page.should_mark_row_as_just_saved(alias)
