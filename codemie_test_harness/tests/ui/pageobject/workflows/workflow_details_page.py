@@ -24,9 +24,8 @@ from codemie_test_harness.tests.ui.pageobject.components.uploaded_icon import (
 from codemie_test_harness.tests.ui.pageobject.workflows.assistant_node_panel_page import (
     AssistantNodePanelPage,
 )
-from codemie_test_harness.tests.ui.pageobject.workflows.execution_findings_section import (
-    NODE_FINDINGS_BADGE_TEST_ID,
-    SUMMARY_PATTERN,
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
 )
 
 
@@ -169,10 +168,7 @@ class WorkflowDetailsPage(BasePage):
         """The read-only graph renders ``node_count`` nodes (Start and End included)
         without a runtime findings badge or summary."""
         expect(self.canvas_nodes).to_have_count(node_count)
-        expect(self.page.get_by_test_id(NODE_FINDINGS_BADGE_TEST_ID)).to_have_count(0)
-        expect(
-            self.page.get_by_role("button").filter(has_text=SUMMARY_PATTERN)
-        ).to_have_count(0)
+        expect_no_findings_badge(self.page)
         return self
 
     @step

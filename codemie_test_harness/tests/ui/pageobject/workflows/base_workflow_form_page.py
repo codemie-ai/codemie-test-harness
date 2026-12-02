@@ -34,9 +34,9 @@ from codemie_test_harness.tests.ui.pageobject.workflows.workflow_issues_panel im
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
     WorkflowVersionHistoryPopup,
 )
-from codemie_test_harness.tests.ui.pageobject.workflows.execution_findings_section import (
-    NODE_FINDINGS_BADGE_TEST_ID,
-    SUMMARY_PATTERN,
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
+    workflow_canvas,
 )
 
 # Node outline of a node flagged by issues (frontend editor/nodes/common.ts NODE_OUTLINE_CLASS).
@@ -191,7 +191,7 @@ class BaseWorkflowFormPage(BasePage):
     @property
     def canvas(self) -> Locator:
         """Main visual editor canvas."""
-        return self.page.locator('[role="application"]')
+        return workflow_canvas(self.page)
 
     @property
     def start_node(self) -> Locator:
@@ -577,10 +577,7 @@ class BaseWorkflowFormPage(BasePage):
         """The editor canvas renders its nodes without a runtime findings badge or summary
         (badges exist only in execution mode, useWorkflowEditorExecution.ts)."""
         expect(self.non_default_canvas_nodes.first).to_be_visible()
-        expect(self.canvas.get_by_test_id(NODE_FINDINGS_BADGE_TEST_ID)).to_have_count(0)
-        expect(
-            self.page.get_by_role("button").filter(has_text=SUMMARY_PATTERN)
-        ).to_have_count(0)
+        expect_no_findings_badge(self.page)
         return self
 
     @step

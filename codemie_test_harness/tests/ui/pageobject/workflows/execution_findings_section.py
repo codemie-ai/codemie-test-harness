@@ -34,17 +34,23 @@ Evidence (frontend):
 
 import re
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    NODE_FINDINGS_BADGE_TEST_ID,
+    findings_summary_button,
+    workflow_canvas,
+)
 
-NODE_FINDINGS_BADGE_TEST_ID = "node-findings-count"
 FINDING_CARD_SELECTOR = '[data-testid^="finding-card-"]'
 SELECTED_ROW_CLASS = "bg-surface-specific-button-secondary"
 FINDINGS_CHIP_PATTERN = re.compile(r"^\d+ findings?$")
-SUMMARY_PATTERN = re.compile(r"\d+ contract findings? on \d+ nodes?")
 NODE_ISSUE_OUTLINE_PATTERN = re.compile(r"outline-(failed|aborted)-secondary")
+FAILED_ROW_STATUS = "Failed"
+# Icon class of a succeeded row's StatusIndicator (StatusIndicator.tsx iconColorClasses).
+SUCCEEDED_ROW_ICON_SELECTOR = "svg.text-success-primary"
 
 # ISSUE_SEVERITY (issueSeverity.ts): text and border classes of the WARNING / ERROR styles.
 SEVERITY_CLASSES = {
@@ -69,9 +75,6 @@ FINDINGS_ARRIVAL_TIMEOUT_MS = 15_000
 class ExecutionFindingsSection(BasePage):
     """Findings summary, node-row chips, finding cards and canvas badges of an execution."""
 
-    def __init__(self, page: Page):
-        super().__init__(page)
-
     # ==============================================
     # PROPERTIES - UI ELEMENTS
     # ==============================================
@@ -91,7 +94,7 @@ class ExecutionFindingsSection(BasePage):
     @property
     def summary_button(self) -> Locator:
         """Run-level findings summary above the node list (no test id)."""
-        return self.page.get_by_role("button").filter(has_text=SUMMARY_PATTERN)
+        return findings_summary_button(self.page)
 
     @property
     def findings_chips(self) -> Locator:
@@ -101,7 +104,7 @@ class ExecutionFindingsSection(BasePage):
     @property
     def canvas(self) -> Locator:
         """Workflow graph of the execution."""
-        return self.page.get_by_role("application")
+        return workflow_canvas(self.page)
 
     @property
     def canvas_badges(self) -> Locator:
@@ -207,7 +210,12 @@ class ExecutionFindingsSection(BasePage):
 
     @step
     def should_have_no_row_chip(self, name: str):
-        """The row ``name`` is shown without a findings chip."""
+        """The row ``name`` is shown without a findings chip.
+
+        Waits for the run's findings summary first: an absence check made before the
+        findings arrive would pass on any run.
+        """
+        expect(self.summary_button).to_be_visible(timeout=FINDINGS_ARRIVAL_TIMEOUT_MS)
         expect(self.row(name)).to_have_count(1)
         expect(self.row_chip(name)).to_have_count(0)
         return self
@@ -220,15 +228,6 @@ class ExecutionFindingsSection(BasePage):
         return self
 
     @step
-    def should_have_failed_rows(self, names: list[str]):
-        """Exactly the rows ``names`` show the 'Failed' status."""
-        failed = self.node_rows.filter(has=self.page.get_by_text("Failed", exact=True))
-        expect(failed).to_have_count(len(names))
-        for name in names:
-            expect(self.row(name).get_by_text("Failed", exact=True)).to_be_visible()
-        return self
-
-    @step
     def should_have_failed_workflow_rows(self, names: list[str], state_ids: list[str]):
         """Among the workflow's own states ``state_ids``, exactly ``names`` show 'Failed'.
 
@@ -238,9 +237,9 @@ class ExecutionFindingsSection(BasePage):
         """
         for state_id in state_ids:
             expect(self.row(state_id)).to_have_count(1)
-            expect(self.row(state_id).get_by_text("Failed", exact=True)).to_have_count(
-                1 if state_id in names else 0
-            )
+            expect(
+                self.row(state_id).get_by_text(FAILED_ROW_STATUS, exact=True)
+            ).to_have_count(1 if state_id in names else 0)
         return self
 
     @step
@@ -350,9 +349,16 @@ class ExecutionFindingsSection(BasePage):
 
     @step
     def should_have_no_findings(self):
-        """A run without findings: the node list and canvas render, with no summary,
-        no row chip and no canvas badge."""
-        expect(self.node_rows.first).to_be_visible()
+        """A finished run without findings: no summary, no row chip, no canvas badge.
+
+        Waits first for a node row with the succeeded icon. The findings come with the
+        execution the page loads (workflowExecutions.ts getExecution), so once the page
+        shows the finished run its findings are there too; an absence check made earlier
+        would pass before anything loaded.
+        """
+        expect(
+            self.node_rows.locator(SUCCEEDED_ROW_ICON_SELECTOR).first
+        ).to_be_visible()
         expect(self.canvas).to_be_visible()
         expect(self.summary_button).to_have_count(0)
         expect(self.findings_chips).to_have_count(0)

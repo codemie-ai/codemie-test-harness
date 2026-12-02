@@ -242,8 +242,8 @@ def test_finding_counts_on_node_rows_iterator_row_and_canvas_node(ui_run):
     issue outline."""
     findings = ui_run(build_iterator_findings_yaml()).executions_page.findings
 
-    findings.should_have_no_row_chip(ITERATOR_SOURCE_STATE_ID)
     findings.should_have_rows_with_chip(ITERATOR_ROW_NAME, 1, ITERATOR_SUM_CHIP)
+    findings.should_have_no_row_chip(ITERATOR_SOURCE_STATE_ID)
 
     findings.select_row(ITERATOR_ROW_NAME)
     findings.should_have_rows_with_chip(
@@ -273,24 +273,53 @@ def test_findings_summary_shows_totals_and_selects_first_node_with_finding(ui_ru
     findings.should_show_group_above(OUTPUT_GROUP_ONE, RESULT_SECTION_TITLE)
 
 
+@pytest.fixture
+def run_with_findings(ui_run) -> UiRun:
+    """A finished warn-only run whose execution view shows the canvas badge of
+    ``OUTPUT_FINDING_STATE_ID``, so the views checked next have findings to leave out."""
+    run = ui_run(build_warn_findings_yaml())
+    run.executions_page.findings.should_have_canvas_badge(OUTPUT_FINDING_STATE_ID, 1)
+    return run
+
+
 @pytest.mark.requires_capability(RUNTIME_CHECKS_COMPONENT_ID)
 @pytest.mark.workflow
 @pytest.mark.workflow_execution
 @pytest.mark.ui
-def test_findings_badge_shown_only_in_execution_view(page, ui_run, project_member_page):
+def test_findings_badge_not_shown_in_editor(page, run_with_findings):
     # @case runtime-contract-findings-execution-view_TC_004
-    """After a run with findings, the editor, a project member's read-only view and the
-    version comparison show the workflow graph without a findings badge."""
-    run = ui_run(build_warn_findings_yaml())
-    run.executions_page.findings.should_have_canvas_badge(OUTPUT_FINDING_STATE_ID, 1)
-
+    """After a run with findings, the editor shows the workflow graph without a findings
+    badge or summary."""
     edit_page = EditWorkflowPage(page)
-    edit_page.navigate_to(run.workflow.id)
+    edit_page.navigate_to(run_with_findings.workflow.id)
     edit_page.should_have_no_node_findings_badge()
 
+
+@pytest.mark.requires_capability(RUNTIME_CHECKS_COMPONENT_ID)
+@pytest.mark.workflow
+@pytest.mark.workflow_execution
+@pytest.mark.ui
+def test_findings_badge_not_shown_in_member_read_only_view(
+    run_with_findings, project_member_page
+):
+    # @case runtime-contract-findings-execution-view_TC_004
+    """After a run with findings, a project member's read-only view shows the workflow
+    graph without a findings badge or summary."""
     read_only_page = WorkflowDetailsPage(project_member_page)
-    read_only_page.navigate_to(run.workflow.id)
+    read_only_page.navigate_to(run_with_findings.workflow.id)
     read_only_page.should_have_no_node_findings_badge(WARN_WORKFLOW_GRAPH_NODES)
+
+
+@pytest.mark.requires_capability(RUNTIME_CHECKS_COMPONENT_ID)
+@pytest.mark.workflow
+@pytest.mark.workflow_execution
+@pytest.mark.ui
+def test_findings_badge_not_shown_in_version_comparison(page, run_with_findings):
+    # @case runtime-contract-findings-execution-view_TC_004
+    """After a run with findings, the graph version comparison shows the changed node
+    without a findings badge."""
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(run_with_findings.workflow.id)
 
     # The comparison needs a version saved in the UI editor.
     panel = edit_page.open_node_config_panel(INPUT_FINDING_STATE_ID)
@@ -299,7 +328,7 @@ def test_findings_badge_shown_only_in_execution_view(page, ui_run, project_membe
     # The fixture's deliberate type mismatch makes the save report one contract warning.
     edit_page.save_workflow_with_warnings(WARN_WORKFLOW_SAVE_WARNINGS)
 
-    edit_page.navigate_to(run.workflow.id)
+    edit_page.navigate_to(run_with_findings.workflow.id)
     popup = edit_page.open_visual_version_history()
     popup.should_show_node_diff_tag(INPUT_FINDING_STATE_ID, MODIFIED_DIFF_TAG)
     popup.should_have_no_node_findings_badge()

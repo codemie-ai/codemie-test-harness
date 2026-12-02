@@ -29,9 +29,9 @@ from hamcrest import assert_that, greater_than_or_equal_to, matches_regexp
 from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
 
-# Canvas badge of runtime findings (NodeFindingsCount.tsx); kept here so the popup does not
-# import the execution page objects.
-NODE_FINDINGS_BADGE_TEST_ID = "node-findings-count"
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
+)
 
 
 class WorkflowVersionHistoryPopup:
@@ -255,9 +255,7 @@ class WorkflowVersionHistoryPopup:
     def should_have_no_node_findings_badge(self):
         """The comparison canvas renders its nodes without a runtime findings badge."""
         expect(self.diff_canvas_nodes.first).to_be_visible()
-        expect(
-            self.popup_container.get_by_test_id(NODE_FINDINGS_BADGE_TEST_ID)
-        ).to_have_count(0)
+        expect_no_findings_badge(self.popup_container)
         return self
 
     @step

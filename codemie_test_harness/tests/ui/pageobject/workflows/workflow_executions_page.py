@@ -31,6 +31,9 @@ from codemie_test_harness.tests.ui.pageobject.components.workflow_execution_hist
 from codemie_test_harness.tests.ui.pageobject.workflows.execution_findings_section import (
     ExecutionFindingsSection,
 )
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    workflow_canvas,
+)
 
 # Route the New Workflow Execution dialog opens after "Create" (WorkflowStartExecutionPopup.tsx).
 EXECUTION_URL_PATTERN = re.compile(r"/workflow-executions/([0-9a-f-]{36})")
@@ -137,7 +140,7 @@ class WorkflowExecutionsPage(BasePage):
     @property
     def workflow_graph(self) -> Locator:
         """React Flow workflow graph visualization."""
-        return self.page.get_by_role("application")
+        return workflow_canvas(self.page)
 
     @property
     def control_panel(self) -> Locator:

@@ -27,9 +27,16 @@ from codemie_test_harness.tests.ui.pageobject.components.headroom_settings impor
     HeadroomSettings,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_runtime_validation_hint,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_version_history_popup import (
     WorkflowVersionHistoryPopup,
 )
+
+# Workflow-level 'Runtime validation' select (contractModes.ts WORKFLOW_RUNTIME_SELECT_ID);
+# shown while runtime contract checks are on.
+WORKFLOW_RUNTIME_VALIDATION_SELECT_ID = "workflow_runtime_validation_select"
 
 
 class WorkflowConfigPanel:
@@ -281,23 +288,6 @@ class WorkflowConfigPanel:
     def require_input_contracts_switch(self) -> Locator:
         """'Require input contracts' switch."""
         return self.config_panel.get_by_role("switch", name="Require input contracts")
-
-    @property
-    def workflow_runtime_validation_select(self) -> Locator:
-        """Workflow-level 'Runtime validation' select (contractModes.ts
-        WORKFLOW_RUNTIME_SELECT_ID); shown while runtime contract checks are on."""
-        return self.config_panel.locator("#workflow_runtime_validation_select")
-
-    @property
-    def workflow_runtime_validation_hint_button(self) -> Locator:
-        """'More information' button next to the workflow 'Runtime validation' label."""
-        return (
-            self.config_panel.locator(
-                'label[for="workflow_runtime_validation_select-input"]'
-            )
-            .locator("..")
-            .get_by_role("button", name="More information")
-        )
 
     def save_validation_option(self, label: str) -> Locator:
         """Option of the opened 'Save validation' list; the list renders at page level."""
@@ -852,9 +842,8 @@ class WorkflowConfigPanel:
     @step
     def should_have_runtime_validation_hint(self, hint: str):
         """The workflow 'Runtime validation' select is shown and its help reads ``hint``."""
-        expect(self.workflow_runtime_validation_select).to_be_visible()
-        expect(self.workflow_runtime_validation_hint_button).to_have_attribute(
-            "data-tooltip-content", hint
+        expect_runtime_validation_hint(
+            self.config_panel, WORKFLOW_RUNTIME_VALIDATION_SELECT_ID, hint
         )
         return self
 

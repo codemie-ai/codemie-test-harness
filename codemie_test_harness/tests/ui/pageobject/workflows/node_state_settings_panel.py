@@ -37,6 +37,9 @@ from playwright.sync_api import Locator, Page, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_runtime_validation_hint,
+)
 
 CUSTOM_NODE_TYPE_PLACEHOLDER = "Select a custom node type"
 REQUIRED_FIELD_ERROR = "Field is required"
@@ -99,17 +102,6 @@ class NodeStateSettingsPanel(BasePage):
     def runtime_validation_select(self) -> Locator:
         """Node-level 'Runtime validation' select of the Contracts block."""
         return self.config_panel.locator(f"#{NODE_RUNTIME_VALIDATION_SELECT_ID}")
-
-    @property
-    def runtime_validation_hint_button(self) -> Locator:
-        """'More information' button next to the 'Runtime validation' label."""
-        return (
-            self.config_panel.locator(
-                f'label[for="{NODE_RUNTIME_VALIDATION_SELECT_ID}-input"]'
-            )
-            .locator("..")
-            .get_by_role("button", name="More information")
-        )
 
     @property
     def contracts_heading(self) -> Locator:
@@ -290,9 +282,8 @@ class NodeStateSettingsPanel(BasePage):
     @step
     def should_have_runtime_validation_hint(self, hint: str):
         """The 'Runtime validation' select is shown and its help reads exactly ``hint``."""
-        expect(self.runtime_validation_select).to_be_visible()
-        expect(self.runtime_validation_hint_button).to_have_attribute(
-            "data-tooltip-content", hint
+        expect_runtime_validation_hint(
+            self.config_panel, NODE_RUNTIME_VALIDATION_SELECT_ID, hint
         )
         return self
 

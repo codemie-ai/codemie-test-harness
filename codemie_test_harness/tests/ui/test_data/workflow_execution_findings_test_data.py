@@ -120,7 +120,6 @@ STRICT_RUN_SUMMARY = "1 contract finding on 1 node"
 # The workflow's own states. A failed run also gets the backend's generic failure row
 # 'AI/Run Thoughts' (workflow.py _handle_task_exception), which is not one of them.
 STRICT_WORKFLOW_STATE_IDS = [STRICT_PREP_STATE_ID, STRICT_STATE_ID]
-FAILED_ROW_STATUS = "Failed"
 
 # ---------------------------------------------------------------------------
 # Provenance workflow (recon recipe): ``src`` routes on ``go``; branch "a" is
