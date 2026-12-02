@@ -24,9 +24,7 @@
     "mode": "worktree",
     "root": "../.stlc-worktrees",
     "setup": "POETRY_VIRTUALENVS_IN_PROJECT=true poetry install",
-    "copy": [
-      "codemie_test_harness/.env"
-    ],
+    "copy": ["codemie_test_harness/.env"],
     "base": "remote-default",
     "cleanup": "ask"
   },
@@ -95,19 +93,7 @@
     "commit": {
       "status": "detected",
       "pattern": "<type>(test-harness): <subject>",
-      "types_observed": [
-        "feat",
-        "fix",
-        "docs",
-        "style",
-        "refactor",
-        "perf",
-        "test",
-        "build",
-        "ci",
-        "chore",
-        "revert"
-      ],
+      "types_observed": ["feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert"],
       "example": "test(test-harness): add cost center rollup tests"
     },
     "mr_title": {
@@ -187,12 +173,7 @@
         "commit": {
           "status": "detected",
           "pattern": "<type>(python): <subject>",
-          "types_observed": [
-            "feat",
-            "fix",
-            "chore",
-            "ci"
-          ],
+          "types_observed": ["feat", "fix", "chore", "ci"],
           "example": "feat(python): add budget archive method"
         },
         "mr_title": {
