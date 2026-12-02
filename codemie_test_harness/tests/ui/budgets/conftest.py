@@ -160,10 +160,7 @@ def project_admin_setup(
             except Exception:
                 pass
     finally:
-        try:
-            admin_project_utils.delete_project(project_name)
-        except Exception:
-            pass
+        admin_project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.fixture(scope="function")
