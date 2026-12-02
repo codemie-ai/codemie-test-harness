@@ -121,6 +121,31 @@ class LlmModelStatusUtils(BaseUtils):
         return {model.base_name: model for model in client.llms.list()}
 
     @staticmethod
+    def project_catalog_of(
+        client: CodeMieClient, project_name: str
+    ) -> dict[str, LLMModel]:
+        """Models of GET /v1/llm_models?project_id=<project> for the user behind the client, by base name."""
+        return {
+            model.base_name: model
+            for model in client.llms.list_for_project(project_name)
+        }
+
+    def wait_until_project_lists(
+        self, project_name: str, base_name: str, listed: bool
+    ) -> None:
+        """Wait until the admin's model list of a project shows a model (`listed`) or omits it.
+
+        The state must show on several reads in a row, because the reads may be
+        served by different instances. Raises when the time is up.
+        """
+        wait_for_consistent_reads(
+            lambda: self.project_catalog_of(self.client, project_name),
+            lambda catalog: (base_name in catalog) == listed,
+            f"the model list of project {project_name} to "
+            f"{'list' if listed else 'omit'} {base_name}",
+        )
+
+    @staticmethod
     def catalog_default_of(client: CodeMieClient) -> str | None:
         """Base name of the model GET /v1/llm_models flags `default`, None when none or several are."""
         defaults = [model.base_name for model in client.llms.list() if model.default]
