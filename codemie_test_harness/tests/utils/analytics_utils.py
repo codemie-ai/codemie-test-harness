@@ -56,6 +56,7 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
 from .base_utils import BaseUtils, poll_until
 from .cli_analytics_api_utils import (
     CT_JSON,
+    CT_NDJSON,
     CliAnalyticsApi,
     IngestClient,
     assert_accepted,
@@ -116,6 +117,44 @@ class AnalyticsUtils(BaseUtils):
         """
         params = AnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_summaries(params)
+
+    def get_headroom_summary(self, **kwargs) -> SummariesResponse:
+        """Get Headroom (context compression) summary metrics.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects);
+                ``users`` takes platform user ids, comma-separated
+
+        Returns:
+            SummariesResponse with the Headroom savings metrics
+        """
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_summary(params)
+
+    def get_headroom_timeseries(self, **kwargs) -> TabularResponse:
+        """Get Headroom savings per time bucket.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects)
+
+        Returns:
+            TabularResponse with one row per time bucket
+        """
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_timeseries(params)
+
+    def get_headroom_by_strategy(self, **kwargs) -> TabularResponse:
+        """Get Headroom savings broken down by compression strategy.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects,
+                page, per_page)
+
+        Returns:
+            TabularResponse with one row per strategy
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_by_strategy(params)
 
     def get_cli_summary(self, **kwargs) -> SummariesResponse:
         """Get CLI-specific summary metrics.
@@ -676,6 +715,45 @@ class AnalyticsUtils(BaseUtils):
         )
         assert_not_discarded(result, f"CLI analytics batch for project {project!r}")
 
+    def ingest_cli_evidence_hooks(
+        self, events: list[dict], project: str, evidence_headers: dict
+    ) -> None:
+        """Send CLI hook events as the client's own user with the classification headers
+        the CLI adds to a session it holds evidence for (see ingest_cli_event_hooks).
+
+        Posted raw, because the SDK sends no headers but X-CodeMie-Project. Like the
+        other ingest helpers, ``project_context_required`` is retried for the cache
+        propagation window (the BE drops replayed events); any other discard fails at
+        once.
+        """
+        body = "".join(json.dumps(event) + "\n" for event in events).encode()
+
+        def _send():
+            """The reply and its parsed discard; no discard for a non-200 reply,
+            which assert_accepted then fails on its status."""
+            response = IngestClient(self.client).post_signal(
+                "event-hooks",
+                body,
+                CT_NDJSON,
+                project=project,
+                extra_headers=evidence_headers,
+            )
+            if response.status_code != 200:
+                return response, None
+            return response, parse_discard_response(response, "event-hooks", CT_NDJSON)
+
+        response, discard = poll_until(
+            _send,
+            lambda reply: reply[1] is None
+            or reply[1].reason != "project_context_required",
+            timeout=CLI_PROJECT_CONTEXT_TIMEOUT,
+            interval=2,
+        )
+        if discard is None:
+            assert_accepted(response, "event-hooks", CT_NDJSON)
+        else:
+            assert_nothing_discarded(response, "event-hooks", discard)
+
     def ingest_cli_otlp_logs(self, payload: dict, project: str | None = None) -> None:
         """Send OTLP logs (JSON form) as the client's own user (see ingest_cli_event_hooks).
 
@@ -731,13 +809,11 @@ class AnalyticsUtils(BaseUtils):
         else:
             assert_nothing_discarded(response, "traces", discard)
 
-    def get_cli_session_turns(self, trace_id: str) -> int | None:
-        """Turns of a session from the raw session detail, or None while the session is
-        not rolled up or the detail has no `turns`. The SDK model does not carry the
-        field, so the raw JSON is read."""
-        response = CliAnalyticsApi(self.client).request(
-            "GET", f"/v1/analytics/cli-analytics/sessions/{trace_id}"
-        )
+    def get_cli_session_detail(self, trace_id: str) -> dict | None:
+        """The raw session detail body (``data`` and ``metadata``), or None while the
+        session is not rolled up (404). The SDK model lacks several of its fields (the
+        Timeline rows, turns, unpriced models), so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read(f"/sessions/{trace_id}")
         if response.status_code == 404:
             return None
         assert_that(
@@ -745,24 +821,65 @@ class AnalyticsUtils(BaseUtils):
             equal_to(200),
             f"session detail of {trace_id}: {response.text[:200]}",
         )
-        return response.json().get("data", {}).get("turns")
+        return response.json()
+
+    def wait_for_cli_session_detail(
+        self,
+        trace_id: str,
+        ready: Callable[[dict], bool],
+        timeout: float = CLI_SESSION_ROLLUP_TIMEOUT,
+    ) -> dict | None:
+        """Poll the raw session detail until `ready(detail)` holds. Returns the last
+        detail whether or not it held (None if the session never rolled up); the caller
+        asserts."""
+        return poll_until(
+            lambda: self.get_cli_session_detail(trace_id),
+            lambda detail: detail is not None and ready(detail),
+            timeout=timeout,
+            interval=5,
+        )
+
+    def get_cli_session_turns(self, trace_id: str) -> int | None:
+        """Turns of a session from the raw session detail, or None while the session is
+        not rolled up or the detail has no `turns`."""
+        detail = self.get_cli_session_detail(trace_id)
+        return None if detail is None else detail.get("data", {}).get("turns")
 
     def get_cli_session_unpriced_models(self, trace_id: str) -> list[str] | None:
         """Models of a session the platform catalog has no price for
         (``metadata.unpriced_models`` of the raw session detail), or None while the
-        session is not rolled up or the detail has no such field. The SDK model does not
-        carry the field, so the raw JSON is read."""
-        response = CliAnalyticsApi(self.client).request(
-            "GET", f"/v1/analytics/cli-analytics/sessions/{trace_id}"
-        )
-        if response.status_code == 404:
+        session is not rolled up or the detail has no such field."""
+        detail = self.get_cli_session_detail(trace_id)
+        if detail is None:
             return None
+        return detail.get("metadata", {}).get("unpriced_models")
+
+    def get_cli_skills_invoked(
+        self, project: str, start_date: str, end_date: str
+    ) -> dict[str, int]:
+        """Tools & Models > Skills invoked of a project between two ISO dates (the
+        endpoint refuses an end in the future), as {skill name: count}. The SDK has no
+        model for the tools endpoint, so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read(
+            "/tools", projects=project, start_date=start_date, end_date=end_date
+        )
+        assert_that(response.status_code, equal_to(200), response.text[:200])
+        return {
+            row["name"]: row["count"]
+            for row in response.json()["data"]["skills_invoked"]
+        }
+
+    def get_cli_overview(self, project: str) -> dict:
+        """The Overview of a project (``data`` of ``GET /overview``). The SDK model drops
+        the funding buckets and the split of cost into API spend and subscription usage,
+        so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read("/overview", projects=project)
         assert_that(
             response.status_code,
             equal_to(200),
-            f"session detail of {trace_id}: {response.text[:200]}",
+            f"overview of project {project}: {response.text[:200]}",
         )
-        return response.json().get("metadata", {}).get("unpriced_models")
+        return response.json()["data"]
 
     def wait_for_cli_session_turns(
         self,
