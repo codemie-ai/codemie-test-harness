@@ -339,9 +339,12 @@ def test_llms_expenses_plain_user_cost_per_model_matches_own_spend_and_is_null_b
         "the request's cost is recorded by the ledger",
     )
 
+    assistant_project = regular_assistants.get_assistant_by_id(
+        test_assistant.id
+    ).project
     project_filters = {
         "start_date": window_start,
-        "projects": test_assistant.project,
+        "projects": assistant_project,
         "per_page": MAX_PER_PAGE,
     }
     expenses = regular_analytics.get_llms_expenses(**project_filters)

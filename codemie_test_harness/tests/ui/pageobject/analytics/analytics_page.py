@@ -325,11 +325,14 @@ class AnalyticsPage(BasePage):
         return self.page.get_by_role("heading", name=title, exact=True, level=3)
 
     def chart_widget_card(self, title: str) -> Locator:
-        """Card of a chart widget: the nearest ancestor of its heading that holds the
-        widget's own 'Expand widget' button (every Insights widget card has one).
+        """Card of a chart widget (AnalyticsWidget).
+
+        The nearest ancestor of the heading that holds the widget's 'Expand widget'
+        button is the card's header row; the card is that row's parent, which also
+        holds the widget content (the chart or its no-data text).
         """
         return self.chart_widget_heading(title).locator(
-            "xpath=ancestor::*[.//button[@aria-label='Expand widget']][1]"
+            "xpath=ancestor::*[.//button[@aria-label='Expand widget']][1]/.."
         )
 
     def chart_widget_canvas(self, title: str) -> Locator:
@@ -341,8 +344,16 @@ class AnalyticsPage(BasePage):
         return self.chart_widget_card(title).get_by_text(CHART_EMPTY_STATE)
 
     def chart_widget_top_n(self, title: str, option: str) -> Locator:
-        """The Top N select of a chart widget, read by the option it shows."""
-        return self.chart_widget_card(title).get_by_text(option, exact=True)
+        """The Top N select of a chart widget, read by the option it shows.
+
+        Scoped to the dropdown's visible label: the same text also sits in a
+        hidden native <option>, which would make a plain text match ambiguous.
+        """
+        return (
+            self.chart_widget_card(title)
+            .locator(".p-dropdown-label")
+            .filter(has_text=re.compile(rf"^{re.escape(option)}$"))
+        )
 
     @step
     def should_show_charts_in_section(self, section: str, chart_titles: list[str]):
