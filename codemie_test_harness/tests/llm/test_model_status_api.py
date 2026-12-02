@@ -51,6 +51,9 @@ from codemie_test_harness.tests.test_data.llm_model_status_test_data import (
     default_model_disabled_message,
     unknown_model_name,
 )
+from codemie_test_harness.tests.utils.user_model_override_utils import (
+    UserModelOverrideUtils,
+)
 
 
 # @case platform-model-management_TC_001
@@ -269,6 +272,7 @@ def _refusal_message(call) -> str:
 def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_reenabled(
     client, llm_model_status_utils, project_utils, project, status_test_models
 ):
+    override_utils = UserModelOverrideUtils(client)
     disabled, other = (model.base_name for model in status_test_models)
     llm_model_status_utils.apply_status(disabled, ModelStatus.DISABLED)
 
@@ -281,7 +285,7 @@ def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_re
     assert_that(created.default_model, is_(not_none()))
     available = {
         name
-        for model in client.llms.list()
+        for model in llm_model_status_utils.catalog_of(client).values()
         for name in (model.base_name, model.deployment_name)
     }
     assert_that(
@@ -322,20 +326,25 @@ def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_re
     # A project limited to an available list, while the other model is still disabled.
     project_utils.restrict_models(explicit_list_project, [other], other)
 
-    # The model list of every project leaves the disabled model out and keeps the others.
-    for name in (all_models_project, explicit_list_project):
-        llm_model_status_utils.wait_until_project_lists(name, disabled, listed=False)
-        assert_that(
-            list(llm_model_status_utils.project_catalog_of(client, name)),
-            has_item(other),
-            f"an available model must stay listed for project {name}",
-        )
+    # The model list of the project that allows all models leaves the disabled model out;
+    # every project keeps the available one.
+    override_utils.wait_until_project_lists(all_models_project, disabled, listed=False)
+    assert_that(
+        override_utils.base_names_listed(client, all_models_project),
+        has_item(other),
+        f"an available model must stay listed for project {all_models_project}",
+    )
+    assert_that(
+        override_utils.base_names_listed(client, explicit_list_project),
+        has_item(other),
+        f"an available model must stay listed for project {explicit_list_project}",
+    )
 
     # A stored default that was disabled afterwards is refused when the save names no new default.
     llm_model_status_utils.apply_status(other, ModelStatus.DISABLED)
     assert_that(
         _refusal_message(
-            lambda: client.projects.update_allowed_models(explicit_list_project)
+            lambda: project_utils.save_model_settings(explicit_list_project)
         ),
         equal_to(default_model_disabled_message(other)),
         "saving over a disabled stored default must be refused by name",
@@ -345,20 +354,14 @@ def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_re
     # again, still allows all models, and the explicit list gains nothing.
     llm_model_status_utils.apply_status(disabled, ModelStatus.ENABLED)
     llm_model_status_utils.apply_status(other, ModelStatus.ENABLED)
-    llm_model_status_utils.wait_until_project_lists(
-        all_models_project, disabled, listed=True
-    )
-    llm_model_status_utils.wait_until_project_lists(
-        explicit_list_project, other, listed=True
-    )
+    override_utils.wait_until_project_lists(all_models_project, disabled, listed=True)
+    override_utils.wait_until_project_lists(explicit_list_project, other, listed=True)
     assert_that(
         project_utils.get_project_detail(all_models_project).allowed_models,
         is_(none()),
         "re-enabling must not turn an all-models project into an explicit list",
     )
-    explicit_listed = list(
-        llm_model_status_utils.project_catalog_of(client, explicit_list_project)
-    )
+    explicit_listed = override_utils.base_names_listed(client, explicit_list_project)
     assert_that(explicit_listed, has_item(other))
     assert_that(
         explicit_listed,
