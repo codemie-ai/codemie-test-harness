@@ -306,15 +306,16 @@ def test_users_management_tab_is_shown_and_opens_the_page_for_admin_and_maintain
 @pytest.mark.parametrize(
     "acting_credentials",
     [
-        pytest.param("plain_user", id="plain user"),
+        pytest.param("platform_user", id="plain user"),
         pytest.param("project_admin_member", id="project admin"),
     ],
     indirect=True,
 )
 @pytest.mark.ui
 def test_users_management_tab_is_hidden_without_admin_maintainer_or_auditor_role(page):
-    """A user without the Admin, Maintainer or Auditor role (a plain user, a project admin)
-    sees 'Projects management' in Settings but no 'Users management' tab."""
+    """A user without the Admin, Maintainer or Auditor role (a fresh plain user, a project
+    admin) sees 'Projects management' in Settings but no 'Users management' tab, once the
+    current user is loaded."""
     sidebar = SettingsSidebarPage(page).navigate_to()
 
     sidebar.should_see_sidebar_item(SIDEBAR_ITEM_PROJECTS)

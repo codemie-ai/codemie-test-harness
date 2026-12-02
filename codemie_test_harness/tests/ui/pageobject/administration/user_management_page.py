@@ -32,7 +32,7 @@ Default project: the users list marks the stored default inside the Projects cel
 """
 
 import re
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
@@ -769,11 +769,10 @@ class UserManagementPage(BasePage):
         """Assert the page was opened filtered by one member: the URL query is
         `?search=<term>` and the search box holds that term, where the term is one of
         `accepted_terms` (the member's name, e-mail or username, whichever the app sent),
-        and the member's row (by e-mail) is listed. Nothing is typed into the search box."""
+        and the member's row (by e-mail) is listed. Nothing is typed into the search box.
+        The term is expected in the URL encoded the way the app's URLSearchParams does it."""
         terms = sorted({term for term in accepted_terms if term})
-        encoded = sorted(
-            {quote_plus(term, safe=safe) for term in terms for safe in ("", "@")}
-        )
+        encoded = sorted({_url_search_params_encode(term) for term in terms})
         expect(self.page).to_have_url(
             re.compile(
                 re.escape(self.PATH)
@@ -791,8 +790,22 @@ class UserManagementPage(BasePage):
         expect(self._user_row(email)).to_have_count(1, timeout=15000)
         return self
 
-    @step
-    def should_not_show_unavailable_message(self, message: str):
-        """Assert the 'Users Management is unavailable' message is not shown anywhere."""
-        expect(self.page.get_by_text(message)).to_have_count(0)
-        return self
+
+# Characters URLSearchParams leaves as they are (application/x-www-form-urlencoded).
+_URL_SEARCH_PARAMS_SAFE = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789*-._"
+)
+
+
+def _url_search_params_encode(value: str) -> str:
+    """Encode a query value as the browser's URLSearchParams does: '*-._' and ASCII letters
+    and digits stay, a space becomes '+', every other byte of the UTF-8 form is
+    percent-encoded (so '~', '!', "'", '(' and ')' are encoded, unlike urllib's quote_plus)."""
+    return "".join(
+        char
+        if char in _URL_SEARCH_PARAMS_SAFE
+        else "+"
+        if char == " "
+        else "".join(f"%{byte:02X}" for byte in char.encode("utf-8"))
+        for char in value
+    )

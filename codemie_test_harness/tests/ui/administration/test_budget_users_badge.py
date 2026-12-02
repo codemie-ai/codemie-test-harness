@@ -172,11 +172,11 @@ def test_users_badge_arrival_is_not_narrowed_by_a_saved_project_filter(
     indirect=["acting_credentials"],
 )
 @pytest.mark.ui
-def test_users_column_is_hidden_for_auditor_and_shown_for_admin(
+def test_users_column_is_hidden_for_auditor_and_shown_for_admin_and_maintainer(
     page, users_column_shown
 ):
-    """Gap from the change: the Users column and its badges are shown only to admin and
-    maintainer; an auditor sees the budgets list without them (BudgetsManagementPage.tsx:206)."""
+    """The Users column and its badges are shown to an admin and to a maintainer; an auditor
+    sees the budgets list without them (BudgetsManagementPage.tsx:206)."""
     budgets_page = BudgetsManagementPage(page).navigate_to()
 
     budgets_page.should_see_budget_list_not_empty()

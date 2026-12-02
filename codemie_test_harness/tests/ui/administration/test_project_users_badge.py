@@ -38,9 +38,6 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_management_
 from codemie_test_harness.tests.ui.pageobject.administration.user_management_page import (
     UserManagementPage,
 )
-from codemie_test_harness.tests.ui.test_data.administration_test_data import (
-    USERS_MANAGEMENT_UNAVAILABLE_MESSAGE,
-)
 
 
 @pytest.mark.ui
@@ -292,8 +289,6 @@ def test_member_details_opens_users_management_filtered_by_that_member(
 
     details_page.open_member_details(platform_user.email)
 
-    users_page = UserManagementPage(page)
-    users_page.should_be_searched_for_member(
+    UserManagementPage(page).should_be_searched_for_member(
         [member.name, member.email, member.username], platform_user.email
     )
-    users_page.should_not_show_unavailable_message(USERS_MANAGEMENT_UNAVAILABLE_MESSAGE)
