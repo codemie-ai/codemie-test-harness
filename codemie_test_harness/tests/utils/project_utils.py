@@ -195,6 +195,28 @@ class ProjectUtils(BaseUtils):
             None,
         )
 
+    def get_project_category_budget(
+        self, project_name: str, budget_category: str
+    ) -> Optional[ProjectBudgetItem]:
+        """The project's budget of the given category as the projects list shows it, if any.
+
+        Unlike ``wait_for_project_budget_spending_above`` it also returns a budget whose
+        ``current_spending`` is null.
+        """
+        projects = self.list_projects(
+            include_budgets=True, search=project_name, per_page=10
+        )
+        if not projects.data:
+            return None
+        return next(
+            (
+                b
+                for b in projects.data[0].budgets
+                if b.budget_category == budget_category
+            ),
+            None,
+        )
+
     def wait_for_project_budget_spending_above(
         self,
         project_name: str,
