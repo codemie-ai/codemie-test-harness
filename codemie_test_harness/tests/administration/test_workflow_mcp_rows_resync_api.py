@@ -33,6 +33,11 @@ from codemie_test_harness.tests.utils.mcp_linked_assets_utils import mcp_workflo
 _COUNTERS = ("rewritten", "unchanged", "skipped", "audit_pairs", "audit_workflows")
 
 
+# The re-sync holds a deployment-wide lock (a parallel run is refused with 409), so the
+# tests that start it share one xdist worker under --dist=loadgroup and run one by one.
+RESYNC_GROUP = "workflow_mcp_rows_resync"
+
+
 def _report_types(report) -> dict:
     """Field name -> type name of every field of a re-sync report."""
     return {name: type(value).__name__ for name, value in report.model_dump().items()}
@@ -57,6 +62,7 @@ _EXPECTED_TYPES = {
 @pytest.mark.workflow
 @pytest.mark.mcp
 @pytest.mark.api
+@pytest.mark.xdist_group(name=RESYNC_GROUP)
 def test_admin_dry_run_reports_without_writing(
     admin_client, catalog_mcp_config, mcp_linked_assets
 ):
@@ -82,6 +88,7 @@ def test_admin_dry_run_reports_without_writing(
 @pytest.mark.workflow
 @pytest.mark.mcp
 @pytest.mark.api
+@pytest.mark.xdist_group(name=RESYNC_GROUP)
 def test_maintainer_dry_run_is_admitted(maintainer_client):
     # @case mcp-servers-as-rows-catalog_TC_015
     report = maintainer_client.admin.resync_workflow_mcp_rows(dry_run=True)
@@ -93,6 +100,7 @@ def test_maintainer_dry_run_is_admitted(maintainer_client):
 @pytest.mark.workflow
 @pytest.mark.mcp
 @pytest.mark.api
+@pytest.mark.xdist_group(name=RESYNC_GROUP)
 def test_plain_user_dry_run_is_refused(platform_user):
     # @case mcp-servers-as-rows-catalog_TC_015
     with pytest.raises(HTTPError) as exc_info:

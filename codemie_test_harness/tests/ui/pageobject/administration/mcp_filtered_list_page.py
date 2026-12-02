@@ -21,6 +21,7 @@ the Filters sidebar has a 'Search' textbox, an 'MCP servers' multiselect and 'Cl
 """
 
 import re
+import time
 
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -128,14 +129,35 @@ class McpFilteredListPage(BasePage):
 
     @step
     def should_show_mcp_filter(self, server_name: str):
-        """Assert the 'MCP servers' filter shows ``server_name`` as selected."""
-        expect(self.mcp_filter).to_contain_text(server_name, timeout=15000)
+        """Assert the 'MCP servers' filter shows ``server_name`` as selected.
+
+        The filter is a readonly combobox ``<input>``: the selection is its value, not
+        its text content.
+        """
+        expect(self.mcp_filter).to_have_value(
+            re.compile(re.escape(server_name)), timeout=15000
+        )
         return self
 
     @step
-    def should_not_show_mcp_filter(self, server_name: str):
-        """Assert no 'MCP servers' filter shows ``server_name`` as selected."""
-        expect(self.mcp_filter.filter(has_text=server_name)).to_have_count(0)
+    def should_not_show_mcp_filter(self, server_name: str, timeout: float = 15.0):
+        """Assert no 'MCP servers' filter has ``server_name`` as its value.
+
+        Passes when the filter is gone or every filter input's value lacks the name;
+        polls the input values (not the text content, which is always empty) until then.
+        """
+        self.page.wait_for_load_state("networkidle")
+        deadline = time.monotonic() + timeout
+        while True:
+            values = self.mcp_filter.evaluate_all("els => els.map(el => el.value)")
+            if not any(server_name in value for value in values):
+                break
+            if time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(250)
+        assert not any(server_name in value for value in values), (
+            f"'MCP servers' filter still selects {server_name!r}: values {values}"
+        )
         return self
 
     @step

@@ -27,6 +27,7 @@ have not been checked against a browser walk.
 import re
 
 from hamcrest import assert_that, contains_string, equal_to, has_entry
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -222,6 +223,13 @@ class McpManagementPage(BasePage):
         """Variable card of the details side panel, found by the variable name."""
         return self.page.get_by_text(variable_name, exact=True)
 
+    @property
+    def data_rows(self):
+        """List rows of real servers; the empty-state placeholder row has no actions button."""
+        return self.page.locator("tbody tr").filter(
+            has=self.page.get_by_role("button", name=re.compile(r"^More options "))
+        )
+
     def server_row(self, name: str):
         """List row of the MCP server called ``name``."""
         return self.page.locator("tbody tr").filter(has=self.server_name_button(name))
@@ -411,22 +419,49 @@ class McpManagementPage(BasePage):
         return self
 
     @step
-    def go_to_page_with_server(self, server_name: str):
-        """Page forward from the current page until the ``server_name`` row is shown.
+    def go_to_page_with_server(self, server_name: str, walks: int = 3):
+        """Page forward until the ``server_name`` row is shown.
 
         The list is in name order and has no search box, so a row may sit on a later page.
+        While the list loads, its only ``tbody tr`` is the "No data available" placeholder,
+        so each page waits for a real server row (one with a row actions button) first.
+        Other tests on the shared stand create and delete servers while this one pages, so
+        the pages can shift under the walk: a page that stays empty, or a walk that ends
+        without the row, starts a new walk from a reloaded first page, up to ``walks``.
         """
         name_button = self.server_name_button(server_name)
+        for walk in range(walks):
+            if walk:
+                self.reload_catalog()
+            if self._walk_pages_to(name_button):
+                return self
+        expect(name_button).to_be_visible()
+        return self
+
+    def _walk_pages_to(self, name_button) -> bool:
+        """Page forward from the current page until ``name_button`` is shown. False when a
+        page renders no server row or the last page is reached without it."""
         expect(self.add_server_button).to_be_visible(timeout=15000)
-        self.page.locator("tbody tr").first.wait_for(timeout=15000)
-        while (
-            not name_button.is_visible()
-            and self.next_page_button.count() > 0
-            and self.next_page_button.is_enabled()
-        ):
+        if not self._wait_for_data_rows():
+            return False
+        while not name_button.is_visible():
+            if not (
+                self.next_page_button.count() > 0 and self.next_page_button.is_enabled()
+            ):
+                return False
             self.next_page_button.click()
             self.page.wait_for_load_state("networkidle")
-        return self
+            if not self._wait_for_data_rows():
+                return False
+        return True
+
+    def _wait_for_data_rows(self) -> bool:
+        """Wait for a real server row; False when the page stays on the placeholder."""
+        try:
+            self.data_rows.first.wait_for(timeout=15000)
+        except PlaywrightTimeoutError:
+            return False
+        return True
 
     @step
     def hover_count_badge(self, server_name: str, badge: str):

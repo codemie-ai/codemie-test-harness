@@ -139,6 +139,14 @@ def unavailable_catalog_config(client: CodeMieClient, catalog_mcp_config, state:
     )
     if state == "missing":
         client.mcp_configs.delete(config.id)
+        return config
+    stored = client.mcp_configs.get(config.id)
+    assert stored.is_public is (state != "not_public"), (
+        f"Setup: config {config.id} is_public={stored.is_public} for state {state!r}"
+    )
+    assert stored.is_active is (state != "inactive"), (
+        f"Setup: config {config.id} is_active={stored.is_active} for state {state!r}"
+    )
     return config
 
 

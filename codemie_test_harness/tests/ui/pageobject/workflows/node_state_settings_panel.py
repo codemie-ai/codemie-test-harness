@@ -39,6 +39,7 @@ NODE_SAVE_VALIDATION_SELECT_ID = "node_validation_mode_select"
 FIELD_WARNING_BORDER_CLASS = "border-aborted-secondary"
 FIELD_ERROR_BORDER_CLASS = "border-border-error"
 FIELD_WARNING_TEXT_CLASS = "text-aborted-primary"
+FIELD_ERROR_TEXT_CLASS = "text-text-error"
 
 
 class NodeStateSettingsPanel(BasePage):
@@ -103,6 +104,12 @@ class NodeStateSettingsPanel(BasePage):
     def field_errors(self) -> Locator:
         """Inline error messages under the panel fields."""
         return self.config_panel.get_by_role("alert")
+
+    @property
+    def tool_field_errors(self) -> Locator:
+        """Inline error paragraphs under the Tool node form fields (the MCP server field
+        included); rendered as a plain ``<p class="text-text-error">``, without a role."""
+        return self.config_panel.locator(f"p.{FIELD_ERROR_TEXT_CLASS}")
 
     @property
     def other_state_settings_switches(self) -> list[Locator]:
@@ -343,8 +350,39 @@ class NodeStateSettingsPanel(BasePage):
         expect(self.page.get_by_text(text, exact=True).first).to_be_visible()
         return self
 
+    @property
+    def select_mcp_server_dialog(self) -> Locator:
+        """'Select MCP Server' popup of a Tool node; Go to Issue on an ``mcp_server.*``
+        issue opens it by itself (ToolSelector)."""
+        return self.page.get_by_role("dialog").filter(has_text="Select MCP Server")
+
+    @step
+    def should_mark_server_in_select_mcp_server_dialog(
+        self, server_name: str, notice: str
+    ):
+        """The 'Select MCP Server' popup is open, shows the unavailable-servers ``notice``
+        and the card of ``server_name``."""
+        dialog = self.select_mcp_server_dialog
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_text(notice, exact=True)).to_be_visible()
+        expect(dialog.get_by_text(server_name, exact=True).first).to_be_visible()
+        return self
+
+    @step
+    def cancel_select_mcp_server_dialog(self):
+        """Close the 'Select MCP Server' popup with Cancel and wait until it and its modal
+        mask are gone, so the editor takes clicks again."""
+        dialog = self.select_mcp_server_dialog
+        dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(dialog).to_be_hidden()
+        expect(self.page.locator(".p-dialog-mask")).to_have_count(0)
+        return self
+
     @step
     def should_have_field_error(self, message: str):
-        """An inline error under a panel field contains ``message``."""
-        expect(self.field_errors.filter(has_text=message).first).to_be_visible()
+        """An inline error under a panel field contains ``message``: an ``alert`` on the
+        state panel, or the Tool node form's error paragraph."""
+        expect(
+            self.field_errors.or_(self.tool_field_errors).filter(has_text=message).first
+        ).to_be_visible()
         return self

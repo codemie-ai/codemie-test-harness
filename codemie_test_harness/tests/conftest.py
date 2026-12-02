@@ -686,11 +686,18 @@ def catalog_mcp_config(client):
         config = client.mcp_configs.create(
             catalog_entry_create_request(name=name, is_public=is_public)
         )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
-            )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create

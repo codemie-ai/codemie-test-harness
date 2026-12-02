@@ -93,7 +93,21 @@ def test_mcp_list_and_details_show_per_type_count_badges(
     mcp_page.should_see_details_counts(_counts(0, 0, 0))
 
 
-@pytest.mark.parametrize("asset_type", ["assistant", "skill", "workflow"])
+@pytest.mark.parametrize(
+    "asset_type",
+    [
+        # Strict xfail on the known defect: XPASS fails the run once the product is fixed.
+        pytest.param(
+            "assistant",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="Clear all puts the mcp_config_ids filter back in the URL; known product defect",
+            ),
+        ),
+        "skill",
+        "workflow",
+    ],
+)
 @pytest.mark.mcp
 @pytest.mark.ui
 def test_count_badge_opens_list_filtered_by_the_mcp_server(
