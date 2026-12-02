@@ -15,17 +15,17 @@
 """API tests for the datasource override on a chat request and the completed-only context list.
 
 A chat request may carry ``contextOverride``, a list of datasource ids that replace the
-assistant's own datasources for that request. An id is accepted only when the datasource
-exists and the chatting user may use it with this assistant; any other id is answered with
-HTTP 422 ``Invalid datasource: <id>``, the same for an id nobody has and for one the user
-may not read, so existence is not leaked. ``GET /v1/assistants/context`` takes an optional
+assistant's own datasources for that request. An id is accepted when the datasource exists
+and the chatting user can read it, in any project, not only the assistant's own; any other id
+is answered with HTTP 422 ``Invalid datasource: <id>``, the same for an id nobody has and for
+one the user may not read, so existence is not leaked. ``GET /v1/assistants/context`` takes an optional
 ``completed_only`` flag that lists only the datasources that finished indexing.
 """
 
 import logging
 
 import pytest
-from hamcrest import assert_that, equal_to, has_item, is_not
+from hamcrest import assert_that, empty, equal_to, has_item, is_not
 from requests import HTTPError
 
 from codemie_sdk.models.datasource import DataSourceStatus
@@ -95,7 +95,7 @@ def _assert_invalid_datasource(response, datasource_id: str):
     assert_that(
         response.status_code,
         equal_to(UNPROCESSABLE_ENTITY),
-        "A datasource id the user may not use must be answered with 422",
+        "A datasource id that is unknown or unreadable must be answered with 422",
     )
     assert_that(
         response.json()["error"]["message"],
@@ -153,11 +153,11 @@ def test_chat_with_unreadable_datasource_in_context_override_gets_same_rejection
 @pytest.mark.assistant
 @pytest.mark.datasource
 @pytest.mark.api
-def test_chat_with_readable_datasource_of_another_project_in_context_override_is_rejected(
+def test_chat_with_readable_datasource_of_another_project_in_context_override_is_accepted(
     default_project_member, file_datasource_factory, user_assistant_factory
 ):
     # @case chat-datasource-override-request_TC_008
-    # Allowed means: a datasource of the same project as the assistant (project A).
+    # The datasource belongs to project B, the assistant to project A; the user can read it.
     member_datasource_utils = DataSourceUtils(default_project_member.client)
     other_project_datasource = file_datasource_factory(
         member_datasource_utils,
@@ -175,12 +175,16 @@ def test_chat_with_readable_datasource_of_another_project_in_context_override_is
         "The user must be able to read the datasource of the other project",
     )
 
-    with pytest.raises(HTTPError) as exc_info:
-        member_assistant_utils.send_chat_request(
-            member_assistant, get_override_chat_request([other_project_datasource.id])
-        )
+    # An HTTPError here (422 Invalid datasource) fails the test: the id must be accepted.
+    response = member_assistant_utils.send_chat_request(
+        member_assistant, get_override_chat_request([other_project_datasource.id])
+    )
 
-    _assert_invalid_datasource(exc_info.value.response, other_project_datasource.id)
+    assert_that(
+        response.generated,
+        is_not(empty()),
+        "A readable datasource of another project must be accepted and the chat answered",
+    )
 
 
 @pytest.mark.assistant
