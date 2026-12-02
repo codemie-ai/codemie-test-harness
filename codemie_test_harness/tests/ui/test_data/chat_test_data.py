@@ -22,6 +22,7 @@ reusable data factories for consistent testing.
 Architecture follows the same patterns as other test data modules in the framework.
 """
 
+import os
 from dataclasses import dataclass
 
 
@@ -157,7 +158,9 @@ BUNDLED_AI_RUN_ICON_FILES = (
     "ai-run-codemie-new.png",
     "ai-run-codemie-logo-dark_bg.svg",
 )
-CHATBOT_ASSISTANT_SLUG = "chatbot"
+# The app takes this slug from its build setting (VITE_CHATBOT_ASSISTANT_SLUG), so it differs per
+# deployment: set CHATBOT_ASSISTANT_SLUG when the stand uses another one, "chatbot" is the default.
+CHATBOT_ASSISTANT_SLUG = os.getenv("CHATBOT_ASSISTANT_SLUG", "chatbot")
 CHATBOT_ICON_FILE = "chat_bot.png"
 # Legacy FAQ slug of the navigation menu page object (Menu.faq_assistant_link)
 FAQ_ASSISTANT_SLUG = "codemie-onboarding"

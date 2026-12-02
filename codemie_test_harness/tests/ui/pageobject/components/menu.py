@@ -351,17 +351,6 @@ class Menu:
         return self
 
     @step
-    def should_show_bundled_assistant_icon_if_listed(
-        self, name: str | None, icon_stem: str
-    ):
-        """Same as ``should_show_bundled_assistant_icon`` for an assistant that may be absent.
-
-        Nothing is checked when ``name`` is None (the stand has no such assistant)."""
-        if name is not None:
-            self.should_show_bundled_assistant_icon(name, icon_stem)
-        return self
-
-    @step
     def should_have_no_broken_assistant_icons(self):
         """Verify that every prebuilt assistant icon is a loaded image.
 

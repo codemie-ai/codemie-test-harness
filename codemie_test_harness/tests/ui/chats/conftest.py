@@ -485,13 +485,19 @@ def prebuilt_assistant_names(client):
         CHATBOT_ASSISTANT_SLUG: AI_RUN_ICONS_URL + CHATBOT_ICON_FILE,
         FAQ_ASSISTANT_SLUG: AI_RUN_ICONS_URL + FAQ_ICON_FILE,
     }
-    # The minimal response drops the slug, so ask for the full one.
-    listed = client.assistants.list(
-        minimal_response=False,
-        scope="all",
-        per_page=len(icon_urls),
-        filters={"slug": list(icon_urls)},
-    )
+    # The SDK declares two scopes; together they cover what the app's own "all" scope returns
+    # (global assistants and the ones visible to the user). The minimal response drops the
+    # slug, so ask for the full one.
+    listed = [
+        item
+        for scope in ("marketplace", "visible_to_user")
+        for item in client.assistants.list(
+            minimal_response=False,
+            scope=scope,
+            per_page=len(icon_urls),
+            filters={"slug": list(icon_urls)},
+        )
+    ]
     return {
         item.slug: sidebar_assistant_name(item.name)
         for item in listed

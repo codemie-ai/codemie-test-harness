@@ -603,21 +603,38 @@ def test_chat_displays_assistant_description(page, chat_with_described_assistant
     [False, True],
     ids=["github_io_reachable", "github_io_blocked"],
 )
+@pytest.mark.parametrize(
+    "assistant_slug, icon_file",
+    [
+        (CHATBOT_ASSISTANT_SLUG, CHATBOT_ICON_FILE),
+        (FAQ_ASSISTANT_SLUG, FAQ_ICON_FILE),
+    ],
+    ids=["chatbot", "faq"],
+)
 def test_prebuilt_assistant_icons_come_from_the_app_bundle(
-    page, prebuilt_assistant_names, github_pages_blocked
+    page, prebuilt_assistant_names, assistant_slug, icon_file, github_pages_blocked
 ):
-    """The AI/Run Chatbot (and FAQ, when the stand lists it) icon never depends on github.io.
+    """The AI/Run Chatbot and FAQ icons never depend on github.io.
 
-    The stand's Chatbot assistant stores the github.io `chat_bot.png` URL as its icon. The
-    app must show its own bundled copy whether or not github.io is reachable, and an icon
-    that fails to load must be replaced by a fallback, never left as a broken image.
-    Blocking github.io in the browser approximates a client network that cannot reach it.
+    The stand's prebuilt assistant stores the github.io icon URL. The app must show its own
+    bundled copy whether or not github.io is reachable, and an icon that fails to load must
+    be replaced by a fallback, never left as a broken image. Blocking github.io in the
+    browser approximates a client network that cannot reach it. The FAQ assistant is
+    optional on a stand: the case is skipped, visibly, when the stand does not list it.
     """
+    if (
+        assistant_slug == FAQ_ASSISTANT_SLUG
+        and assistant_slug not in prebuilt_assistant_names
+    ):
+        pytest.skip(
+            f"The stand does not list the assistant with the '{assistant_slug}' slug "
+            "using the AI/Run GitHub Pages icon."
+        )
     assert_that(
         prebuilt_assistant_names,
-        has_key(CHATBOT_ASSISTANT_SLUG),
-        "The stand must list the assistant with the chatbot slug, "
-        "with the AI/Run GitHub Pages chat_bot.png as its icon.",
+        has_key(assistant_slug),
+        f"The stand must list the assistant with the '{assistant_slug}' slug, "
+        f"with the AI/Run GitHub Pages {icon_file} as its icon.",
     )
 
     traffic = ExternalHostTraffic(page).start_watching(block=github_pages_blocked)
@@ -629,12 +646,8 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     chats_sidebar.should_have_sidebar_visible()
 
     chats_sidebar.menu.should_show_bundled_assistant_icon(
-        prebuilt_assistant_names[CHATBOT_ASSISTANT_SLUG],
-        bundled_icon_stem(CHATBOT_ICON_FILE),
-    )
-    chats_sidebar.menu.should_show_bundled_assistant_icon_if_listed(
-        prebuilt_assistant_names.get(FAQ_ASSISTANT_SLUG),
-        bundled_icon_stem(FAQ_ICON_FILE),
+        prebuilt_assistant_names[assistant_slug],
+        bundled_icon_stem(icon_file),
     )
     chats_sidebar.menu.should_have_no_broken_assistant_icons()
     traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
