@@ -130,9 +130,28 @@ def test_messages_endpoint_with_invalid_model(proxy_utils):
 @pytest.mark.llm
 @pytest.mark.proxy
 @pytest.mark.production_check
+@pytest.mark.parametrize(
+    "send_project_header",
+    [
+        pytest.param(False, id="no_project_header"),
+        pytest.param(True, id="integration_project_header"),
+    ],
+)
 def test_messages_endpoint_with_integration_header(
-    proxy_utils, own_lite_llm_integration, default_llm
+    proxy_utils,
+    own_lite_llm_integration,
+    own_lite_llm_project,
+    default_llm,
+    send_project_header,
 ):
+    # The proxy accepts only the caller's own USER-scope integration (a project-scope one
+    # gets 403, see test_messages_endpoint_rejects_integration_not_owned_by_caller). The
+    # integration is bound to a project other than the default one: without
+    # X-CodeMie-Project the proxy must not check the project, and with the integration's
+    # own project in the header the check must pass.
+    extra_headers = (
+        {PROJECT_HEADER: own_lite_llm_project} if send_project_header else None
+    )
     messages = [
         {"role": "user", "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello'"}
     ]
@@ -141,9 +160,10 @@ def test_messages_endpoint_with_integration_header(
         messages=messages,
         max_tokens=100,
         integration_id=own_lite_llm_integration.id,
+        extra_headers=extra_headers,
     )
 
-    assert_that(response.status_code, equal_to(200))
+    assert_that(response.status_code, equal_to(200), response.text)
 
 
 # @case fix-credential-resolution-and-end-user_TC_001

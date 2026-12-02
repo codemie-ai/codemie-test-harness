@@ -21,9 +21,13 @@ from types import SimpleNamespace
 import pytest
 from codemie_sdk.models.integration import CredentialTypes
 
+from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.marketplace_management_utils import (
+    personal_project_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +40,19 @@ def _delete_integration_quietly(integration_utils, integration):
 
 
 @pytest.fixture(scope="module")
-def own_lite_llm_project(project_utils):
-    """A fresh project of the default client, used only to hold its personal LiteLLM integration.
+def own_lite_llm_project(client, project_utils):
+    """A project of the default client other than the shared test project, to hold its personal
+    LiteLLM integration.
 
     Keeping the integration out of the shared test project leaves the default credential
-    resolution of every other test in that project untouched.
+    resolution of every other test in that project untouched. The client's personal project is
+    used when it has one, so production checks create no project; a fresh project is created
+    (and cascade-deleted) only when there is no personal project or it is the shared one.
     """
+    personal = personal_project_of(client.users.about_me())
+    if personal and personal != PROJECT:
+        yield personal
+        return
     name = get_random_name()
     project_utils.create_project(name)
     yield name
