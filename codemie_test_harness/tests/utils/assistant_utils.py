@@ -558,32 +558,22 @@ class AssistantUtils(BaseUtils):
     def resave_assistant(self, assistant: Assistant, **changes):
         """PUT an assistant back as a detail read returned it, with ``changes`` applied.
 
-        Every versioned and marketplace-reviewed field is sent as read, so the request
-        changes nothing but ``changes``. A read masks inline MCP secrets, so
-        ``mcp_servers`` carries the masks unless ``changes`` replaces it.
+        Every field the update request takes is sent as read, so the request changes
+        nothing but ``changes``. A read masks inline MCP secrets and the defaults of
+        sensitive prompt variables; the backend keeps the stored value of a masked prompt
+        variable, and ``mcp_servers`` carries the masks unless ``changes`` replaces it.
         """
         fields = {
-            "name": assistant.name,
-            "description": assistant.description,
-            "system_prompt": assistant.system_prompt,
-            "project": assistant.project,
-            "llm_model_type": assistant.llm_model_type,
-            "slug": assistant.slug,
-            "shared": assistant.shared,
-            "is_global": assistant.is_global,
-            "temperature": assistant.temperature,
-            "top_p": assistant.top_p,
-            "toolkits": assistant.toolkits,
-            "context": assistant.context,
-            "mcp_servers": assistant.mcp_servers,
-            "assistant_ids": assistant.assistant_ids,
-            "conversation_starters": assistant.conversation_starters,
-            "categories": [
-                category if isinstance(category, str) else category.id
-                for category in assistant.categories or []
-            ],
-            "prompt_variables": assistant.prompt_variables or [],
+            name: value
+            for name, value in assistant.model_dump(
+                include=set(AssistantUpdateRequest.model_fields) - {"id", "created_by"}
+            ).items()
+            if value is not None
         }
+        fields["categories"] = [
+            category if isinstance(category, str) else category.id
+            for category in assistant.categories or []
+        ]
         fields.update(changes)
         return self.update_assistant(assistant.id, AssistantUpdateRequest(**fields))
 

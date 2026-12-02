@@ -17,7 +17,7 @@
 import json
 from typing import Iterable, Optional
 
-from hamcrest import all_of, assert_that, contains_string, empty, equal_to, starts_with
+from hamcrest import assert_that, empty, equal_to, starts_with
 
 from codemie_sdk.models.assistant import MCPServerConfig, MCPServerDetails
 from codemie_sdk.models.integration import Integration
@@ -91,21 +91,31 @@ def assert_no_clear_text_secrets(payload, secrets: Iterable[str], where: str) ->
     )
 
 
+def _masked_fields_by_server(listing: str) -> dict:
+    """``"<server>: <field>, <field>; <server>: <field>"`` as ``{server: [field, ...]}``."""
+    by_server = {}
+    for entry in listing.split("; "):
+        name, _, fields = entry.partition(": ")
+        by_server[name] = sorted(fields.split(", ")) if fields else []
+    return by_server
+
+
 def assert_masked_secrets_error(
     response, server_name: str, fields: Iterable[str], prefix: str = ""
 ) -> None:
-    """A 400 whose message is the masked-secrets message naming the server and each field.
+    """A 400 whose message is the masked-secrets message naming exactly the server and fields.
 
     ``prefix`` is what precedes the message, e.g. the sub-assistant a publish names.
+    A field the message names but ``fields`` does not fails the check too.
     """
     assert_that(response.status_code, equal_to(400), response.text)
     message = response.json().get("error", {}).get("message", "")
+    head = f"{prefix}{MASKED_SECRETS_MESSAGE} "
     assert_that(
-        message,
-        all_of(
-            starts_with(f"{prefix}{MASKED_SECRETS_MESSAGE}"),
-            contains_string(f" {server_name}: "),
-            *[contains_string(field) for field in fields],
-        ),
-        "the 400 must name the server and every masked field it cannot resolve",
+        message, starts_with(head), "the 400 must be the masked-secrets message"
+    )
+    assert_that(
+        _masked_fields_by_server(message[len(head) :]),
+        equal_to({server_name: sorted(fields)}),
+        "the 400 must name the server and exactly the masked fields it cannot resolve",
     )
