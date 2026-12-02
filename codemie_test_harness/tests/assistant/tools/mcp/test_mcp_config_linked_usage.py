@@ -238,27 +238,49 @@ def test_sort_by_usage_orders_mcp_list_by_summed_counts_for_managers_only(
 ):
     # @case mcp-servers-as-rows-catalog_TC_004
     prefix = unique_prefix()
-    # Name order a, b, c, d differs from both usage orders.
-    used_once = catalog_mcp_config(name=f"{prefix}-a")
-    unused_first = catalog_mcp_config(name=f"{prefix}-b")
-    used_twice = catalog_mcp_config(name=f"{prefix}-c")
-    unused_second = catalog_mcp_config(name=f"{prefix}-d")
-    mcp_linked_assets.assistant([entry_of(ENTRY_LINK, used_twice.id)])
+    once = catalog_mcp_config(name=f"{prefix}-a")
+    twice = catalog_mcp_config(name=f"{prefix}-b")
+    thrice = catalog_mcp_config(name=f"{prefix}-c")
+    unused = catalog_mcp_config(name=f"{prefix}-d")
+    also_unused = catalog_mcp_config(name=f"{prefix}-e")
+    # Sums a=1 (workflow), b=2 (two skills), c=3 (one of each), d=0, e=0. Sum order
+    # c,b,a,d,e differs from every single-type order (assistants c,a,b,d,e; skills
+    # b,c,a,d,e; workflows a,c,b,d,e), from the max-single-count order (b,a,c,d,e) and
+    # from name order; d and e tie at 0, so they stay in name order both ways.
     mcp_linked_assets.workflow(
         mcp_workflow_yaml(
-            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, used_twice.id)]]
+            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, once.id)]]
         )
     )
-    mcp_linked_assets.skill([entry_of(ENTRY_LINK, used_once.id)])
-    by_name = [c.name for c in (used_once, unused_first, used_twice, unused_second)]
-    descending = [c.name for c in (used_twice, used_once, unused_first, unused_second)]
-    ascending = [c.name for c in (unused_first, unused_second, used_once, used_twice)]
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
+    mcp_linked_assets.assistant([entry_of(ENTRY_LINK, thrice.id)])
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, thrice.id)])
+    mcp_linked_assets.workflow(
+        mcp_workflow_yaml(
+            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, thrice.id)]]
+        )
+    )
+    by_name = [c.name for c in (once, twice, thrice, unused, also_unused)]
+    descending = [c.name for c in (thrice, twice, once, unused, also_unused)]
+    ascending = [c.name for c in (unused, also_unused, once, twice, thrice)]
+    expected_counts = {
+        once.name: linked_counts(workflows=1),
+        twice.name: linked_counts(skills=2),
+        thrice.name: linked_counts(assistants=1, skills=1, workflows=1),
+        unused.name: linked_counts(),
+        also_unused.name: linked_counts(),
+    }
 
     desc_page = client.mcp_configs.list_page(
         search=prefix, per_page=100, sort_by_usage="desc"
     )
     assert_that(_names(desc_page), equal_to(descending))
-    assert_that(desc_page.total, equal_to(4))
+    assert_that(desc_page.total, equal_to(5))
+    assert_that(
+        {row.name: counts_of(row) for row in desc_page.configs},
+        equal_to(expected_counts),
+    )
     asc_page = client.mcp_configs.list_page(
         search=prefix, per_page=100, sort_by_usage="asc"
     )
@@ -273,17 +295,17 @@ def test_sort_by_usage_orders_mcp_list_by_summed_counts_for_managers_only(
     )
     assert_that(_names(user_page), equal_to(by_name))
     assert_that(
-        [counts_of(row) for row in user_page.configs], equal_to([NULL_COUNTS] * 4)
+        [counts_of(row) for row in user_page.configs], equal_to([NULL_COUNTS] * 5)
     )
 
     pages = [
         client.mcp_configs.list_page(
             search=prefix, page=page, per_page=1, sort_by_usage="desc"
         )
-        for page in range(4)
+        for page in range(5)
     ]
     assert_that([name for page in pages for name in _names(page)], equal_to(descending))
-    assert_that([page.total for page in pages], equal_to([4, 4, 4, 4]))
+    assert_that([page.total for page in pages], equal_to([5, 5, 5, 5, 5]))
 
     with pytest.raises(HTTPError) as exc_info:
         client.mcp_configs.list_page(search=prefix, sort_by_usage="bogus")

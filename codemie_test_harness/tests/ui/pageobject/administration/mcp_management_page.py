@@ -44,7 +44,8 @@ class McpManagementPage(BasePage):
 
     # PUT request captured by submit_update(); read by should_have_sent_empty_env_vars().
     last_update_request = None
-    # List request captured by sort_by_assignments(); read by should_have_requested_sort().
+    # List request captured by sort_by_assignments() / sort_by_name(); read by
+    # should_have_requested_sort().
     last_list_request = None
 
     # ── Locators ──────────────────────────────────────────────────────────────
@@ -270,6 +271,11 @@ class McpManagementPage(BasePage):
     def assignments_sort_button(self):
         """Sortable 'Assignments' column header."""
         return self.page.locator("th").get_by_role("button", name="Assignments")
+
+    @property
+    def name_sort_button(self):
+        """Sortable 'Name' column header; it returns the list to the default name order."""
+        return self.page.locator("th").get_by_role("button", name="Name", exact=True)
 
     @property
     def delete_menu_item(self):
@@ -499,10 +505,21 @@ class McpManagementPage(BasePage):
     @step
     def sort_by_assignments(self):
         """Click the 'Assignments' header and keep the list request it sends."""
+        return self._click_sort_header(self.assignments_sort_button)
+
+    @step
+    def sort_by_name(self):
+        """Click the 'Name' header and keep the list request it sends.
+
+        The page reloads only while a usage sort is active; call it after one.
+        """
+        return self._click_sort_header(self.name_sort_button)
+
+    def _click_sort_header(self, header_button):
         with self.page.expect_request(
             lambda request: request.method == "GET" and "/v1/mcp-configs" in request.url
         ) as request_info:
-            self.assignments_sort_button.click()
+            header_button.click()
         self.last_list_request = request_info.value
         self.page.wait_for_load_state("networkidle")
         return self

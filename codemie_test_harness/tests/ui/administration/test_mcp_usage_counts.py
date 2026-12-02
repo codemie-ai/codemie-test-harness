@@ -201,20 +201,32 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
 ):
     # @case mcp-servers-as-rows-catalog_TC_019
     prefix = unique_prefix()
-    used_once = catalog_mcp_config(name=f"{prefix}-a")
-    unused_first = catalog_mcp_config(name=f"{prefix}-b")
-    used_twice = catalog_mcp_config(name=f"{prefix}-c")
-    unused_second = catalog_mcp_config(name=f"{prefix}-d")
-    mcp_linked_assets.assistant([entry_of(ENTRY_LINK, used_twice.id)])
+    once = catalog_mcp_config(name=f"{prefix}-a")
+    twice = catalog_mcp_config(name=f"{prefix}-b")
+    thrice = catalog_mcp_config(name=f"{prefix}-c")
+    unused = catalog_mcp_config(name=f"{prefix}-d")
+    also_unused = catalog_mcp_config(name=f"{prefix}-e")
+    # Sums a=1 (workflow), b=2 (two skills), c=3 (one of each), d=0, e=0. Sum order
+    # c,b,a,d,e differs from every single-type order (assistants c,a,b,d,e; skills
+    # b,c,a,d,e; workflows a,c,b,d,e), from the max-single-count order (b,a,c,d,e) and
+    # from name order; d and e tie at 0, so they stay in name order both ways.
     mcp_linked_assets.workflow(
         mcp_workflow_yaml(
-            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, used_twice.id)]]
+            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, once.id)]]
         )
     )
-    mcp_linked_assets.skill([entry_of(ENTRY_LINK, used_once.id)])
-    by_name = [c.name for c in (used_once, unused_first, used_twice, unused_second)]
-    ascending = [c.name for c in (unused_first, unused_second, used_once, used_twice)]
-    descending = [c.name for c in (used_twice, used_once, unused_first, unused_second)]
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
+    mcp_linked_assets.assistant([entry_of(ENTRY_LINK, thrice.id)])
+    mcp_linked_assets.skill([entry_of(ENTRY_LINK, thrice.id)])
+    mcp_linked_assets.workflow(
+        mcp_workflow_yaml(
+            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, thrice.id)]]
+        )
+    )
+    by_name = [c.name for c in (once, twice, thrice, unused, also_unused)]
+    ascending = [c.name for c in (unused, also_unused, once, twice, thrice)]
+    descending = [c.name for c in (thrice, twice, once, unused, also_unused)]
     mcp_page.reload_catalog()
     mcp_page.should_list_servers_in_order(prefix, by_name)
 
@@ -229,5 +241,15 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
     mcp_page.should_list_servers_in_order(prefix, descending)
 
     mcp_page.sort_by_assignments()
+    mcp_page.should_have_requested_sort(None)
+    mcp_page.should_list_servers_in_order(prefix, by_name)
+
+    # The Name header drops an active usage sort and returns to the name order.
+    mcp_page.sort_by_assignments()
+    mcp_page.should_have_requested_sort("asc")
+    mcp_page.sort_by_assignments()
+    mcp_page.should_have_requested_sort("desc")
+    mcp_page.should_list_servers_in_order(prefix, descending)
+    mcp_page.sort_by_name()
     mcp_page.should_have_requested_sort(None)
     mcp_page.should_list_servers_in_order(prefix, by_name)
