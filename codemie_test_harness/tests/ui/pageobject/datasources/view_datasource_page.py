@@ -641,8 +641,9 @@ class ViewDatasourcePage(BasePage):
     def updated_date_value(self):
         """Date after 'Updated by <name> |' in the header of the details sidebar.
 
-        VERIFY: grounded in DataSourceDetails.tsx (the date is the <p> after the '|' separator);
-        not observed on the stand.
+        DataSourceDetails.tsx draws the line only when the datasource has `updated_by`
+        (`<p>Updated by <name></p><span>|</span><p>date</p>`), and the date only when it has
+        `update_date`. A datasource nobody has updated has no such line.
         """
         return self.page.get_by_text(re.compile(r"^Updated by ")).locator(
             "xpath=following-sibling::p[1]"
@@ -687,6 +688,12 @@ class ViewDatasourcePage(BasePage):
         expect(self.updated_date_value).to_have_text(
             re.compile(rf"^{date_format.shape.pattern}$")
         )
+        return self
+
+    @step
+    def should_see_updated_date_equal_to(self, expected: str):
+        """The date of the 'Updated by' line reads exactly the expected, already formatted, text."""
+        expect(self.updated_date_value).to_have_text(expected)
         return self
 
     @step

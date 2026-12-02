@@ -598,9 +598,11 @@ def test_chat_displays_assistant_description(page, chat_with_described_assistant
 # @case consistent-date-format-across-codemie_TC_006
 @pytest.mark.chat
 @pytest.mark.ui
-def test_chat_history_tooltip_dates_follow_chosen_format(page, create_new_conversation):
+def test_chat_history_tooltip_dates_follow_chosen_format(
+    page, create_conversation_with_assistant
+):
     """The Created and Last updated lines of the chat history tooltip use the format chosen in Profile."""
-    chat_id = create_new_conversation.get("id")
+    chat_id = create_conversation_with_assistant.get("id")
     details = get_client().conversations.get_conversation(chat_id)
     DateTimeFormatCard(page).choose_format(DMY_DOT)
     ChatPage(page).navigate_to(chat_id)

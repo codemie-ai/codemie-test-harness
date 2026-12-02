@@ -31,6 +31,8 @@ from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
     DMY_DOT,
     to_local,
 )
+from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.constants import FILES_PATH
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     TITLE_VIEW_DATASOURCE,
     SUBTITLE_VIEW_DATASOURCE,
@@ -211,11 +213,11 @@ def test_datasource_list_dates_follow_chosen_format(page, file_datasource):
 def test_datasource_details_dates_follow_chosen_format_and_keep_relative_note(
     page, datasource_utils, code_datasource
 ):
-    """Last indexed and the Updated date of the details use the format chosen in Profile.
+    """Last indexed of the details uses the format chosen in Profile and keeps its '(<relative>)' note.
 
-    Last indexed keeps its '(<relative>)' note; the Updated date has none. The reindex is
-    triggered here so that Last indexed exists, as the reindex test of this suite does.
-    Created is not drawn on the details page (DataSourceDetails.tsx), only in the list.
+    The reindex is triggered here so that Last indexed exists, as the reindex test of this
+    suite does. The Updated date of the details needs an updated datasource, so it is
+    checked by the test that follows.
     """
     DateTimeFormatCard(page).choose_format(DMY_DOT)
     datasource_page = DataSourcePage(page)
@@ -241,4 +243,42 @@ def test_datasource_details_dates_follow_chosen_format_and_keep_relative_note(
     view_page.should_see_last_indexed_in_format(
         DMY_DOT, trigger_started, trigger_finished
     )
-    view_page.should_see_updated_date_in_format(DMY_DOT)
+
+
+# @case consistent-date-format-across-codemie_TC_003
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_datasource_details_updated_date_follows_chosen_format(
+    page, datasource_utils, default_embedding_llm
+):
+    """The Updated date of the details uses the format chosen in Profile, with no relative note.
+
+    The details draw the 'Updated by' line only for a datasource that has been updated, so
+    the datasource is created here and its description is changed through the SDK first.
+    """
+    datasource = datasource_utils.create_file_datasource(
+        name=get_random_name(),
+        description="[Autotest] Updated date format",
+        files=[str(FILES_PATH / "test.txt")],
+        embeddings_model=default_embedding_llm.base_name,
+    )
+    try:
+        datasource_utils.update_file_datasource(
+            datasource.id,
+            description="[Autotest] Updated date format, description changed",
+        )
+        updated = datasource_utils.get_datasource(datasource.id)
+        DateTimeFormatCard(page).choose_format(DMY_DOT)
+        datasource_page = DataSourcePage(page)
+        view_page = ViewDatasourcePage(page)
+
+        datasource_page.navigate_to()
+        datasource_page.search_for(updated.name)
+        datasource_page.click_datasource_row_by_name(updated.name)
+
+        view_page.should_see_updated_date_in_format(DMY_DOT)
+        view_page.should_see_updated_date_equal_to(
+            DMY_DOT.render(to_local(updated.update_date))
+        )
+    finally:
+        datasource_utils.safe_delete_datasource(datasource)
