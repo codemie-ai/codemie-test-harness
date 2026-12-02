@@ -315,3 +315,36 @@ class NodeStateSettingsPanel(BasePage):
         """Verify the node configuration panel is still open (the save did not close it)."""
         expect(self.config_panel).to_be_visible()
         return self
+
+    # ------ MCP servers of the node ------
+
+    @property
+    def mcp_servers_section_header(self) -> Locator:
+        """'MCP Servers' accordion header of an assistant node panel."""
+        return self.node_section_header("MCP Servers")
+
+    @step
+    def open_configure_mcp_servers(self):
+        """Open the 'Configure MCP Servers' popup of the node's MCP section."""
+        self.config_panel.get_by_role("button", name="Configure MCP Servers").click()
+        return self
+
+    @step
+    def should_have_mcp_section_expanded(self):
+        """The 'MCP Servers' accordion is expanded (as Go to Issue leaves it)."""
+        expect(self.mcp_servers_section_header).to_have_attribute(
+            "aria-expanded", "true"
+        )
+        return self
+
+    @step
+    def should_show_page_text(self, text: str):
+        """``text`` is shown on the page, e.g. inside a popup opened from the panel."""
+        expect(self.page.get_by_text(text, exact=True).first).to_be_visible()
+        return self
+
+    @step
+    def should_have_field_error(self, message: str):
+        """An inline error under a panel field contains ``message``."""
+        expect(self.field_errors.filter(has_text=message).first).to_be_visible()
+        return self

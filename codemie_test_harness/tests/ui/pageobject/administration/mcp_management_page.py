@@ -26,7 +26,7 @@ have not been checked against a browser walk.
 
 import re
 
-from hamcrest import assert_that, has_entry
+from hamcrest import assert_that, contains_string, equal_to, has_entry
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -43,6 +43,8 @@ class McpManagementPage(BasePage):
 
     # PUT request captured by submit_update(); read by should_have_sent_empty_env_vars().
     last_update_request = None
+    # List request captured by sort_by_assignments(); read by should_have_requested_sort().
+    last_list_request = None
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -220,6 +222,63 @@ class McpManagementPage(BasePage):
         """Variable card of the details side panel, found by the variable name."""
         return self.page.get_by_text(variable_name, exact=True)
 
+    def server_row(self, name: str):
+        """List row of the MCP server called ``name``."""
+        return self.page.locator("tbody tr").filter(has=self.server_name_button(name))
+
+    def row_count_badge(self, name: str, badge: str):
+        """Assignments count badge (``Assistants`` / ``Skills`` / ``Workflows``) of a row.
+
+        A link whose accessible name is the badge tooltip, ``"<badge>: <note>"``.
+        """
+        return self.server_row(name).get_by_role(
+            "link", name=re.compile(rf"^{re.escape(badge)}:")
+        )
+
+    @property
+    def details_linked_resources(self):
+        """'Linked resources' property of the details panel's USAGE section."""
+        return self.page.get_by_text(re.compile(r"^Linked resources:?$")).locator(
+            "xpath=.."
+        )
+
+    def details_count_badge(self, badge: str):
+        """Count badge of the details panel's 'Linked resources'."""
+        return self.details_linked_resources.get_by_role(
+            "link", name=re.compile(rf"^{re.escape(badge)}:")
+        )
+
+    @property
+    def tooltip(self):
+        """The tooltip currently shown."""
+        return self.page.get_by_role("tooltip")
+
+    @property
+    def next_page_button(self):
+        """'Next page' button of the list pagination."""
+        return self.page.get_by_role("button", name="Next page")
+
+    @property
+    def assignments_sort_button(self):
+        """Sortable 'Assignments' column header."""
+        return self.page.locator("th").get_by_role("button", name="Assignments")
+
+    @property
+    def delete_menu_item(self):
+        """'Delete' item of the opened row actions menu."""
+        return self.page.get_by_role("menuitem", name="Delete", exact=True)
+
+    @property
+    def delete_dialog(self):
+        """'Delete MCP Server?' confirmation dialog."""
+        return self.page.get_by_role("dialog").filter(has_text="Delete MCP Server?")
+
+    def rows_named_with(self, prefix: str):
+        """Name buttons of the rows whose server name starts with ``prefix``, in list order."""
+        return self.page.locator("tbody tr").get_by_role(
+            "button", name=re.compile(rf"^{re.escape(prefix)}")
+        )
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -349,6 +408,68 @@ class McpManagementPage(BasePage):
     def cancel_dialog(self):
         """Click 'Cancel' in the open Add/Edit MCP Server dialog."""
         self.dialog_cancel_button.click()
+        return self
+
+    @step
+    def go_to_page_with_server(self, server_name: str):
+        """Page forward from the current page until the ``server_name`` row is shown.
+
+        The list is in name order and has no search box, so a row may sit on a later page.
+        """
+        name_button = self.server_name_button(server_name)
+        expect(self.add_server_button).to_be_visible(timeout=15000)
+        self.page.locator("tbody tr").first.wait_for(timeout=15000)
+        while (
+            not name_button.is_visible()
+            and self.next_page_button.count() > 0
+            and self.next_page_button.is_enabled()
+        ):
+            self.next_page_button.click()
+            self.page.wait_for_load_state("networkidle")
+        return self
+
+    @step
+    def hover_count_badge(self, server_name: str, badge: str):
+        """Hover a row's count badge so its tooltip opens."""
+        self.row_count_badge(server_name, badge).hover()
+        return self
+
+    @step
+    def click_count_badge(self, server_name: str, badge: str):
+        """Click a row's count badge; it opens the list filtered by that server."""
+        self.row_count_badge(server_name, badge).click()
+        return self
+
+    @step
+    def open_delete_dialog(self, server_name: str):
+        """Choose Delete from the actions menu of the ``server_name`` row."""
+        self.open_row_actions_menu(server_name)
+        self.delete_menu_item.click()
+        expect(self.delete_dialog).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def confirm_delete(self):
+        """Click 'Delete' in the confirmation dialog."""
+        self.delete_dialog.get_by_role("button", name="Delete", exact=True).click()
+        return self
+
+    @step
+    def cancel_delete(self):
+        """Click 'Cancel' in the confirmation dialog."""
+        self.delete_dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(self.delete_dialog).to_be_hidden(timeout=10000)
+        return self
+
+    @step
+    def sort_by_assignments(self):
+        """Click the 'Assignments' header and keep the list request it sends."""
+        with self.page.expect_request(
+            lambda request: request.method == "GET" and "/v1/mcp-configs" in request.url
+        ) as request_info:
+            self.assignments_sort_button.click()
+        self.last_list_request = request_info.value
+        self.page.wait_for_load_state("networkidle")
         return self
 
     @step
@@ -493,4 +614,64 @@ class McpManagementPage(BasePage):
     def should_see_error_toast_with_text(self, text: str):
         """Assert an error toast is shown and its text contains ``text``."""
         self.toast.should_show_error_text(text)
+        return self
+
+    @step
+    def should_see_row_counts(self, server_name: str, counts: dict):
+        """Assert the row's Assistants / Skills / Workflows badges show ``counts``."""
+        for badge, count in counts.items():
+            expect(self.row_count_badge(server_name, badge)).to_have_text(str(count))
+        return self
+
+    @step
+    def should_see_count_tooltip(self, badge: str, note: str):
+        """Assert the open tooltip reads ``"<badge>: <note>"``."""
+        expect(self.tooltip).to_have_text(f"{badge}: {note}", timeout=10000)
+        return self
+
+    @step
+    def should_see_details_counts(self, counts: dict):
+        """Assert the details panel's Linked resources badges show ``counts``."""
+        for badge, count in counts.items():
+            expect(self.details_count_badge(badge)).to_have_text(str(count))
+        return self
+
+    @step
+    def should_not_see_text_in_details(self, text: str):
+        """Assert ``text`` (e.g. the removed 'Usage Count' row) is nowhere on the page."""
+        expect(self.page.get_by_text(text, exact=True)).to_have_count(0)
+        return self
+
+    @step
+    def should_see_delete_dialog(self):
+        """Assert the delete confirmation dialog is still open."""
+        expect(self.delete_dialog).to_be_visible()
+        return self
+
+    def server_names_across_pages(self, prefix: str) -> list:
+        """Names starting with ``prefix``, in list order, read from the current page to the
+        last one. A sort click and a reload both start the list on its first page."""
+        self.page.locator("tbody tr").first.wait_for(timeout=15000)
+        names = list(self.rows_named_with(prefix).all_inner_texts())
+        while self.next_page_button.count() > 0 and self.next_page_button.is_enabled():
+            self.next_page_button.click()
+            self.page.wait_for_load_state("networkidle")
+            self.page.locator("tbody tr").first.wait_for(timeout=15000)
+            names.extend(self.rows_named_with(prefix).all_inner_texts())
+        return [name.strip() for name in names]
+
+    @step
+    def should_list_servers_in_order(self, prefix: str, names: list):
+        """Assert the servers named with ``prefix`` appear across all pages in this order."""
+        assert_that(self.server_names_across_pages(prefix), equal_to(names))
+        return self
+
+    @step
+    def should_have_requested_sort(self, direction):
+        """Assert the last list request sent ``sort_by_usage=<direction>``, or none."""
+        url = self.last_list_request.url
+        if direction is None:
+            assert_that("sort_by_usage=" in url, equal_to(False), url)
+        else:
+            assert_that(url, contains_string(f"sort_by_usage={direction}"))
         return self

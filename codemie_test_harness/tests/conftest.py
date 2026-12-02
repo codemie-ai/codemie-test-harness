@@ -97,6 +97,7 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     catalog_entry_create_request,
 )
@@ -699,6 +700,20 @@ def catalog_mcp_config(client):
             client.mcp_configs.delete(config.id)
         except Exception:
             pass
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Request user fixtures (``platform_user`` ...) before this one when assets are
+    created with their client, so the users outlive this cleanup.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
