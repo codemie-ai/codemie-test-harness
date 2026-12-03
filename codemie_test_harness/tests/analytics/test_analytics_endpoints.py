@@ -20,6 +20,7 @@ import pytest
 from hamcrest import (
     assert_that,
     equal_to,
+    greater_than,
     greater_than_or_equal_to,
     instance_of,
     is_not,
@@ -430,3 +431,31 @@ def test_endpoints_with_combined_all_filters(analytics_utils):
         assert_that(response.metadata, instance_of(ResponseMetadata))
         assert_that("time_period" in response.metadata.filters_applied, equal_to(True))
         assert_that("projects" in response.metadata.filters_applied, equal_to(True))
+
+
+@pytest.mark.analytics
+@pytest.mark.api
+def test_llms_usage_counts_workflow_llm_calls(analytics_utils):
+    """The LLM Model Distribution counts the LLM calls workflow runs make.
+
+    Read-only: takes the user and project whose workflow runs made the most LLM calls in a
+    settled window, and checks the distribution for that user and project counts at least
+    those calls plus the assistant requests that name a model.
+    """
+    window = analytics_utils.settled_window()
+    user_id, project, calls = analytics_utils.busiest_workflow_llm_user_project(
+        **window
+    )
+    no_calls = f"no workflow run with a user and project used an LLM in {window}"
+    assert_that(calls, greater_than(0), no_calls)  # repro:precondition
+
+    scope = {"users": user_id, "projects": project, **window}
+    assistant_calls = analytics_utils.assistant_llm_requests(**scope)
+    counted = analytics_utils.llms_usage_total_requests(**scope)
+    undercount = (
+        f"LLM Model Distribution counted {counted} requests for the user and project "
+        f"whose workflow runs made {calls} LLM calls and whose assistant requests made "
+        f"{assistant_calls} in {window}"
+    )
+    floor = calls + assistant_calls
+    assert_that(counted, greater_than_or_equal_to(floor), undercount)  # repro:symptom
