@@ -26,6 +26,9 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_page_ba
     NEW_TAB_NAME,
     HostedPageBase,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_tab import (
+    READY_TIMEOUT_MS,
+)
 
 
 class HostedApplicationDetailsPage(HostedPageBase):
@@ -129,7 +132,7 @@ class HostedApplicationDetailsPage(HostedPageBase):
     def open(self, app_id: str):
         """Open the details page of an application."""
         self.page.goto(f"/apps/{app_id}")
-        expect(self.open_button).to_be_visible()
+        expect(self.open_button).to_be_visible(timeout=READY_TIMEOUT_MS)
         return self
 
     @step
