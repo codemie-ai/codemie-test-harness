@@ -45,6 +45,7 @@ from codemie_test_harness.tests.test_data.llm_distribution_test_data import (
 
 
 @pytest.mark.analytics
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_summaries(analytics_utils):
     """Test getting overall platform summary metrics."""
@@ -85,6 +86,7 @@ def test_get_cli_summary(analytics_utils):
 
 
 @pytest.mark.analytics
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_users(analytics_utils):
     """Test getting users list."""
