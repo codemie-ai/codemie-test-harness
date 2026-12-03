@@ -56,6 +56,12 @@ from codemie_test_harness.tests import (
     VERIFY_SSL,
     autotest_entity_prefix,
 )
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    empty_answer_retry,
+    empty_message_history,
+    failed_turn_after_success_history,
+    failed_turn_history,
+)
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
 )
@@ -1496,6 +1502,66 @@ def saved_global_default(llm_model_status_utils):
 @pytest.fixture(scope="session")
 def conversation_utils(client):
     return ConversationUtils(client)
+
+
+@pytest.fixture
+def seed_conversation_history(assistant, conversation_utils):
+    """Factory ``(history_builder) -> (assistant, conversation id, texts)``: a new
+    conversation whose stored history is ``history_builder(texts)``, written through the
+    history upsert (no LLM call), plus the assistant it belongs to.
+
+    Each conversation is deleted after the test, also when it fails.
+    """
+    created_ids = []
+
+    def _seed(history_builder):
+        assistant_obj = assistant()
+        texts = empty_answer_retry()
+        conversation_id = f"test_conv_{get_random_name()}"
+        created_ids.append(conversation_id)
+        conversation_utils.upsert_history(
+            conversation_id,
+            history_builder(texts),
+            assistant_id=assistant_obj.id,
+        )
+        return assistant_obj, conversation_id, texts
+
+    yield _seed
+
+    for conversation_id in created_ids:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
+            )
+
+
+@pytest.fixture
+def failed_empty_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn failed with an empty answer, plus the assistant.
+
+    The turn is written through the history upsert (no LLM call): a User message and an
+    Assistant message with the empty-answer text and status ``error``, both at history
+    index 0. The conversation is deleted after the test, also when it fails.
+    """
+    return seed_conversation_history(failed_turn_history)
+
+
+@pytest.fixture
+def failed_turn_after_success_conversation(seed_conversation_history):
+    """A conversation with a successful turn at history index 0 and a failed empty-answer
+    turn (status ``error``) at index 1, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``; the earlier turn's texts are in the third item."""
+    return seed_conversation_history(failed_turn_after_success_history)
+
+
+@pytest.fixture
+def empty_message_conversation(seed_conversation_history):
+    """A conversation whose only turn has an Assistant message that is an empty string
+    and no stored status, plus the assistant. Same shape as
+    ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(empty_message_history)
 
 
 @pytest.fixture(scope="session")

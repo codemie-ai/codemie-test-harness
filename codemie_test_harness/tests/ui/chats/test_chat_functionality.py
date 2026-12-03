@@ -544,6 +544,11 @@ def test_stop_generation_button_css_state_and_halt_flow(
     chat_page.should_have_send_button_visible()
     chat_page.should_not_have_stop_button_visible()
 
+    # @case empty-ai-replies-active-chat_TC_011
+    # A deliberate stop is not a failed turn: no error text and no Retry button.
+    chat_page.should_have_message_sent(long_prompt.content)
+    chat_page.should_not_show_empty_answer_error()
+
 
 @pytest.mark.chat
 @pytest.mark.ui
