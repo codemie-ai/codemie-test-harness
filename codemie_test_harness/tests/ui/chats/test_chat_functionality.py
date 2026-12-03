@@ -545,6 +545,10 @@ def test_stop_generation_button_css_state_and_halt_flow(
     chat_page.should_have_stop_button_row_full_opacity()
     chat_page.should_have_stop_button_row_pointer_events_auto()
 
+    # Stop only once the reply has begun to stream: with no text yet, the front
+    # end shows its empty-answer error and Retry for the aborted turn.
+    chat_page.should_have_non_blank_assistant_response()
+    chat_page.should_have_stop_button_visible()
     chat_page.click_stop_generation()
 
     chat_page.wait_for_idle_state()
