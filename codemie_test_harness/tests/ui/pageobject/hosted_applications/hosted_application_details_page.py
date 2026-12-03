@@ -226,3 +226,11 @@ class HostedApplicationDetailsPage(HostedPageBase):
         """Press Edit."""
         self.edit_button.click()
         return self
+
+    @step
+    def should_show_total_uses(self, text: str):
+        """The header line under the name reads this count, such as '2 total uses'."""
+        expect(
+            self.page.get_by_text(re.compile(rf"\b{re.escape(text)}\b"))
+        ).to_be_visible()
+        return self
