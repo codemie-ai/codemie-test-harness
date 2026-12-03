@@ -2712,7 +2712,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
 def workflow_with_assistant(workflow, default_llm):
     """Create workflow with specific assistant id"""
 
-    def _create_workflow(assistant, prompt):
+    def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
             id=assistant.name,
             model=default_llm.base_name,
@@ -2724,7 +2724,11 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(assistant_model=assistant_model, state_model=state_model)
+        return workflow(
+            assistant_model=assistant_model,
+            state_model=state_model,
+            project_name=project_name,
+        )
 
     return _create_workflow
 
