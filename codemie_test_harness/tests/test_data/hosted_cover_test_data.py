@@ -29,7 +29,6 @@ from PIL import Image
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     INVALID_UPLOADS,
     HostedArtifact,
-    InvalidUpload,
     html_artifact,
     html_page,
     zip_artifact,
@@ -55,18 +54,9 @@ REPLACEMENT_COLOR = (40, 160, 70)
 # A page with a large coloured block: its screenshot differs from that of the plain marker page.
 SECOND_PAGE_COLOR = "#2471a3"
 
-NOT_FOUND_STATUS = 404
-
-# The invalid uploads that must leave an application without a cover.
-NO_COVER_UPLOAD_IDS = ("secret", "server-code")
-NO_COVER_UPLOADS: list[InvalidUpload] = [
-    upload for upload in INVALID_UPLOADS if upload.id in NO_COVER_UPLOAD_IDS
-]
-_missing_upload_ids = set(NO_COVER_UPLOAD_IDS) - {item.id for item in NO_COVER_UPLOADS}
-if _missing_upload_ids:
-    raise RuntimeError(
-        f"INVALID_UPLOADS no longer has the uploads {sorted(_missing_upload_ids)}"
-    )
+# The invalid uploads that must leave an application without a cover, looked up by id where used.
+NO_COVER_UPLOAD_IDS = ["secret", "server-code"]
+INVALID_UPLOADS_BY_ID = {upload.id: upload for upload in INVALID_UPLOADS}
 
 
 def quoted_sha256(body: bytes) -> str:
@@ -127,12 +117,6 @@ class CoverFallback:
     def served(self, image: bytes) -> Optional[bytes]:
         """The bytes the cover must be once a bundled raster is the fallback; None for the automatic preview."""
         return image if self.bundled else None
-
-    def blank_artifact(self, image: bytes) -> HostedArtifact:
-        """Like ``artifact``, with a start page that draws nothing."""
-        if self.bundled:
-            return blank_bundle_with_cover(image)
-        return blank_page_artifact()
 
 
 COVER_FALLBACKS = [

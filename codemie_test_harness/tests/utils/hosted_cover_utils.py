@@ -19,7 +19,6 @@ read the served bytes only: how the platform stores the picture is not visible t
 """
 
 import io
-import time
 from typing import Optional
 
 from hamcrest import (
@@ -30,7 +29,7 @@ from hamcrest import (
     starts_with,
 )
 from PIL import Image
-from requests import HTTPError, Response
+from requests import Response
 
 from codemie_test_harness.tests.test_data.hosted_cover_test_data import (
     JPEG_SIGNATURE,
@@ -40,71 +39,6 @@ from codemie_test_harness.tests.test_data.hosted_cover_test_data import (
     PREVIEW_MEDIA_TYPE,
     quoted_sha256,
 )
-from codemie_test_harness.tests.utils.base_utils import poll_until
-
-COVER_WAIT_SECONDS = 60
-COVER_POLL_INTERVAL = 2.0
-# Consecutive 204 answers after which the application is taken to have no cover; a preview is
-# stored before its version is accepted, so a 204 that lasts is not lag between servers.
-NO_COVER_POLLS = 3
-SERVER_ERROR_FROM = 500
-STABLE_READS = 5
-
-
-def _read_cover(service, app_id: str) -> Response:
-    """Read the thumbnail; a 5xx answer is returned as the answer, any other refusal is raised."""
-    try:
-        return service.get_thumbnail(app_id)
-    except HTTPError as error:
-        response = error.response
-        if response is None or response.status_code < SERVER_ERROR_FROM:
-            raise
-        return response
-
-
-def wait_for_cover(
-    service,
-    app_id: str,
-    body: Optional[bytes] = None,
-    other_than: Optional[str] = None,
-) -> Response:
-    """Poll the thumbnail of an application until it is an image; return the last answer.
-
-    ``body`` waits for exactly those bytes, ``other_than`` for an ETag different from that one.
-    Waiting absorbs only the lag between servers (a 5xx answer included) and stops early on a
-    steady 204; the caller still asserts what it got.
-    """
-    no_cover_streak = 0
-
-    def settled(answer: Response) -> bool:
-        nonlocal no_cover_streak
-        no_cover_streak = no_cover_streak + 1 if answer.status_code == 204 else 0
-        if no_cover_streak >= NO_COVER_POLLS:
-            return True
-        return (
-            answer.status_code == 200
-            and (body is None or answer.content == body)
-            and (other_than is None or answer.headers.get("ETag") != other_than)
-        )
-
-    return poll_until(
-        lambda: _read_cover(service, app_id),
-        settled,
-        timeout=COVER_WAIT_SECONDS,
-        interval=COVER_POLL_INTERVAL,
-    )
-
-
-def read_cover_repeatedly(
-    service, app_id: str, reads: int = STABLE_READS, interval: float = 1.0
-) -> list[Response]:
-    """Read the thumbnail ``reads`` times, ``interval`` seconds apart, so that reads served by different servers are all seen."""
-    answers = []
-    for index in range(reads):
-        if index:
-            time.sleep(interval)
-        answers.append(_read_cover(service, app_id))
-    return answers
 
 
 def should_be_image(response: Response, body: bytes, media_type: str) -> None:
@@ -167,16 +101,6 @@ def should_fall_back_to(response: Response, bundled: Optional[bytes]) -> None:
     """The bundled raster ``bundled`` is served when there is one, otherwise the automatic preview."""
     if bundled is None:
         should_be_automatic_preview(response)
-    else:
-        should_be_image(response, bundled, PNG_MEDIA_TYPE)
-
-
-def should_have_bundled_or_no_cover(
-    response: Response, bundled: Optional[bytes]
-) -> None:
-    """The bundled raster ``bundled`` is served when there is one, otherwise the application has no cover."""
-    if bundled is None:
-        should_have_no_cover(response)
     else:
         should_be_image(response, bundled, PNG_MEDIA_TYPE)
 

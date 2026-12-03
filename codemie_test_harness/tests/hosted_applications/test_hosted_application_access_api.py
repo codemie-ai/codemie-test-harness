@@ -15,7 +15,7 @@
 """Hosted applications API: who may reach an application, and who is refused."""
 
 import pytest
-from hamcrest import assert_that, equal_to, is_, is_in
+from hamcrest import assert_that, equal_to, is_
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
@@ -36,7 +36,6 @@ from codemie_test_harness.tests.utils.hosted_content_utils import (
 )
 
 CAPABILITY = "features:hostedApplications"
-THUMBNAIL_ANSWERS = (200, 204)
 SUSPENSION_REASON = "Security review by an automated test"
 REINSTATE_REASON = "Reviewed by an independent administrator in an automated test"
 ACCOUNT_UNAVAILABLE_REASON = "Applications are not available for this account"
@@ -115,8 +114,8 @@ def test_owner_opens_own_new_application(hosted_live_app, hosted_owner):
     )
     assert_that(
         hosted_owner.service.get_thumbnail(app.id).status_code,
-        is_in(THUMBNAIL_ANSWERS),
-        "the owner reads the thumbnail route: a picture, or none when the stand takes no automatic preview",
+        equal_to(200),
+        "the owner reads the thumbnail route: the automatic preview of the live version",
     )
     HostedContentSession.open(hosted_owner.service, app.id).should_serve(
         artifact.marker
