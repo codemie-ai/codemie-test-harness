@@ -269,4 +269,4 @@ def test_non_manager_sees_no_usage_tab_on_the_details_page(
     # @case hosted-app-usage-analytics_TC_015
     HostedApplicationDetailsPage(page).open(ui_sharing_world.app_id)
 
-    HostedUsageTab(page).should_show_no_usage_tab()
+    HostedUsageTab(page).should_show_no_usage_tab(ui_sharing_world.app_name)

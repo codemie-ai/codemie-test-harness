@@ -118,8 +118,10 @@ class HostedUsageTab(HostedPageBase):
         return self
 
     @step
-    def should_show_no_usage_tab(self):
-        """The details page has loaded and has no Usage tab."""
-        expect(self.page.get_by_role("heading", level=1)).to_be_visible()
+    def should_show_no_usage_tab(self, app_name: str):
+        """The details page of ``app_name`` has loaded and has no Usage tab."""
+        expect(
+            self.page.get_by_role("heading", level=1, name=app_name, exact=True)
+        ).to_be_visible()
         expect(self.tab).to_have_count(0)
         return self
