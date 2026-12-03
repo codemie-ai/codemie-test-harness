@@ -14,11 +14,5 @@
 
 """Test data for the LLM Model Distribution check (/v1/analytics/llms-usage)."""
 
-# The window ends this long ago, so the usage documents of runs inside it are all indexed.
-SETTLED_WINDOW_LAG_HOURS = 1
-# Length of the window: long enough that a stand in use has workflow runs inside it.
-SETTLED_WINDOW_DAYS = 2
-
-# The row endpoints (workflows-executions, assistants-requests) page through at most the
-# first 10,000 rows of a range (ten pages of the largest page size, MAX_PER_PAGE).
-ROW_PAGES_CAP = 10
+# Task of the workflow's one assistant state: a short answer, so the run makes few LLM calls.
+WORKFLOW_PROMPT = "What is 2+2? Answer with the number only."

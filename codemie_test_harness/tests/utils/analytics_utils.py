@@ -52,11 +52,6 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
     REQUESTS_TIME_PERIOD,
     REQUESTS_WINDOW_MARGIN_MIN,
 )
-from codemie_test_harness.tests.test_data.llm_distribution_test_data import (
-    ROW_PAGES_CAP,
-    SETTLED_WINDOW_DAYS,
-    SETTLED_WINDOW_LAG_HOURS,
-)
 
 from .base_utils import BaseUtils, poll_until
 from .cli_analytics_api_utils import (
@@ -464,72 +459,43 @@ class AnalyticsUtils(BaseUtils):
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_llms_usage(params)
 
-    @staticmethod
-    def settled_window() -> dict:
-        """A closed window ending an hour ago, as ``start_date``/``end_date`` filters.
+    def workflow_llm_calls(self, **filters) -> int:
+        """LLM calls of the workflow runs in scope, as listed by workflows-executions.
 
-        Every usage document of a run inside it is already indexed, so two endpoints
-        read over it see the same documents.
+        A run writes one usage document per LLM call, and the row of an execution counts
+        them (``usage_records``). Meant for a scope with few runs: reads one page.
         """
-        end = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(
-            hours=SETTLED_WINDOW_LAG_HOURS
+        rows = self.get_workflows_executions(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(row.get("usage_records") or 0 for row in rows)
+
+    def wait_for_workflow_llm_calls(
+        self, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``workflow_llm_calls`` until it is above zero; returns the last value."""
+        return poll_until(
+            lambda: self.workflow_llm_calls(**filters),
+            lambda calls: calls > 0,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
         )
-        start = end - timedelta(days=SETTLED_WINDOW_DAYS)
-        return {
-            "start_date": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "end_date": end.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-
-    def busiest_workflow_llm_user_project(
-        self, start_date: str, end_date: str
-    ) -> tuple[str | None, str | None, int]:
-        """The user and project whose workflow runs made the most LLM calls in the window.
-
-        workflows-executions counts an execution's usage documents (``usage_records``); a
-        run that used tokens writes one such document per LLM call. Executions without a
-        user id or a project are skipped: a key with either missing would turn into an
-        unfiltered, stand-wide query downstream. Returns ``(user_id, project, llm_calls)``,
-        or ``(None, None, 0)`` when no such workflow run in the window used an LLM.
-        """
-        calls: dict[tuple[str, str], int] = {}
-        for page in range(ROW_PAGES_CAP):
-            rows = self.get_workflows_executions(
-                start_date=start_date,
-                end_date=end_date,
-                page=page,
-                per_page=MAX_PER_PAGE,
-            ).data.rows
-            for row in rows:
-                user_id, project = row.get("user_id"), row.get("project")
-                if user_id and project and (row.get("total_tokens") or 0) > 0:
-                    key = (user_id, project)
-                    calls[key] = calls.get(key, 0) + (row.get("usage_records") or 0)
-            if len(rows) < MAX_PER_PAGE:
-                break
-        if not calls:
-            return None, None, 0
-        (user_id, project), llm_calls = max(calls.items(), key=lambda item: item[1])
-        return user_id, project, llm_calls
 
     def assistant_llm_requests(self, **filters) -> int:
         """Assistant requests that name their LLM model, as listed by assistants-requests.
 
         Each row is one conversation_assistant_usage document; the LLM Model Distribution
-        counts such a document under its model. Counts at most ``ROW_PAGES_CAP`` pages, so
-        the result never exceeds what the distribution should count.
+        counts such a document under its model. Meant for a scope with few rows: reads
+        one page.
         """
-        total = 0
-        for page in range(ROW_PAGES_CAP):
-            rows = self.get_assistants_requests(
-                page=page, per_page=MAX_PER_PAGE, **filters
-            ).data.rows
-            total += sum(1 for row in rows if row.get("llm_model"))
-            if len(rows) < MAX_PER_PAGE:
-                break
-        return total
+        rows = self.get_assistants_requests(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(1 for row in rows if row.get("llm_model"))
 
     def llms_usage_total_requests(self, **filters) -> int:
         """Sum of ``total_requests`` over every model row of the LLM Model Distribution."""
+        filters = _period_filters(filters)
         total = 0
         page = 0
         while True:
@@ -540,6 +506,17 @@ class AnalyticsUtils(BaseUtils):
             if len(rows) < MAX_PER_PAGE:
                 return total
             page += 1
+
+    def wait_for_llms_usage_total_requests(
+        self, at_least: int, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``llms_usage_total_requests`` until it reaches ``at_least``; returns the last value."""
+        return poll_until(
+            lambda: self.llms_usage_total_requests(**filters),
+            lambda total: total >= at_least,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
 
     def get_users_spending(self, **kwargs) -> TabularResponse:
         """Get money spent by users.

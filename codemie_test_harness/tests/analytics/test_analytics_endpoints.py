@@ -39,6 +39,10 @@ from codemie_sdk.models.analytics import (
     UsersListResponse,
 )
 
+from codemie_test_harness.tests.test_data.llm_distribution_test_data import (
+    WORKFLOW_PROMPT,
+)
+
 
 @pytest.mark.analytics
 @pytest.mark.api
@@ -435,27 +439,33 @@ def test_endpoints_with_combined_all_filters(analytics_utils):
 
 @pytest.mark.analytics
 @pytest.mark.api
-def test_llms_usage_counts_workflow_llm_calls(analytics_utils):
+def test_llms_usage_counts_workflow_llm_calls(
+    project, assistant, workflow_with_assistant, workflow_utils, analytics_utils
+):
     """The LLM Model Distribution counts the LLM calls workflow runs make.
 
-    Read-only: takes the user and project whose workflow runs made the most LLM calls in a
-    settled window, and checks the distribution for that user and project counts at least
-    those calls plus the assistant requests that name a model.
+    Runs a workflow whose one assistant state calls the default model, in a project made
+    for the test, so every document of that project is the test's own. The assistant
+    names its model, so every LLM call of the run is one the distribution should count.
+    The run has finished before analytics is read, so no call falls after the window.
     """
-    window = analytics_utils.settled_window()
-    user_id, project, calls = analytics_utils.busiest_workflow_llm_user_project(
-        **window
+    own_project = project().name
+    step_assistant = assistant(project_name=own_project)
+    run = workflow_with_assistant(
+        step_assistant, WORKFLOW_PROMPT, project_name=own_project
     )
-    no_calls = f"no workflow run with a user and project used an LLM in {window}"
+    workflow_utils.execute_workflow(run.id, execution_name=step_assistant.name)
+
+    scope = {"projects": own_project}
+    calls = analytics_utils.wait_for_workflow_llm_calls(**scope)
+    no_calls = f"workflows-executions lists no LLM call of the run in {own_project}"
     assert_that(calls, greater_than(0), no_calls)  # repro:precondition
 
-    scope = {"users": user_id, "projects": project, **window}
-    assistant_calls = analytics_utils.assistant_llm_requests(**scope)
-    counted = analytics_utils.llms_usage_total_requests(**scope)
+    floor = calls + analytics_utils.assistant_llm_requests(**scope)
+    counted = analytics_utils.wait_for_llms_usage_total_requests(floor, **scope)
     undercount = (
-        f"LLM Model Distribution counted {counted} requests for the user and project "
-        f"whose workflow runs made {calls} LLM calls and whose assistant requests made "
-        f"{assistant_calls} in {window}"
+        f"LLM Model Distribution counted {counted} requests in {own_project}, "
+        f"where workflow runs made {calls} LLM calls and the floor with assistant "
+        f"requests is {floor}"
     )
-    floor = calls + assistant_calls
     assert_that(counted, greater_than_or_equal_to(floor), undercount)  # repro:symptom
