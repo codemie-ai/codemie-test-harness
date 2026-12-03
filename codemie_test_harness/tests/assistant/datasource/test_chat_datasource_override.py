@@ -25,12 +25,13 @@ one the user may not read, so existence is not leaked. ``GET /v1/assistants/cont
 import logging
 
 import pytest
-from hamcrest import assert_that, empty, equal_to, has_item, is_not
+from hamcrest import assert_that, empty, equal_to, has_item, is_not, not_none
 from requests import HTTPError
 
 from codemie_sdk.models.datasource import DataSourceStatus
 
 from codemie_test_harness.tests import PROJECT
+from codemie_test_harness.tests.enums.tools import Default
 from codemie_test_harness.tests.test_data.chat_datasource_override_test_data import (
     INVALID_DATASOURCE_MESSAGE,
     SLOW_INDEXING_FILES,
@@ -39,7 +40,11 @@ from codemie_test_harness.tests.test_data.chat_datasource_override_test_data imp
     unknown_datasource_id,
 )
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
-from codemie_test_harness.tests.utils.base_utils import get_random_name, poll_until
+from codemie_test_harness.tests.utils.base_utils import (
+    assert_tool_triggered,
+    get_random_name,
+    poll_until,
+)
 from codemie_test_harness.tests.utils.constants import FILES_PATH
 from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.marketplace_management_utils import (
@@ -134,9 +139,11 @@ def test_chat_with_unreadable_datasource_in_context_override_gets_same_rejection
     admin_datasource = file_datasource_factory(
         DataSourceUtils(admin_client), wait_for_completion=False
     )
-    personal_project = (
-        personal_project_of(platform_user.client.users.about_me())
-        or platform_user.email
+    personal_project = personal_project_of(platform_user.client.users.about_me())
+    assert_that(
+        personal_project,
+        not_none(),
+        "The platform user must have a personal project to create the assistant in",
     )
     user_assistant_utils, user_assistant = user_assistant_factory(
         platform_user.client, personal_project
@@ -162,7 +169,6 @@ def test_chat_with_readable_datasource_of_another_project_in_context_override_is
     other_project_datasource = file_datasource_factory(
         member_datasource_utils,
         project_name=default_project_member.project_b,
-        wait_for_completion=False,
     )
     member_assistant_utils, member_assistant = user_assistant_factory(
         default_project_member.client, default_project_member.project_a
@@ -185,6 +191,11 @@ def test_chat_with_readable_datasource_of_another_project_in_context_override_is
         is_not(empty()),
         "A readable datasource of another project must be accepted and the chat answered",
     )
+    # The assistant has no datasource of its own, so it can only search a knowledge base
+    # when the override took effect.
+    assert_tool_triggered(
+        Default.SEARCH_KB, member_assistant_utils.get_triggered_tools(response)
+    )
 
 
 @pytest.mark.assistant
@@ -199,17 +210,18 @@ def test_context_list_completed_only_returns_datasource_after_indexing_finishes(
         files=[str(FILES_PATH / name) for name in SLOW_INDEXING_FILES],
         wait_for_completion=False,
     )
-    assert_that(
-        datasource.status,
-        is_not(DataSourceStatus.COMPLETED),
-        "The datasource finished indexing before the first list call; "
-        "the exclusion cannot be observed",
-    )
-
     completed_while_indexing = assistant_utils.get_assistant_context(
         PROJECT, completed_only=True
     )
     all_while_indexing = assistant_utils.get_assistant_context(PROJECT)
+    if (
+        datasource_utils.get_datasource(datasource.id).status
+        == DataSourceStatus.COMPLETED
+    ):
+        pytest.skip(
+            "The datasource finished indexing before the list calls were made; "
+            "the exclusion cannot be observed"
+        )
 
     assert_that(
         [context.name for context in all_while_indexing],

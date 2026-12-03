@@ -368,6 +368,10 @@ class AssistantUtils(BaseUtils):
             return generated_text, thoughts, chunk_count
         return generated_text, thoughts
 
+    def get_triggered_tools(self, response, extract_failed_tools=False):
+        """Names (lowercase) of the tools a non-streaming chat response shows as triggered."""
+        return self._extract_triggered_tools(response, extract_failed_tools)
+
     def _extract_triggered_tools(self, response, extract_failed_tools):
         """
         Extract triggered tools from response thoughts.

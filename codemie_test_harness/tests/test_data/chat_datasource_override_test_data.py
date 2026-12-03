@@ -36,7 +36,10 @@ def unknown_datasource_id() -> str:
 def get_override_chat_request(datasource_ids: list[str]) -> AssistantChatRequest:
     """A non-streaming chat request that names ``datasource_ids`` as its datasources."""
     return AssistantChatRequest(
-        text=f"REQUEST_UUID: {uuid.uuid4()}; What is in the knowledge base?",
+        text=(
+            f"REQUEST_UUID: {uuid.uuid4()}; Show KB context. Return all information "
+            "available in the context. Query may be 'Show content of the KB'"
+        ),
         conversation_id=str(uuid.uuid4()),
         stream=False,
         context_override=datasource_ids,
