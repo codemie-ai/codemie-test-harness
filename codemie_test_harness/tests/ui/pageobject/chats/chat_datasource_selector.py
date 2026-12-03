@@ -25,6 +25,7 @@ ChatDatasourcesSelector.tsx and DatasourceSelectorList.tsx.
 """
 
 import re
+import time
 
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
@@ -36,6 +37,11 @@ from codemie_test_harness.tests.ui.test_data.chat_datasource_selector_test_data 
 AVAILABILITY_CHECK_TIMEOUT_MS = 30000
 # The controls render only after the availability check answered, so waits for them are long
 CONTROL_RENDER_TIMEOUT_MS = 30000
+# The Configuration control shows before its datasource list (GET /v1/index?per_page=10000)
+# is loaded, and a click on it does nothing until then, so the click is retried until the
+# panel opens
+DROPDOWN_OPEN_TIMEOUT_MS = 30000
+DROPDOWN_OPEN_ATTEMPT_MS = 1500
 
 
 class ChatDatasourceSelector:
@@ -144,9 +150,26 @@ class ChatDatasourceSelector:
             self.toolbar_button.click()
             expect(self.modal).to_be_visible()
         else:
-            self.configuration_dropdown.click()
-            expect(self.configuration_panel_list).to_be_visible()
+            self._open_configuration_dropdown()
         return self
+
+    def _open_configuration_dropdown(self):
+        """Click the multiselect root until its panel opens, within a bounded time. A click
+        that lands before the datasource list has loaded is ignored; the panel is checked
+        before every click so an open panel is never toggled shut."""
+        deadline = time.monotonic() + DROPDOWN_OPEN_TIMEOUT_MS / 1000
+        while True:
+            if self.configuration_panel_list.is_visible():
+                return
+            self.configuration_dropdown.click()
+            try:
+                expect(self.configuration_panel_list).to_be_visible(
+                    timeout=DROPDOWN_OPEN_ATTEMPT_MS
+                )
+                return
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
 
     @step
     def close(self, place: str):
