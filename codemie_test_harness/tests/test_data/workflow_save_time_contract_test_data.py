@@ -789,6 +789,27 @@ def item_field_transform_yaml(llm_model: str, second_node: bool) -> str:
     )
 
 
+UNPRODUCED = "missing_field"
+
+
+def unproduced_field_transform_first_yaml(llm_model: str) -> str:
+    """A transform first node declares ``missing_field``, which no state writes; a transform never sees the item."""
+    return to_yaml(
+        contract_workflow(
+            llm_model,
+            _iteration(
+                DOC_SCHEMA,
+                transform_state(
+                    BRANCH_STATE,
+                    to(AFTER_STATE),
+                    input_schema=schema({UNPRODUCED: "string"}),
+                ),
+            ),
+            custom_nodes=[extract_node(BRANCH_STATE, DOC)],
+        )
+    )
+
+
 # --- TC-008: how a transition writes the output ---------------------------------------------------------------
 
 RESULT_KEY = "result"

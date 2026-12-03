@@ -186,6 +186,9 @@ from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data 
     SECOND_ITEM_KEY,
     ABSENT_ITEM_KEY,
     write_off_with_output_key_yaml,
+    unproduced_field_transform_first_yaml,
+    UNPRODUCED,
+    SEEDER_STATE,
 )
 
 logger = logging.getLogger(__name__)
@@ -756,6 +759,51 @@ def test_item_field_read_by_the_second_node_is_unverified_with_the_item_as_its_s
                 details=contains_string(ITERATION_ITEM_SOURCE),
             )
         ),
+    )
+
+
+# @case workflow-node-contract-save-validation_TC_007
+@pytest.mark.xfail(
+    strict=True,
+    raises=(pytest.fail.Exception, AssertionError),
+    reason="Known defect: a transform that is the first node of an iteration reports an "
+    "unproduced required field as UNVERIFIED instead of ERROR (AC-9)",
+)
+@pytest.mark.workflow
+@pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
+@pytest.mark.api
+def test_transform_first_node_never_takes_an_unproduced_field_from_the_iteration_item(
+    workflow_utils, default_llm
+):
+    with pytest.raises(ContractValidationError) as rejection:
+        workflow_utils.dry_run_workflow(
+            unproduced_field_transform_first_yaml(default_llm.base_name)
+        )
+
+    assert_that(
+        rejection.value.errors,
+        has_item(
+            issue(
+                BRANCH_STATE,
+                OUTCOME_ERROR,
+                not_guaranteed(UNPRODUCED, BRANCH_STATE),
+                f"'{SEEDER_STATE}'",
+                path=UNPRODUCED,
+                details=is_not(contains_string(ITERATION_ITEM_SOURCE)),
+            )
+        ),
+    )
+    assert_that(
+        rejection.value.errors + rejection.value.warnings,
+        is_not(
+            has_item(
+                has_properties(
+                    path=UNPRODUCED,
+                    message=contains_string(f"'{ITERATION_ITEM_SOURCE}'"),
+                )
+            )
+        ),
+        "A transform never sees the iteration item, so the item is never one of its sources",
     )
 
 
