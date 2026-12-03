@@ -91,8 +91,6 @@ class StateModel(BaseModel):
     runtime_validation: Optional[str] = None
     # Save-time contract check mode of this state ("strict" or "warn"); unset inherits the workflow's.
     save_validation: Optional[str] = None
-    # Parameter bindings of a tool state; they replace the tool's own ``tool_args``.
-    tool_args: Optional[dict] = None
     interrupt_before: Optional[bool] = None
 
 

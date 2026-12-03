@@ -766,20 +766,13 @@ def tool_first_node_yaml(llm_model: str) -> str:
     )
 
 
-def item_field_transform_yaml(llm_model: str, second_node: bool) -> str:
-    """A transform extracts the item field ``title``: as the first node of the iteration, or as the second node."""
-    if second_node:
-        branch = [
-            agent(BRANCH_STATE, to(ITEM_READER_STATE), output_schema=DOC_SCHEMA),
-            transform_state(ITEM_READER_STATE, to(AFTER_STATE)),
-        ]
-    else:
-        branch = [transform_state(ITEM_READER_STATE, to(AFTER_STATE))]
-    states = _iteration(DOC_SCHEMA, *branch)
-    if not second_node:
-        states[1].next = to(
-            ITEM_READER_STATE, iter_key="items", include_in_iterator_context=[DOC]
-        )
+def item_field_transform_yaml(llm_model: str) -> str:
+    """A transform that is the second node of the iteration extracts the item field ``title``."""
+    states = _iteration(
+        DOC_SCHEMA,
+        agent(BRANCH_STATE, to(ITEM_READER_STATE), output_schema=DOC_SCHEMA),
+        transform_state(ITEM_READER_STATE, to(AFTER_STATE)),
+    )
     return to_yaml(
         contract_workflow(
             llm_model,
@@ -1385,6 +1378,10 @@ def parity_yaml(llm_model: str) -> str:
             ],
         )
     )
+
+
+# /v1/config component that turns save-time contract linking on.
+WORKFLOW_CONTRACTS = "features:workflowContracts"
 
 
 # --- TC-020: autonomous template ------------------------------------------------------------------------------

@@ -639,11 +639,14 @@ class WorkflowUtils(BaseUtils):
         )
 
     def find_prebuilt_workflow(self, name: str):
-        """The built-in template named ``name``; ``StopIteration`` when the stand has none."""
+        """The built-in template named ``name``; ``None`` when the stand has none."""
         return next(
-            template
-            for template in self.get_prebuilt_workflows()
-            if template.name == name
+            (
+                template
+                for template in self.get_prebuilt_workflows()
+                if template.name == name
+            ),
+            None,
         )
 
     def publish_workflow_to_marketplace(

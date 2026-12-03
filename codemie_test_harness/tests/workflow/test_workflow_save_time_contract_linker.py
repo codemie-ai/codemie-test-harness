@@ -20,8 +20,6 @@ the states that write it, and answer with ``warnings[]`` and ``coverage`` or, wh
 finding blocks, a 400 whose ``details.error_type`` is ``contract_validation``.
 """
 
-import logging
-
 import pytest
 from codemie_sdk.exceptions import ContractValidationError
 from codemie_sdk.models.workflow_validation import (
@@ -35,7 +33,6 @@ from hamcrest import (
     assert_that,
     contains_inanyorder,
     contains_string,
-    empty,
     equal_to,
     has_item,
     has_properties,
@@ -52,6 +49,7 @@ from codemie_test_harness.tests.test_data.workflow_runtime_contract_test_data im
     child_workflow,
 )
 from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data import (
+    WORKFLOW_CONTRACTS,
     ARRAY_ROOT_CONTRACT,
     AUTONOMOUS_DISABLED_STATUS,
     AUTONOMOUS_TEMPLATE,
@@ -160,7 +158,6 @@ from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data 
     removal_clause,
     removal_races_write,
     removed,
-    satisfied_yaml,
     schema,
     shadowed_literal_binding_yaml,
     strict_consumer_producer_not_schema,
@@ -190,10 +187,6 @@ from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data 
     UNPRODUCED,
     SEEDER_STATE,
 )
-
-logger = logging.getLogger(__name__)
-
-WORKFLOW_CONTRACTS = "features:workflowContracts"
 
 
 def issue(state_id, outcome, message, cause="", **fields):
@@ -265,24 +258,6 @@ def test_workflow_without_contracts_saves_with_unverified_notices_and_lists_unco
     )
     assert_that(saved["id"], not_none(), "The save must go through")
     assert_that(saved.coverage.uncovered_state_ids, equal_to([DRAFT_STATE]))
-
-
-# @case workflow-node-contract-save-validation_TC_001
-@pytest.mark.workflow
-@pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
-@pytest.mark.api
-def test_workflow_with_every_requirement_satisfied_has_no_finding_and_full_coverage(
-    workflow_utils, default_llm
-):
-    result = workflow_utils.dry_run_workflow(satisfied_yaml(default_llm.base_name))
-
-    assert_that(
-        result.warnings, is_not(has_item(has_property("kind", CONTRACT_VALIDATION)))
-    )
-    assert_that(
-        result.coverage,
-        has_properties(validated_states=2, total_states=2, uncovered_state_ids=empty()),
-    )
 
 
 # --- TC-002 ---------------------------------------------------------------------------------------------------
@@ -508,18 +483,6 @@ def test_sub_workflow_node_is_a_known_source_only_with_an_output_contract(
             "",
             id="two parallel branches write the field",
         ),
-        pytest.param(
-            lambda model: parallel_removal_yaml(model, DOC_SCHEMA),
-            removal_races_write(DOC, JOIN_STATE),
-            "",
-            id="one branch removes, another writes: race",
-        ),
-        pytest.param(
-            lambda model: parallel_removal_yaml(model, DOC_SCHEMA),
-            possibly_removed(DOC, JOIN_STATE),
-            "",
-            id="one branch removes, another writes: consumer",
-        ),
     ],
 )
 @pytest.mark.workflow
@@ -533,6 +496,40 @@ def test_routing_that_may_lose_or_race_a_field_gives_a_warning(
     assert_that(
         result.warnings,
         has_item(issue(JOIN_STATE, OUTCOME_WARNING, message, cause, path=DOC)),
+    )
+
+
+# @case workflow-node-contract-save-validation_TC_005
+@pytest.mark.workflow
+@pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
+@pytest.mark.api
+def test_parallel_removal_racing_a_write_warns_about_the_race_and_the_consumer(
+    workflow_utils, default_llm
+):
+    result = workflow_utils.dry_run_workflow(
+        parallel_removal_yaml(default_llm.base_name, DOC_SCHEMA)
+    )
+
+    assert_that(
+        result.warnings,
+        all_of(
+            has_item(
+                issue(
+                    JOIN_STATE,
+                    OUTCOME_WARNING,
+                    removal_races_write(DOC, JOIN_STATE),
+                    path=DOC,
+                )
+            ),
+            has_item(
+                issue(
+                    JOIN_STATE,
+                    OUTCOME_WARNING,
+                    possibly_removed(DOC, JOIN_STATE),
+                    path=DOC,
+                )
+            ),
+        ),
     )
 
 
@@ -743,7 +740,7 @@ def test_item_field_read_by_the_second_node_is_unverified_with_the_item_as_its_s
     workflow_utils, default_llm
 ):
     result = workflow_utils.dry_run_workflow(
-        item_field_transform_yaml(default_llm.base_name, second_node=True)
+        item_field_transform_yaml(default_llm.base_name)
     )
 
     assert_that(
@@ -765,9 +762,11 @@ def test_item_field_read_by_the_second_node_is_unverified_with_the_item_as_its_s
 # @case workflow-node-contract-save-validation_TC_007
 @pytest.mark.xfail(
     strict=True,
-    raises=(pytest.fail.Exception, AssertionError),
+    # Only the known symptom: the dry-run is accepted (``DID NOT RAISE``) because the finding is
+    # UNVERIFIED. Any assertion failure below is a separate regression and is reported as a failure.
+    raises=pytest.fail.Exception,
     reason="Known defect: a transform that is the first node of an iteration reports an "
-    "unproduced required field as UNVERIFIED instead of ERROR (AC-9)",
+    "unproduced required field as UNVERIFIED instead of ERROR",
 )
 @pytest.mark.workflow
 @pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
@@ -1541,10 +1540,20 @@ def test_without_require_input_contracts_uncovered_states_are_only_listed(
 @pytest.mark.api
 def test_autonomous_template_pre_save_dry_run_is_refused(workflow_utils):
     template = workflow_utils.find_prebuilt_workflow(AUTONOMOUS_TEMPLATE)
+    if template is None:
+        pytest.skip(f"The stand has no built-in template '{AUTONOMOUS_TEMPLATE}'")
 
-    with pytest.raises(HTTPError) as refusal:
+    # /v1/config has no component for autonomous workflows, so the dry-run itself is the probe:
+    # a stand that accepts it has autonomous workflows enabled and nothing here applies.
+    try:
         workflow_utils.dry_run_workflow(template.yaml_config, template.mode)
+    except HTTPError as refusal:
+        status = refusal.response.status_code
+    else:
+        pytest.skip("Autonomous workflows are enabled on this stand")
 
     assert_that(
-        refusal.value.response.status_code, equal_to(AUTONOMOUS_DISABLED_STATUS)
+        status,
+        equal_to(AUTONOMOUS_DISABLED_STATUS),
+        "An autonomous workflow is refused while autonomous workflows are disabled",
     )

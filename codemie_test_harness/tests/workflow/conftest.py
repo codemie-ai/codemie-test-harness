@@ -15,6 +15,7 @@
 """Pytest fixtures shared by the workflow API tests."""
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode
@@ -57,9 +58,10 @@ def yaml_workflow(workflow_utils):
 
 
 def _delete_workflow_ids(workflow_utils, workflow_ids):
+    """Delete each workflow, newest first, with its conversations, as ``yaml_workflow`` does."""
     for workflow_id in reversed(workflow_ids):
         try:
-            workflow_utils.client.workflows.delete(workflow_id)
+            workflow_utils.delete_workflow(SimpleNamespace(id=workflow_id))
         except Exception as e:
             logger.warning(f"Failed to delete workflow {workflow_id}: {e}")
 

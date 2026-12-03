@@ -46,6 +46,7 @@ from hamcrest import (
 )
 
 from codemie_test_harness.tests.test_data.workflow_save_time_contract_test_data import (
+    WORKFLOW_CONTRACTS,
     CHECKER_STATE,
     CONDITION_PATH,
     CONTENT,
@@ -94,7 +95,6 @@ from codemie_test_harness.tests.test_data.workspace_script_test_data import (
     JIRA_TOOL,
 )
 
-WORKFLOW_CONTRACTS = "features:workflowContracts"
 TRUNCATED_COUNT = MISSING_PLACEHOLDER_COUNT - WARNINGS_CAP
 
 
@@ -340,17 +340,6 @@ def test_rejected_save_in_string_format_carries_the_notices_as_text(
     )
 
 
-# @case workflow-node-contract-save-validation_TC_019
-@pytest.mark.workflow
-@pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
-@pytest.mark.api
-def test_clean_dry_run_reports_no_omitted_notices(workflow_utils, default_llm):
-    result = workflow_utils.dry_run_workflow(satisfied_yaml(default_llm.base_name))
-
-    assert_that(result.warnings, empty())
-    assert_that(result.warnings_truncated, equal_to(0))
-
-
 # --- TC-020 ---------------------------------------------------------------------------------------------------
 
 
@@ -391,11 +380,13 @@ def test_create_update_and_both_dry_runs_return_identical_findings_and_coverage(
     )
 
 
+# @case workflow-node-contract-save-validation_TC_001
+# @case workflow-node-contract-save-validation_TC_019
 # @case workflow-node-contract-save-validation_TC_020
 @pytest.mark.workflow
 @pytest.mark.requires_capability(WORKFLOW_CONTRACTS)
 @pytest.mark.api
-def test_clean_dry_run_means_a_clean_save(
+def test_workflow_with_every_requirement_satisfied_dry_runs_and_saves_clean(
     workflow_utils, save_workflow_yaml, default_llm
 ):
     yaml_config = satisfied_yaml(default_llm.base_name)
@@ -404,6 +395,11 @@ def test_clean_dry_run_means_a_clean_save(
     saved = save_workflow_yaml(yaml_config)
 
     assert_that(pre_save.warnings, empty())
+    assert_that(pre_save.warnings_truncated, equal_to(0))
+    assert_that(
+        pre_save.coverage,
+        has_properties(validated_states=2, total_states=2, uncovered_state_ids=empty()),
+    )
     assert_that(saved.warnings, empty())
     assert_that(saved.coverage, equal_to(pre_save.coverage))
 
