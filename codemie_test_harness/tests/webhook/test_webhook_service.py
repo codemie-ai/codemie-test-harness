@@ -576,70 +576,67 @@ _SECRET_WITHOUT_PROVIDER_HEADERS_CASES = [
 ]
 
 
-class TestWebhookSecretWithoutProviderHeaders:
+# @case webhook-secret-header-omission-bypass_TC_001
+@pytest.mark.webhook
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "provider,legacy_header,expected_status,response_field,expected_text",
+    _SECRET_WITHOUT_PROVIDER_HEADERS_CASES,
+)
+def test_request_without_provider_headers_needs_valid_legacy_header(
+    assistant,
+    webhook_integration,
+    webhook_utils,
+    conversation_utils,
+    provider,
+    legacy_header,
+    expected_status,
+    response_field,
+    expected_text,
+):
     """A webhook with a GitLab token or GitHub secret configured must not
     dispatch a request that omits the provider headers, unless the request
     carries the valid legacy security header configured on the same webhook."""
+    _assistant = assistant()
+    webhook_id = get_random_name()
+    legacy_value = get_random_name()
 
-    # @case webhook-secret-header-omission-bypass_TC_001
-    @pytest.mark.webhook
-    @pytest.mark.api
-    @pytest.mark.parametrize(
-        "provider,legacy_header,expected_status,response_field,expected_text",
-        _SECRET_WITHOUT_PROVIDER_HEADERS_CASES,
+    extra_credentials = {_PROVIDER_SECRET_KEYS[provider]: get_random_name()}
+    request_headers = {}
+    if legacy_header is not None:
+        extra_credentials["secure_header_name"] = _LEGACY_HEADER_NAME
+        extra_credentials["secure_header_value"] = legacy_value
+        request_headers[_LEGACY_HEADER_NAME] = (
+            legacy_value if legacy_header == "valid" else get_random_name()
+        )
+
+    webhook_integration(
+        webhook_id,
+        "assistant",
+        _assistant.id,
+        extra_credentials=extra_credentials,
     )
-    def test_request_without_provider_headers_needs_valid_legacy_header(
-        self,
-        assistant,
-        webhook_integration,
-        webhook_utils,
-        conversation_utils,
-        provider,
-        legacy_header,
-        expected_status,
-        response_field,
-        expected_text,
-    ):
-        _assistant = assistant()
-        webhook_id = get_random_name()
-        legacy_value = get_random_name()
 
-        extra_credentials = {_PROVIDER_SECRET_KEYS[provider]: get_random_name()}
-        request_headers = {}
-        if legacy_header is not None:
-            extra_credentials["secure_header_name"] = _LEGACY_HEADER_NAME
-            extra_credentials["secure_header_value"] = legacy_value
-            request_headers[_LEGACY_HEADER_NAME] = (
-                legacy_value if legacy_header == "valid" else get_random_name()
-            )
+    # No X-Gitlab-*, X-GitHub-* or X-Hub-Signature header is sent.
+    response = webhook_utils.trigger_webhook(
+        webhook_id,
+        data={"message": f"Secret verification check for {webhook_id}"},
+        extra_headers=request_headers,
+    )
 
-        webhook_integration(
-            webhook_id,
-            "assistant",
-            _assistant.id,
-            extra_credentials=extra_credentials,
+    assert_that(response.status_code, equal_to(expected_status))
+    assert_that(response.json()[response_field], equal_to(expected_text))
+
+    if expected_status == 200:
+        wait_for_entity(
+            lambda: conversation_utils.list_conversations(),
+            entity_name=f"Webhook: {_assistant.id}",
         )
-
-        # No X-Gitlab-*, X-GitHub-* or X-Hub-Signature header is sent.
-        response = webhook_utils.trigger_webhook(
-            webhook_id,
-            data={"message": f"Secret verification check for {webhook_id}"},
-            extra_headers=request_headers,
+    else:
+        conversations = conversation_utils.get_conversation_by_assistant_id(
+            _assistant.id
         )
-
-        assert_that(response.status_code, equal_to(expected_status))
-        assert_that(response.json()[response_field], equal_to(expected_text))
-
-        if expected_status == 200:
-            wait_for_entity(
-                lambda: conversation_utils.list_conversations(),
-                entity_name=f"Webhook: {_assistant.id}",
-            )
-        else:
-            conversations = conversation_utils.get_conversation_by_assistant_id(
-                _assistant.id
-            )
-            assert_that(conversations, has_length(0))
+        assert_that(conversations, has_length(0))
 
 
 def _send_signed_call(webhook_utils, provider, webhook_id, secret):
