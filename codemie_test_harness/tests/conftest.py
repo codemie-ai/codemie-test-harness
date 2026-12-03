@@ -27,7 +27,7 @@ from typing import List, Optional
 
 import pytest
 from filelock import FileLock, Timeout
-from hamcrest import assert_that, equal_to, has_item, not_none
+from hamcrest import assert_that, equal_to, has_item, is_not, not_none
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.assistant import (
     ToolKitDetails,
@@ -57,6 +57,7 @@ from codemie_test_harness.tests import (
     autotest_entity_prefix,
 )
 from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    ERROR_STATUS,
     empty_answer_retry,
     empty_message_history,
     failed_turn_after_success_history,
@@ -1536,12 +1537,35 @@ def conversation_utils(client):
     return ConversationUtils(client)
 
 
+def _assert_seeded_turn_status(conversation_utils, conversation_id, history):
+    """Read the conversation back and check the seeded failed turn is stored as failed:
+    each Assistant item seeded with ``ERROR_STATUS`` carries it, no User item does."""
+    stored = conversation_utils.get_conversation_by_id(conversation_id).history
+    stored_by_key = {(item.role, item.historyIndex): item for item in stored}
+    for seeded in history:
+        stored_item = stored_by_key[(seeded.role, seeded.historyIndex)]
+        if seeded.role == "Assistant" and seeded.status == ERROR_STATUS:
+            assert_that(
+                stored_item.status,
+                equal_to(ERROR_STATUS),
+                f"seeded Assistant turn {seeded.historyIndex} must be stored as failed",
+            )
+        elif seeded.role == "User":
+            assert_that(
+                stored_item.status,
+                is_not(equal_to(ERROR_STATUS)),
+                f"User item {seeded.historyIndex} must not be stored as failed",
+            )
+
+
 @pytest.fixture
 def seed_conversation_history(assistant, conversation_utils):
     """Factory ``(history_builder) -> (assistant, conversation id, texts)``: a new
     conversation whose stored history is ``history_builder(texts)``, written through the
     history upsert (no LLM call), plus the assistant it belongs to.
 
+    A history that holds a turn with status ``error`` is read back after the upsert, and
+    the seed fails when that turn is not stored as failed.
     Each conversation is deleted after the test, also when it fails.
     """
     created_ids = []
@@ -1551,11 +1575,12 @@ def seed_conversation_history(assistant, conversation_utils):
         texts = empty_answer_retry()
         conversation_id = f"test_conv_{get_random_name()}"
         created_ids.append(conversation_id)
+        history = history_builder(texts)
         conversation_utils.upsert_history(
-            conversation_id,
-            history_builder(texts),
-            assistant_id=assistant_obj.id,
+            conversation_id, history, assistant_id=assistant_obj.id
         )
+        if any(item.status == ERROR_STATUS for item in history):
+            _assert_seeded_turn_status(conversation_utils, conversation_id, history)
         return assistant_obj, conversation_id, texts
 
     yield _seed

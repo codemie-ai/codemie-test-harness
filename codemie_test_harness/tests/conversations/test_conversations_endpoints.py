@@ -36,6 +36,7 @@ from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
 )
 from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
     EMPTY_ANSWER_TEXT,
+    ERROR_STATUS,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -706,7 +707,8 @@ def test_retry_of_empty_answer_turn_replaces_it(
     # @case empty-ai-replies-active-chat_TC_001
     assistant_obj, conversation_id, texts = failed_empty_answer_conversation
 
-    # The seeded turn: a question and the empty-answer text
+    # The seeded turn: a question and the failed Assistant item. The fixture has already
+    # verified that the Assistant item is stored with the error status.
     seeded = conversation_utils.get_conversation_by_id(conversation_id)
     assert_that(seeded.history, has_length(2))
 
@@ -731,6 +733,11 @@ def test_retry_of_empty_answer_turn_replaces_it(
     assert_that(user_messages, has_length(1), "the question must appear once")
     assert_that(user_messages[0].message, equal_to(texts.retry_question))
     assert_that(assistant_messages, has_length(1))
+    assert_that(
+        assistant_messages[0].status,
+        is_not(equal_to(ERROR_STATUS)),
+        "the retried turn must no longer be stored as failed",
+    )
     assert_that(assistant_messages[0].message.strip(), is_not(equal_to("")))
     assert_that(assistant_messages[0].message, is_not(equal_to(EMPTY_ANSWER_TEXT)))
 

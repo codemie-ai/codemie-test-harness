@@ -26,9 +26,11 @@ produces them), then opened in the browser. Each test seeds and deletes its own 
 """
 
 import pytest
+from hamcrest import assert_that, equal_to, has_length, is_not
 
 from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
     EMPTY_ANSWER_TEXT,
+    ERROR_STATUS,
 )
 from codemie_test_harness.tests.ui.pageobject.chats.chat_page import ChatPage
 
@@ -105,12 +107,19 @@ def test_shared_chat_shows_failed_turn_error_without_retry(
 @pytest.mark.conversations
 @pytest.mark.ui
 def test_turn_stored_as_success_with_empty_answer_shows_frontend_error_and_retry(
-    page, empty_message_conversation
+    page, empty_message_conversation, conversation_utils
 ):
     """An old turn stored as a success whose answer is an empty string shows the
     frontend's own error text and a Retry button instead of a blank reply."""
     _assistant, conversation_id, texts = empty_message_conversation
     chat_page = ChatPage(page)
+
+    # Precondition: the stored Assistant item has an empty message and no error status
+    stored = conversation_utils.get_conversation_by_id(conversation_id).history
+    stored_assistant = [item for item in stored if item.role == "Assistant"]
+    assert_that(stored_assistant, has_length(1))
+    assert_that(stored_assistant[0].message, equal_to(""))
+    assert_that(stored_assistant[0].status, is_not(equal_to(ERROR_STATUS)))
 
     chat_page.open_conversation(conversation_id)
 
