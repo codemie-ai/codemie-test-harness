@@ -125,6 +125,33 @@ def wait_for_rows(
     )
 
 
+def wait_for_hidden_name(
+    client, app_id: str, users: Optional[list[str]] = None, timeout: int = 30
+) -> list[dict[str, Any]]:
+    """Poll the Insights list until the row of ``app_id`` exists and its name is hidden.
+
+    Access is cached per pod, so a viewer who just lost access may still read the real name for a
+    while. Returns the last reading, whether or not it matched; the caller asserts on it.
+    """
+
+    def hidden(rows: list[dict[str, Any]]) -> bool:
+        row = row_of(rows, app_id)
+        return row is not None and row["name"] is None
+
+    return poll_until(
+        lambda: usage_rows(client, users=users),
+        hidden,
+        timeout=timeout,
+        interval=2.0,
+    )
+
+
+def open_as_new_users(hosted_people, app_id: str, count: int) -> None:
+    """``count`` new users each open the application once."""
+    for _ in range(count):
+        open_app(hosted_people.user(), app_id)
+
+
 def raw_body(client, endpoint: str, params: Optional[dict] = None) -> str:
     """The text of an answer as the platform sent it.
 

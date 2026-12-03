@@ -28,6 +28,8 @@ from hamcrest import (
     has_length,
     is_,
     is_not,
+    all_of,
+    only_contains,
     none,
     not_none,
     contains_string,
@@ -51,13 +53,13 @@ from codemie_test_harness.tests.test_data.hosted_usage_test_data import (
     UsageSource,
     UsageView,
     UsageViewer,
+    MANAGER_AND_AUDITOR_ROLES,
 )
 from codemie_test_harness.tests.utils.hosted_application_utils import (
     error_code,
     error_message,
     error_status,
 )
-from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.hosted_usage_utils import (
     live_published_app,
     open_app,
@@ -68,12 +70,12 @@ from codemie_test_harness.tests.utils.hosted_usage_utils import (
     row_of,
     usage_of,
     usage_rows,
+    wait_for_hidden_name,
     wait_for_opens,
     wait_for_rows,
 )
 
 CAPABILITY = "features:hostedApplications"
-MANAGER_AND_AUDITOR_ROLES = ["creator", "project_admin", "platform_admin", "auditor"]
 
 
 def should_be_refused_as_missing(call, app_id: str) -> None:
@@ -159,17 +161,30 @@ def test_refused_launches_count_nothing(sharing_world):
         equal_to(NO_ACTIVE_VERSION_CODE),
         "with its own code",
     )
-    for app_id in (world.app_id, unreleased.id):
-        assert_that(
-            usage_of(creator.client, app_id).all_time_unique_users,
-            equal_to(0),
-            "a refused launch is recorded for nobody",
-        )
+    assert_that(
+        usage_of(creator.client, world.app_id).all_time_unique_users,
+        equal_to(0),
+        "a refused launch is recorded for nobody",
+    )
+    assert_that(
+        usage_of(creator.client, unreleased.id).all_time_unique_users,
+        equal_to(0),
+        "a launch refused for want of a live version is recorded for nobody",
+    )
 
-    open_app(world.person("named_grantee"), world.app_id)
+    grantee = world.person("named_grantee")
+    open_app(grantee, world.app_id)
+    admin = world.person("platform_admin")
+    wait_for_rows(admin.client, {world.app_id: 1}, users=[grantee.email])
 
-    counted = wait_for_opens(creator.client, world.app_id, 1)
-    assert_that(counted.unique_users, equal_to(1), "the permitted open counts")
+    counted = usage_of(creator.client, world.app_id)
+    assert_that(counted.opens, equal_to(1), "only the permitted open counts")
+    assert_that(counted.unique_users, equal_to(1), "by one user")
+    assert_that(
+        row_of(usage_rows(admin.client, users=[outsider.email]), world.app_id),
+        is_(none()),
+        "the refused launch of the outsider left no row",
+    )
     assert_that(
         usage_of(creator.client, unreleased.id).opens,
         equal_to(0),
@@ -321,15 +336,19 @@ def test_usage_responses_carry_no_opener_name_email_or_id(
     body = raw_body(
         world.person(source.role).client,
         source.endpoint.format(app_id=world.app_id),
-        source.params,
+        source.params_for(opener.email),
     )
 
-    for identity in (opener.email, opener.name, opener.user_id):
-        assert_that(
-            body,
-            is_not(contains_string(identity)),
-            f"the {source.id} names no opener ({identity})",
-        )
+    assert_that(
+        body,
+        all_of(
+            *[
+                is_not(contains_string(identity))
+                for identity in (opener.email, opener.name, opener.user_id)
+            ]
+        ),
+        f"the {source.id} names no opener (e-mail, name or id)",
+    )
 
 
 @pytest.mark.requires_capability(CAPABILITY)
@@ -377,12 +396,16 @@ def test_insights_list_ranks_by_the_sort_key_and_omits_unopened_and_preview_only
         equal_to(2),
         "two opens by two users",
     )
-    for label in ("never", "preview"):
-        assert_that(
-            row_of(rows, apps[label].id),
-            is_(none()),
-            f"the {label} application has no row",
-        )
+    assert_that(
+        row_of(rows, apps["never"].id),
+        is_(none()),
+        "the application nobody opened has no row",
+    )
+    assert_that(
+        row_of(rows, apps["preview"].id),
+        is_(none()),
+        "the application only previewed has no row",
+    )
 
 
 @pytest.mark.requires_capability(CAPABILITY)
@@ -396,11 +419,16 @@ def test_insights_list_shows_each_viewer_only_the_opens_their_analytics_role_per
 ):
     # @case hosted-app-usage-analytics_TC_011
     world = sharing_world(shared=True, published=False)
-    open_app(world.person("project_member"), world.app_id)
-    open_app(world.person("named_grantee"), world.app_id)
+    openers = [world.person("project_member"), world.person("named_grantee")]
+    for opener in openers:
+        open_app(opener, world.app_id)
     reader = person_client(world, viewer.role, request)
 
-    rows = wait_for_rows(reader, {world.app_id: viewer.opens})
+    rows = wait_for_rows(
+        reader,
+        {world.app_id: viewer.opens},
+        users=[opener.email for opener in openers],
+    )
 
     row = row_of(rows, world.app_id)
     assert_that(
@@ -435,16 +463,14 @@ def test_row_stays_with_name_project_and_owner_hidden_once_the_viewer_lost_acces
 
     world.creator.service.unshare(world.app_id, [grantee.user_id])
 
-    rows = poll_until(
-        lambda: usage_rows(grantee.client),
-        lambda listed: (row_of(listed, world.app_id) or {}).get("name") is None,
-        timeout=30,
-        interval=2.0,
-    )
+    rows = wait_for_hidden_name(grantee.client, world.app_id)
     row = row_of(rows, world.app_id)
     assert_that(row, is_(not_none()), "the row stays in the list")
-    for hidden in ("name", "project", "owner"):
-        assert_that(row[hidden], is_(none()), f"the {hidden} is hidden")
+    assert_that(
+        [row["name"], row["project"], row["owner"]],
+        only_contains(none()),
+        "the name, project and owner are hidden",
+    )
     assert_that(row["manageable"], is_(False), "the viewer manages nothing")
     assert_that(row["opens"], equal_to(1), "the opens stay")
     assert_that(row["unique_users"], equal_to(1), "and so do the distinct users")
@@ -459,8 +485,9 @@ def test_purged_application_has_no_usage_route_and_no_row_in_the_insights_list(
     # @case hosted-app-usage-analytics_TC_013
     world = sharing_world(shared=False, published=True)
     admin = world.person("platform_admin")
-    open_app(world.person("marketplace_viewer"), world.app_id)
-    wait_for_rows(admin.client, {world.app_id: 1})
+    opener = world.person("marketplace_viewer")
+    open_app(opener, world.app_id)
+    wait_for_rows(admin.client, {world.app_id: 1}, users=[opener.email])
 
     world.creator.apps.delete_app(world.app_id)
     status = world.creator.apps.wait_until_purged(world.app_id)
@@ -470,7 +497,7 @@ def test_purged_application_has_no_usage_route_and_no_row_in_the_insights_list(
         admin.client.analytics.get_hosted_application_usage, world.app_id
     )
     assert_that(
-        row_of(usage_rows(admin.client), world.app_id),
+        row_of(usage_rows(admin.client, users=[opener.email]), world.app_id),
         is_(none()),
         "the purged application is not listed",
     )

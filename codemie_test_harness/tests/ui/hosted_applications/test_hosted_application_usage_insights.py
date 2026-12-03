@@ -27,7 +27,11 @@ from codemie_test_harness.tests.ui.pageobject.analytics.hosted_usage_widget impo
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.hosted_sharing_utils import SharingWorld
-from codemie_test_harness.tests.utils.hosted_usage_utils import open_app, wait_for_rows
+from codemie_test_harness.tests.utils.hosted_usage_utils import (
+    open_app,
+    wait_for_hidden_name,
+    wait_for_rows,
+)
 
 CAPABILITY = "features:hostedApplications"
 
@@ -63,6 +67,7 @@ def test_insights_widget_lists_the_apps_the_user_opened_with_a_hidden_identity_r
     open_app(opener, revoked.app_id)
     revoked.creator.service.unshare(revoked.app_id, [opener.user_id])
     wait_for_rows(opener.client, {published.app_id: 1, revoked.app_id: 1})
+    wait_for_hidden_name(opener.client, revoked.app_id)
 
     widget = HostedUsageWidget(page).open()
 

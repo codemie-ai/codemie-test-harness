@@ -61,6 +61,8 @@ USAGE_VIEWS = [
 
 # Roles of a SharingWorld that manage the application and read its usage.
 USAGE_MANAGER_ROLES = ["creator", "project_admin", "platform_admin"]
+# The same, plus the auditor, who reads usage without managing the application.
+MANAGER_AND_AUDITOR_ROLES = USAGE_MANAGER_ROLES + ["auditor"]
 # Roles that cannot manage it: the usage route answers them like an unknown application.
 USAGE_REFUSED_ROLES = [
     "project_member",
@@ -112,12 +114,25 @@ USAGE_VIEWERS = [
 
 @dataclass(frozen=True)
 class UsageSource:
-    """A response that must name no opener, read by the person in ``role``."""
+    """A response that must name no opener, read by the person in ``role``.
+
+    A string in ``params`` may hold ``{opener_email}``; the list is narrowed to the opener's opens
+    so the test application is on the page whatever else the stand holds.
+    """
 
     id: str
     role: str
     endpoint: str
     params: dict
+
+    def params_for(self, opener_email: str) -> dict:
+        """The query parameters with the opener's e-mail filled in."""
+        return {
+            key: value.format(opener_email=opener_email)
+            if isinstance(value, str)
+            else value
+            for key, value in self.params.items()
+        }
 
 
 USAGE_SOURCES = [
@@ -126,7 +141,7 @@ USAGE_SOURCES = [
         "insights_list",
         "platform_admin",
         ANALYTICS_ROUTE + "/usage",
-        {"per_page": LIST_PAGE_SIZE},
+        {"per_page": LIST_PAGE_SIZE, "users": "{opener_email}"},
     ),
     UsageSource(
         "app_projection", "marketplace_viewer", APPLICATION_ROUTE + "/{app_id}", {}

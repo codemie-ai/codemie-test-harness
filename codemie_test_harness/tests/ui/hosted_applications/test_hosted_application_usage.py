@@ -31,6 +31,7 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_t
     HostedUsageTab,
 )
 from codemie_test_harness.tests.utils.hosted_usage_utils import (
+    open_as_new_users,
     open_app,
     wait_for_opens,
 )
@@ -53,8 +54,7 @@ def test_marketplace_card_and_details_show_the_unique_user_count_with_the_uses_w
     # @case hosted-app-usage-analytics_TC_005
     app, _ = ui_live_app
     ui_owner_apps.publish(app.id)
-    for _ in range(openers):
-        open_app(hosted_people.user(), app.id)
+    open_as_new_users(hosted_people, app.id, openers)
 
     HostedApplicationsPage(page).open_collection_searched_by(
         "marketplace", app.name
@@ -64,10 +64,11 @@ def test_marketplace_card_and_details_show_the_unique_user_count_with_the_uses_w
 
 
 @pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize("view", USAGE_VIEWS, ids=[item.id for item in USAGE_VIEWS])
 @pytest.mark.hosted_applications
 @pytest.mark.ui
 def test_owner_usage_tab_shows_views_tiles_bucket_caption_and_the_tracking_note(
-    page, client, ui_live_app, ui_owner_apps, hosted_people
+    page, client, ui_live_app, ui_owner_apps, hosted_people, view
 ):
     # @case hosted-app-usage-analytics_TC_014
     app, _ = ui_live_app
@@ -81,7 +82,6 @@ def test_owner_usage_tab_shows_views_tiles_bucket_caption_and_the_tracking_note(
     usage = HostedUsageTab(page).open_tab()
 
     usage.should_offer_exactly_the_two_views()
-    for view in USAGE_VIEWS:
-        usage.choose_view(view).should_show_tiles_for(view, opens=3, unique_users=2)
+    usage.choose_view(view).should_show_tiles_for(view, opens=3, unique_users=2)
     usage.should_show_since_tracking_figures(unique_users=2)
     usage.should_explain_the_figures()
