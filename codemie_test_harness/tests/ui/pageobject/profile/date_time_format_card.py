@@ -47,6 +47,9 @@ _BLOCK_FORMAT_WRITES_JS = """(key) => {
     };
 }"""
 
+_FIRST_OPEN_TIMEOUT_MS = 3000
+_OPEN_TIMEOUT_MS = 10000
+
 
 class DateTimeFormatCard(BasePage):
     """Profile page, 'Date & Time' card."""
@@ -109,9 +112,24 @@ class DateTimeFormatCard(BasePage):
 
     @step
     def open_options(self):
-        """Open the format list."""
+        """Open the format list.
+
+        The click is forced (the card wrapper intercepts a plain one), so Playwright does not
+        wait for the page to be ready: wait for the card and the Select first. A click that
+        still lands before the page hydrates is lost, so the open action is retried once,
+        only while the list is not open (a second click on an open list would close it).
+        """
+        expect(self.heading).to_be_visible(timeout=30000)
+        expect(self.select_root).to_be_visible(timeout=30000)
+        expect(self.select_root).to_be_enabled(timeout=30000)
+        expect(self.select_input).to_be_visible(timeout=30000)
         self.select_root.click(force=True)
-        expect(self.options.first).to_be_visible()
+        try:
+            expect(self.options.first).to_be_visible(timeout=_FIRST_OPEN_TIMEOUT_MS)
+        except AssertionError:
+            if not self.options.first.is_visible():
+                self.select_root.click(force=True)
+            expect(self.options.first).to_be_visible(timeout=_OPEN_TIMEOUT_MS)
         return self
 
     @step
