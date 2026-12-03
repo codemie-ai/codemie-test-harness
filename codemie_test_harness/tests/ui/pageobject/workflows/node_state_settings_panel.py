@@ -337,6 +337,16 @@ class NodeStateSettingsPanel(BasePage):
         return self
 
     @step
+    def close_configure_mcp_servers(self, card_text: str):
+        """Close the 'Configure MCP Servers' popup with Escape and wait until its content
+        (``card_text``, a text shown inside it) and any modal mask are gone, so the
+        editor takes clicks again."""
+        self.page.keyboard.press("Escape")
+        expect(self.page.get_by_text(card_text, exact=True)).to_have_count(0)
+        expect(self.page.locator(".p-dialog-mask")).to_have_count(0)
+        return self
+
+    @step
     def should_have_mcp_section_expanded(self):
         """The 'MCP Servers' accordion is expanded (as Go to Issue leaves it)."""
         expect(self.mcp_servers_section_header).to_have_attribute(
@@ -386,3 +396,32 @@ class NodeStateSettingsPanel(BasePage):
             self.field_errors.or_(self.tool_field_errors).filter(has_text=message).first
         ).to_be_visible()
         return self
+
+    @step
+    def should_mark_unavailable_mcp_server(
+        self,
+        node_type: str,
+        message: str,
+        server_name: str,
+        section_notice: str,
+        card_text: str,
+    ):
+        """After Go to Issue on an unavailable MCP server, the node points at it.
+
+        A tool node shows ``message`` under its MCP server field and opens the 'Select MCP
+        Server' popup with ``section_notice`` and the server card; an assistant node
+        expands its MCP Servers section with ``section_notice``, and its 'Configure MCP
+        Servers' popup shows the card marked with ``card_text``. The popup is closed
+        again so the editor takes clicks.
+        """
+        if node_type == "tool":
+            self.should_have_field_error(message)
+            self.should_mark_server_in_select_mcp_server_dialog(
+                server_name, section_notice
+            )
+            return self.cancel_select_mcp_server_dialog()
+        self.should_have_mcp_section_expanded()
+        self.should_show_panel_text(section_notice)
+        self.open_configure_mcp_servers()
+        self.should_show_page_text(card_text)
+        return self.close_configure_mcp_servers(card_text)

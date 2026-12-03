@@ -678,7 +678,8 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
@@ -702,11 +703,19 @@ def catalog_mcp_config(client):
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
 
 
 @pytest.fixture
@@ -715,8 +724,9 @@ def mcp_linked_assets(catalog_mcp_config, client, default_llm):
 
     Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
     runs before the configs are deleted: a config an enabled entry still uses cannot be
-    deleted. Request user fixtures (``platform_user`` ...) before this one when assets are
-    created with their client, so the users outlive this cleanup.
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
     """
     assets = McpLinkedAssets(client, default_llm.base_name)
     yield assets

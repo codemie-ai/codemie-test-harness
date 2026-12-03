@@ -64,7 +64,7 @@ _EXPECTED_TYPES = {
 @pytest.mark.api
 @pytest.mark.xdist_group(name=RESYNC_GROUP)
 def test_admin_dry_run_reports_without_writing(
-    admin_client, catalog_mcp_config, mcp_linked_assets
+    client, admin_client, catalog_mcp_config, mcp_linked_assets
 ):
     # @case mcp-servers-as-rows-catalog_TC_015
     config = catalog_mcp_config()
@@ -73,7 +73,9 @@ def test_admin_dry_run_reports_without_writing(
             mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, config.id)]]
         )
     )
-    rows_before = _workflow_rows_of(admin_client, config.id)
+    # The rows are read by the workflow's owner, who always sees it; the admin only runs
+    # the re-sync.
+    rows_before = _workflow_rows_of(client, config.id)
 
     report = admin_client.admin.resync_workflow_mcp_rows(dry_run=True)
 
@@ -82,7 +84,7 @@ def test_admin_dry_run_reports_without_writing(
     assert_that(report.ok, instance_of(bool))
     # The run's own workflow keeps its MCP rows: same filtered list, same count.
     assert_that(rows_before, equal_to(([workflow.id], 1)))
-    assert_that(_workflow_rows_of(admin_client, config.id), equal_to(rows_before))
+    assert_that(_workflow_rows_of(client, config.id), equal_to(rows_before))
 
 
 @pytest.mark.workflow

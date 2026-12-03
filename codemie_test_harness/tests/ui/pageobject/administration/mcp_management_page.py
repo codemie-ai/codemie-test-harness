@@ -25,6 +25,7 @@ have not been checked against a browser walk.
 """
 
 import re
+from urllib.parse import urlparse
 
 from hamcrest import assert_that, contains_string, equal_to, has_entry
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -515,10 +516,15 @@ class McpManagementPage(BasePage):
         """
         return self._click_sort_header(self.name_sort_button)
 
+    @staticmethod
+    def _is_list_request(request) -> bool:
+        """The catalogue list request itself (``GET .../v1/mcp-configs``), not a
+        single-config request (``.../v1/mcp-configs/<id>``) sent at the same moment."""
+        path = urlparse(request.url).path.rstrip("/")
+        return request.method == "GET" and path.endswith("/v1/mcp-configs")
+
     def _click_sort_header(self, header_button):
-        with self.page.expect_request(
-            lambda request: request.method == "GET" and "/v1/mcp-configs" in request.url
-        ) as request_info:
+        with self.page.expect_request(self._is_list_request) as request_info:
             header_button.click()
         self.last_list_request = request_info.value
         self.page.wait_for_load_state("networkidle")
@@ -703,12 +709,14 @@ class McpManagementPage(BasePage):
     def server_names_across_pages(self, prefix: str) -> list:
         """Names starting with ``prefix``, in list order, read from the current page to the
         last one. A sort click and a reload both start the list on its first page."""
-        self.page.locator("tbody tr").first.wait_for(timeout=15000)
+        # Wait for a real server row: the 'No data available' placeholder row shows while
+        # the list loads and right after a sort click.
+        self.data_rows.first.wait_for(timeout=15000)
         names = list(self.rows_named_with(prefix).all_inner_texts())
         while self.next_page_button.count() > 0 and self.next_page_button.is_enabled():
             self.next_page_button.click()
             self.page.wait_for_load_state("networkidle")
-            self.page.locator("tbody tr").first.wait_for(timeout=15000)
+            self.data_rows.first.wait_for(timeout=15000)
             names.extend(self.rows_named_with(prefix).all_inner_texts())
         return [name.strip() for name in names]
 

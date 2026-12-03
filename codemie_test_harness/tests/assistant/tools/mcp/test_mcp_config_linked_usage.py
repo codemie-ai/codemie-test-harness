@@ -48,6 +48,7 @@ from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.mcp_linked_assets_utils import (
+    create_usage_sort_catalog,
     entry_shape,
     mcp_workflow_yaml,
 )
@@ -238,38 +239,19 @@ def test_sort_by_usage_orders_mcp_list_by_summed_counts_for_managers_only(
 ):
     # @case mcp-servers-as-rows-catalog_TC_004
     prefix = unique_prefix()
-    once = catalog_mcp_config(name=f"{prefix}-a")
-    twice = catalog_mcp_config(name=f"{prefix}-b")
-    thrice = catalog_mcp_config(name=f"{prefix}-c")
-    unused = catalog_mcp_config(name=f"{prefix}-d")
-    also_unused = catalog_mcp_config(name=f"{prefix}-e")
-    # Sums a=1 (workflow), b=2 (two skills), c=3 (one of each), d=0, e=0. Sum order
-    # c,b,a,d,e differs from every single-type order (assistants c,a,b,d,e; skills
-    # b,c,a,d,e; workflows a,c,b,d,e), from the max-single-count order (b,a,c,d,e) and
-    # from name order; d and e tie at 0, so they stay in name order both ways.
-    mcp_linked_assets.workflow(
-        mcp_workflow_yaml(
-            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, once.id)]]
-        )
+    catalog = create_usage_sort_catalog(catalog_mcp_config, mcp_linked_assets, prefix)
+    once, twice, thrice = catalog.once, catalog.twice, catalog.thrice
+    by_name, ascending, descending = (
+        catalog.by_name,
+        catalog.ascending,
+        catalog.descending,
     )
-    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
-    mcp_linked_assets.skill([entry_of(ENTRY_LINK, twice.id)])
-    mcp_linked_assets.assistant([entry_of(ENTRY_LINK, thrice.id)])
-    mcp_linked_assets.skill([entry_of(ENTRY_LINK, thrice.id)])
-    mcp_linked_assets.workflow(
-        mcp_workflow_yaml(
-            mcp_linked_assets.llm_model, [[entry_of(ENTRY_LINK, thrice.id)]]
-        )
-    )
-    by_name = [c.name for c in (once, twice, thrice, unused, also_unused)]
-    descending = [c.name for c in (thrice, twice, once, unused, also_unused)]
-    ascending = [c.name for c in (unused, also_unused, once, twice, thrice)]
     expected_counts = {
         once.name: linked_counts(workflows=1),
         twice.name: linked_counts(skills=2),
         thrice.name: linked_counts(assistants=1, skills=1, workflows=1),
-        unused.name: linked_counts(),
-        also_unused.name: linked_counts(),
+        catalog.unused.name: linked_counts(),
+        catalog.also_unused.name: linked_counts(),
     }
 
     desc_page = client.mcp_configs.list_page(

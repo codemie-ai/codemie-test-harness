@@ -19,13 +19,19 @@ that links a config must be gone before the config's own cleanup runs. The
 ``mcp_linked_assets`` fixture depends on ``catalog_mcp_config`` for exactly that order.
 """
 
+from dataclasses import dataclass
 from typing import Optional
 
 import yaml
+from requests import HTTPError
 from codemie_sdk import CodeMieClient
 from codemie_sdk.models.skill import SkillVisibility
 from codemie_sdk.models.workflow import WorkflowMode
 
+from codemie_test_harness.tests.test_data.mcp_linked_usage_test_data import (
+    ENTRY_LINK,
+    entry_of,
+)
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
@@ -151,12 +157,17 @@ def unavailable_catalog_config(client: CodeMieClient, catalog_mcp_config, state:
 
 
 class McpLinkedAssets:
-    """Factory for assets carrying MCP entries; ``cleanup()`` deletes them newest first."""
+    """Factory for assets carrying MCP entries; ``cleanup()`` deletes them newest first.
+
+    Each asset is deleted by the client that created it, falling back to the default
+    (admin) client when that fails, e.g. because the creating user is already gone. An
+    asset neither can delete fails the cleanup: it would block its config's delete.
+    """
 
     def __init__(self, client: CodeMieClient, llm_model: str):
         self._client = client
         self._llm_model = llm_model
-        self._created: list[tuple[str, str, object]] = []
+        self._created: list[tuple[str, object, CodeMieClient]] = []
 
     @property
     def llm_model(self) -> str:
@@ -177,7 +188,7 @@ class McpLinkedAssets:
             assistant_name=name,
             project_name=project,
         )
-        self._created.append(("assistant", created.id, utils))
+        self._created.append(("assistant", created, utils.client))
         return utils.get_assistant_by_id(created.id)
 
     def skill(
@@ -196,7 +207,7 @@ class McpLinkedAssets:
             project_name=project,
             visibility=visibility,
         )
-        self._created.append(("skill", created.id, utils))
+        self._created.append(("skill", created, utils.client))
         return created
 
     def workflow(
@@ -214,7 +225,7 @@ class McpLinkedAssets:
             workflow_name=name,
             project_name=project,
         )
-        self._created.append(("workflow", created.id, utils))
+        self._created.append(("workflow", created, utils.client))
         return created
 
     def create(
@@ -252,15 +263,105 @@ class McpLinkedAssets:
             workflow_mcp_entries(self._client.workflows.get(asset_id).yaml_config)
         )
 
+    @staticmethod
+    def _delete(kind: str, asset, client: CodeMieClient) -> None:
+        """Delete one asset with the area helper, which also drops its conversations; an
+        asset that is already gone (404) counts as deleted."""
+        try:
+            if kind == "assistant":
+                AssistantUtils(client).delete_assistant(asset)
+            elif kind == "skill":
+                SkillsUtils(client).delete_skill(asset)
+            else:
+                WorkflowUtils(client).delete_workflow(asset)
+        except HTTPError as e:
+            if e.response is None or e.response.status_code != 404:
+                raise
+
     def cleanup(self) -> None:
-        for kind, asset_id, utils in reversed(self._created):
+        failures = []
+        for kind, asset, owner_client in reversed(self._created):
             try:
-                if kind == "assistant":
-                    utils.delete_assistant_by_id(asset_id)
-                elif kind == "skill":
-                    utils.delete_skill_by_id(asset_id)
-                else:
-                    utils.client.workflows.delete(asset_id)
+                self._delete(kind, asset, owner_client)
+                continue
             except Exception as e:
-                logger.warning(f"Failed to delete {kind} {asset_id}: {e}")
+                if owner_client is self._client:
+                    failures.append(f"{kind} {asset.id}: {e}")
+                    continue
+                logger.warning(
+                    f"Owner could not delete {kind} {asset.id} ({e}); retrying as admin"
+                )
+            try:
+                self._delete(kind, asset, self._client)
+            except Exception as e:
+                failures.append(f"{kind} {asset.id}: {e}")
         self._created.clear()
+        if failures:
+            raise AssertionError(
+                "MCP-linked assets left behind, their configs cannot be deleted: "
+                + "; ".join(failures)
+            )
+
+
+@dataclass(frozen=True)
+class UsageSortCatalog:
+    """Five catalogue configs named ``<prefix>-a`` .. ``<prefix>-e`` with summed usage
+    a=1 (one workflow), b=2 (two skills), c=3 (one of each type), d=0, e=0.
+
+    The sum order c,b,a,d,e differs from every single-type order (assistants c,a,b,d,e;
+    skills b,c,a,d,e; workflows a,c,b,d,e), from the max-single-count order (b,a,c,d,e)
+    and from name order; d and e tie at 0, so they stay in name order both ways.
+    """
+
+    once: object
+    twice: object
+    thrice: object
+    unused: object
+    also_unused: object
+
+    @property
+    def by_name(self) -> list[str]:
+        return [
+            c.name
+            for c in (self.once, self.twice, self.thrice, self.unused, self.also_unused)
+        ]
+
+    @property
+    def ascending(self) -> list[str]:
+        return [
+            c.name
+            for c in (self.unused, self.also_unused, self.once, self.twice, self.thrice)
+        ]
+
+    @property
+    def descending(self) -> list[str]:
+        return [
+            c.name
+            for c in (self.thrice, self.twice, self.once, self.unused, self.also_unused)
+        ]
+
+
+def create_usage_sort_catalog(
+    catalog_mcp_config, assets: McpLinkedAssets, prefix: str
+) -> UsageSortCatalog:
+    """Create the ``UsageSortCatalog`` configs and the six assets linking them.
+
+    ``catalog_mcp_config`` is the fixture factory, ``assets`` the ``mcp_linked_assets``
+    factory (which deletes the assets before the configs).
+    """
+    catalog = UsageSortCatalog(
+        *(catalog_mcp_config(name=f"{prefix}-{suffix}") for suffix in "abcde")
+    )
+    llm_model = assets.llm_model
+    assets.workflow(mcp_workflow_yaml(llm_model, [[_link(catalog.once)]]))
+    assets.skill([_link(catalog.twice)])
+    assets.skill([_link(catalog.twice)])
+    assets.assistant([_link(catalog.thrice)])
+    assets.skill([_link(catalog.thrice)])
+    assets.workflow(mcp_workflow_yaml(llm_model, [[_link(catalog.thrice)]]))
+    return catalog
+
+
+def _link(config):
+    """A plain enabled link entry to ``config``."""
+    return entry_of(ENTRY_LINK, config.id)

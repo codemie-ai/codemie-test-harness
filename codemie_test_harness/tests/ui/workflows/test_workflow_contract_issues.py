@@ -602,27 +602,6 @@ def _mcp_node_yaml(llm_model: str, node_type: str, entry) -> str:
     return mcp_workflow_yaml(llm_model, [[entry]])
 
 
-def _should_mark_unavailable_server(
-    page, node_panel, node_type: str, message: str, server_name: str
-):
-    """After Go to Issue: a tool node shows the message under its MCP server field and
-    opens the 'Select MCP Server' popup with the server card marked (closed again here so
-    the editor takes clicks); an assistant node expands its MCP Servers section with the
-    notice, and the server card is marked in the 'Configure MCP Servers' popup."""
-    if node_type == "tool":
-        node_panel.should_have_field_error(message)
-        node_panel.should_mark_server_in_select_mcp_server_dialog(
-            server_name, MCP_SECTION_UNAVAILABLE_NOTICE
-        )
-        node_panel.cancel_select_mcp_server_dialog()
-        return
-    node_panel.should_have_mcp_section_expanded()
-    node_panel.should_show_panel_text(MCP_SECTION_UNAVAILABLE_NOTICE)
-    node_panel.open_configure_mcp_servers()
-    node_panel.should_show_page_text(MCP_SERVER_UNAVAILABLE_CARD_TEXT)
-    page.keyboard.press("Escape")
-
-
 @pytest.mark.workflow
 @pytest.mark.mcp
 @pytest.mark.ui
@@ -660,7 +639,13 @@ def test_save_with_unavailable_mcp_lists_issue_and_go_to_issue_marks_the_server(
     issues.click_go_to_issue(message)
     node_panel = edit_page.get_node_config_panel()
     node_panel.should_be_visible()
-    _should_mark_unavailable_server(page, node_panel, node_type, message, server_name)
+    node_panel.should_mark_unavailable_mcp_server(
+        node_type,
+        message,
+        server_name,
+        MCP_SECTION_UNAVAILABLE_NOTICE,
+        MCP_SERVER_UNAVAILABLE_CARD_TEXT,
+    )
 
     edit_page.replace_yaml_config(
         _mcp_node_yaml(

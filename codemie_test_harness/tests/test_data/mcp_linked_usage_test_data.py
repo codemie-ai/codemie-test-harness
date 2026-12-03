@@ -137,8 +137,13 @@ def entry_of(
 
 
 def too_many_config_ids() -> list[str]:
-    """One more distinct id than the filter accepts."""
-    return [str(uuid.uuid4()) for _ in range(MAX_MCP_CONFIG_IDS + 1)]
+    """One more distinct id than the filter accepts.
+
+    The filter checks the count, not the id format, so the ids are short: the list goes
+    into the GET query string, and 401 UUIDs (about 15 KB) can exceed a proxy's
+    request-line limit and be refused before the app's own 400.
+    """
+    return [str(index) for index in range(MAX_MCP_CONFIG_IDS + 1)]
 
 
 def assistant_catalog_unavailable_message(server_name: str) -> str:

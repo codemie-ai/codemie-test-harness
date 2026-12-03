@@ -21,7 +21,6 @@ the Filters sidebar has a 'Search' textbox, an 'MCP servers' multiselect and 'Cl
 """
 
 import re
-import time
 
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -140,24 +139,17 @@ class McpFilteredListPage(BasePage):
         return self
 
     @step
-    def should_not_show_mcp_filter(self, server_name: str, timeout: float = 15.0):
+    def should_not_show_mcp_filter(self, server_name: str):
         """Assert no 'MCP servers' filter has ``server_name`` as its value.
 
-        Passes when the filter is gone or every filter input's value lacks the name;
-        polls the input values (not the text content, which is always empty) until then.
+        Passes when the filter is gone or no filter input's value contains the name (the
+        selection is the input's value, not its text content).
         """
         self.page.wait_for_load_state("networkidle")
-        deadline = time.monotonic() + timeout
-        while True:
-            values = self.mcp_filter.evaluate_all("els => els.map(el => el.value)")
-            if not any(server_name in value for value in values):
-                break
-            if time.monotonic() >= deadline:
-                break
-            self.page.wait_for_timeout(250)
-        assert not any(server_name in value for value in values), (
-            f"'MCP servers' filter still selects {server_name!r}: values {values}"
-        )
+        for mcp_filter in self.mcp_filter.all():
+            expect(mcp_filter).not_to_have_value(
+                re.compile(re.escape(server_name)), timeout=15000
+            )
         return self
 
     @step
