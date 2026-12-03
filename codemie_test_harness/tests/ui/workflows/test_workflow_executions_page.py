@@ -36,7 +36,6 @@ from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card impo
 )
 from codemie_test_harness.tests.ui.pageobject.workflows import (
     WorkflowExecutionsPage,
-    WorkflowVersionHistoryPopup,
 )
 from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
     WorkflowsPage,
@@ -262,11 +261,7 @@ def test_workflow_version_selector_dates_follow_format_chosen_without_reload(
     edit_page = workflows_page.edit_workflow(workflow_with_history.name)
     edit_page.should_be_on_edit_workflow_page()
 
-    # VERIFY: the 'Version History (YAML)' button (YamlPanel.tsx:179) was not observed on the stand
-    edit_page.open_yaml_panel().version_history_yaml_button.click()
-
-    popup = WorkflowVersionHistoryPopup(page)
-    popup.should_be_visible()
+    popup = edit_page.open_yaml_panel().open_version_history_popup()
     popup.should_have_version_entry_dates_in_format(date_format.shape)
 
 

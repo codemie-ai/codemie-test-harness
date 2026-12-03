@@ -31,8 +31,6 @@ from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
     DMY_DOT,
     to_local,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.constants import FILES_PATH
 from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     TITLE_VIEW_DATASOURCE,
     SUBTITLE_VIEW_DATASOURCE,
@@ -40,6 +38,8 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceType,
     DataSourceFilterType,
 )
+
+REINDEX_TIMEOUT_SECONDS = 180
 
 
 @pytest.mark.datasource
@@ -227,12 +227,22 @@ def test_datasource_details_dates_follow_chosen_format_and_keep_relative_note(
     datasource_page.should_see_table_row_with_values(
         name=code_datasource.name, status=DataSourceStatus.COMPLETED
     )
+    update_date_before = code_datasource.update_date
     trigger_started = datetime.now()
     datasource_page.open_row_action_menu(code_datasource.name)
     datasource_page.should_see_full_reindex_menu_item()
     datasource_page.click_full_reindex()
     trigger_finished = datetime.now()
-    datasource_utils.wait_for_indexing(code_datasource.id, timeout=180)
+    # The shared datasource is COMPLETED before the click: wait for the reindex to start
+    # (update_date changes) so wait_for_indexing cannot return on the old status.
+    datasource_utils.wait_for_update_date_change(
+        code_datasource.id,
+        timeout=REINDEX_TIMEOUT_SECONDS,
+        initial_update_date=update_date_before,
+    )
+    datasource_utils.wait_for_indexing(
+        code_datasource.id, timeout=REINDEX_TIMEOUT_SECONDS
+    )
 
     datasource_page.navigate_to()
     datasource_page.should_see_table_row_with_values(
@@ -249,36 +259,23 @@ def test_datasource_details_dates_follow_chosen_format_and_keep_relative_note(
 @pytest.mark.datasource
 @pytest.mark.ui
 def test_datasource_details_updated_date_follows_chosen_format(
-    page, datasource_utils, default_embedding_llm
+    page, updated_file_datasource
 ):
     """The Updated date of the details uses the format chosen in Profile, with no relative note.
 
     The details draw the 'Updated by' line only for a datasource that has been updated, so
-    the datasource is created here and its description is changed through the SDK first.
+    the `updated_file_datasource` fixture changes its description through the SDK first.
     """
-    datasource = datasource_utils.create_file_datasource(
-        name=get_random_name(),
-        description="[Autotest] Updated date format",
-        files=[str(FILES_PATH / "test.txt")],
-        embeddings_model=default_embedding_llm.base_name,
+    updated = updated_file_datasource
+    DateTimeFormatCard(page).choose_format(DMY_DOT)
+    datasource_page = DataSourcePage(page)
+    view_page = ViewDatasourcePage(page)
+
+    datasource_page.navigate_to()
+    datasource_page.search_for(updated.name)
+    datasource_page.click_datasource_row_by_name(updated.name)
+
+    view_page.should_see_updated_date_in_format(DMY_DOT)
+    view_page.should_see_updated_date_equal_to(
+        DMY_DOT.render(to_local(updated.update_date))
     )
-    try:
-        datasource_utils.update_file_datasource(
-            datasource.id,
-            description="[Autotest] Updated date format, description changed",
-        )
-        updated = datasource_utils.get_datasource(datasource.id)
-        DateTimeFormatCard(page).choose_format(DMY_DOT)
-        datasource_page = DataSourcePage(page)
-        view_page = ViewDatasourcePage(page)
-
-        datasource_page.navigate_to()
-        datasource_page.search_for(updated.name)
-        datasource_page.click_datasource_row_by_name(updated.name)
-
-        view_page.should_see_updated_date_in_format(DMY_DOT)
-        view_page.should_see_updated_date_equal_to(
-            DMY_DOT.render(to_local(updated.update_date))
-        )
-    finally:
-        datasource_utils.safe_delete_datasource(datasource)

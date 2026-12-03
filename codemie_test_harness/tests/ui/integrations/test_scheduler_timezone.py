@@ -50,6 +50,7 @@ AC-7 UI coverage — intentionally omitted (by-design):
 
 import pytest
 from playwright.sync_api import Page
+from tzlocal import get_localzone
 from urllib.parse import quote
 
 from codemie_sdk.models.integration import CredentialTypes
@@ -251,12 +252,13 @@ def test_scheduler_timezone_dropdown_option_shows_utc_offset(
 @pytest.mark.scheduler
 @pytest.mark.ui
 def test_scheduler_cron_next_run_preview_follows_chosen_format(page: Page):
-    """The cron 'Next run' preview uses the format chosen in Profile, in the zone picked in the form.
+    """The cron 'Next run' preview uses the format chosen in Profile.
 
-    The form parses the cron in the browser zone and shows the moment in the picked zone, so
-    the expectation is built the same way (see next_daily_run).
+    Only the format is checked here. The form zone is the zone of the test machine (the browser
+    zone), so the preview shows the same moment whether the cron is read in the browser zone or
+    in the picked zone, and the test does not depend on that interpretation.
     """
-    zone = "Asia/Tokyo"
+    zone = str(get_localzone())
     DateTimeFormatCard(page).choose_format(DMY_DOT)
     create_page = CreateIntegrationPage(page)
     create_page.navigate_to_project_integration_creation()

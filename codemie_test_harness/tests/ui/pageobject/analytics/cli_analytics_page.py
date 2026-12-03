@@ -284,10 +284,17 @@ class CLIAnalyticsPage(BasePage):
 
     @step
     def should_show_session_dates_in_format(self, shape: re.Pattern):
-        """The first cell of every Sessions row holds the start time in the chosen format."""
+        """The first cell of every Sessions row on the shown page holds the start time in the chosen format.
+
+        The table is paginated, so only the rows of the page on screen are covered. Each cell
+        text must match the shape as a whole, and the number of cells must equal the number of rows.
+        """
         expect(self.session_rows.first).to_be_visible(timeout=15000)
-        first_cells = self.session_rows.get_by_role("cell").first
-        expect(first_cells).to_have_text(re.compile(rf"^\s*{shape.pattern}\s*$"))
+        anchored = re.compile(rf"^\s*{shape.pattern}\s*$")
+        row_count = self.session_rows.count()
+        expect(self.session_rows.locator("td:first-child")).to_have_text(
+            [anchored] * row_count
+        )
         return self
 
     @step
