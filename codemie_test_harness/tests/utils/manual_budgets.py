@@ -52,6 +52,12 @@ class ManualBudgets:
             self.assign(budget["budget_id"], user_id)
         return budget
 
+    def track(self, budget_id: str) -> str:
+        """Register a budget created outside `create()` (its creator matters to the test) so
+        `cleanup()` deletes it too. Returns the id."""
+        self._budget_ids.append(budget_id)
+        return budget_id
+
     def assign(self, budget_id: str, user_id: str) -> None:
         """Assign the user to the budget as their platform budget."""
         self._budget_utils.assign_user_budget(user_id, CATEGORY, budget_id)

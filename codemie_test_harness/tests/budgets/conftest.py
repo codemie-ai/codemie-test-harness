@@ -174,7 +174,9 @@ def budget_creator(keycloak_utils, user_utils):
 
 
 @pytest.fixture(scope="function")
-def budget_for_creator_state(request, budget_creator, admin_budget_utils):
+def budget_for_creator_state(
+    request, budget_creator, admin_budget_utils, manual_budgets
+):
     """Indirect-parametrized: ``(budget_id, expected created_by_name)`` for one creator state.
 
     ``request.param`` is one of ``"named"``, ``"system"``, ``"unresolved"``.
@@ -189,6 +191,7 @@ def budget_for_creator_state(request, budget_creator, admin_budget_utils):
         user_client, display_name = budget_creator(get_random_name())
         budget_id = f"autotest-cs-{secrets.token_hex(4)}"
         AdminBudgetUtils(user_client).create_budget(budget_id, "platform")
+        manual_budgets.track(budget_id)
         return budget_id, display_name
     if state == "system":
         return admin_budget_utils.find_preconfigured_budget()["budget_id"], None
@@ -274,6 +277,7 @@ def assigned_platform_budget(
     admin_budget_utils.assign_user_budget(user_id, "platform", budget_id)
     yield budget_id, initial_spend
     admin_budget_utils.unassign_user_budget(user_id, "platform")
+    admin_budget_utils.delete_budget_quietly(budget_id)
     lite_llm_budget_utils.delete_budget(budget_id)
     admin_budget_utils.sync_budgets()
 
@@ -303,6 +307,7 @@ def assigned_cli_budget(
     admin_budget_utils.assign_user_budget(user_id, "cli", budget_id)
     yield budget_id, initial_spend
     admin_budget_utils.unassign_user_budget(user_id, "cli")
+    admin_budget_utils.delete_budget_quietly(budget_id)
     lite_llm_budget_utils.delete_budget(budget_id)
     admin_budget_utils.sync_budgets()
 
@@ -326,6 +331,7 @@ def assigned_premium_budget(
     admin_budget_utils.assign_user_budget(user_id, "premium_models", budget_id)
     yield budget_id, initial_spend
     admin_budget_utils.unassign_user_budget(user_id, "premium_models")
+    admin_budget_utils.delete_budget_quietly(budget_id)
     lite_llm_budget_utils.delete_budget(budget_id)
     admin_budget_utils.sync_budgets()
 
