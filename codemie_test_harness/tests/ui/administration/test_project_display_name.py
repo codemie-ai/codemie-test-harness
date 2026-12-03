@@ -45,6 +45,9 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_management_
 from codemie_test_harness.tests.ui.pageobject.administration.project_modal_page import (
     ProjectModal,
 )
+from codemie_test_harness.tests.ui.pageobject.assistants.assistant_view_page import (
+    AssistantViewPage,
+)
 from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import (
     AssistantsPage,
 )
@@ -79,10 +82,7 @@ def project_with_display_name(project_utils):
         display_name=_DISPLAY_NAME,
     )
     yield created
-    try:
-        project_utils.delete_project(created.name)
-    except Exception:
-        pass
+    project_utils.delete_project_cascade_quietly(created.name)
 
 
 @pytest.fixture(scope="function")
@@ -223,6 +223,23 @@ def test_assistant_detail_shows_project_display_name(
     assistants_page = AssistantsPage(page)
     assistants_page.search_assistants(created_assistant.name)
     view_page = assistants_page.open_assistant_details(created_assistant.name)
+    view_page.should_show_project_display_name(_DISPLAY_NAME)
+
+
+# @case remove-user-management-feature-flag_TC_011
+@pytest.mark.project
+@pytest.mark.assistant
+@pytest.mark.parametrize("acting_credentials", ["admin_user"], indirect=True)
+@pytest.mark.ui
+def test_admin_outside_project_sees_project_display_name_on_assistant_details(
+    page, project_with_display_name, created_assistant
+):
+    """A platform admin who is not a member of the project (a fresh admin_user; the project
+    and the assistant are created by the harness account) opens the assistant's details and
+    the Project field resolves the project's display name from the backend: hovering it
+    shows the display name."""
+    view_page = AssistantViewPage(page).open_by_id(created_assistant.id)
+
     view_page.should_show_project_display_name(_DISPLAY_NAME)
 
 

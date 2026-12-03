@@ -358,18 +358,21 @@ def test_sandbox_link_with_invented_token_gets_no_chip(
     AC-6: the strict token decoder refuses an invented token.
 
     Both answers are written to the saved history through the API, so no model has to
-    copy a link. Each history must hold its link and each page must show its label, so
-    a chat that lost the link cannot pass. The well-formed link is the positive control:
-    it goes through the same inline path, so a regression to a lenient decoder, which
-    would turn the invented token into a chip, is the only way the two can differ.
+    copy a link. Each history must hold its link, so a chat that lost the link cannot
+    pass. The well-formed link is the positive control: the front end replaces it with a
+    chip that shows the decoded file name, and the link label is not shown. The invented
+    link must stay as its label in plain text. Both go through the same inline path, so
+    a regression to a lenient decoder, which would turn the invented token into a chip,
+    is the only way the two can differ.
     """
     issued = build_issued_sandbox_link()
     issued_chat_id = seeded_reply_chat(issued.reply)
     _assert_history_carries_link(chat_history, issued_chat_id, issued.link)
 
     control_page = open_chat(issued_chat_id)
-    control_page.should_show_assistant_text(issued.label)
     control_page.should_show_inline_file_chip(issued.file_name)
+    # The chip replaces the link, so its label is not shown next to the chip
+    control_page.should_not_show_text_in_chat(issued.label)
 
     invented = build_invented_sandbox_link()
     invented_chat_id = seeded_reply_chat(invented.reply)

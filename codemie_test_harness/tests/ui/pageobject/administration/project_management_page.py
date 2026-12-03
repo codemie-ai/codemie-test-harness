@@ -132,7 +132,9 @@ class ProjectManagementPage(BasePage):
     def open_row_action_menu(self, project_name: str):
         """Search for a project then open its 3-dot action menu."""
         btn = self._row_action_menu_button(project_name)
-        expect(btn).to_be_visible(timeout=5000)
+        # The search runs server-side over every project on the stand and can keep the
+        # table in its "Loading" state for up to ~10 s, so wait for the row itself.
+        expect(btn).to_be_visible(timeout=15000)
         btn.click()
         # Wait for the dropdown menu to appear — let TimeoutError propagate so
         # failures here produce a clear "menu never opened" diagnostic rather than
@@ -162,6 +164,16 @@ class ProjectManagementPage(BasePage):
         button = self._project_name_button(project_name)
         expect(button).to_be_visible(timeout=15000)
         button.click()
+        return self
+
+    @step
+    def view_project(self, project_name: str):
+        """Open the project's row action menu and choose 'View' (the exact item, not
+        'View analytics')."""
+        self.open_row_action_menu(project_name)
+        view_item = self._action_menu.get_by_role("menuitem", name="View", exact=True)
+        expect(view_item).to_be_visible(timeout=5000)
+        view_item.click()
         return self
 
     @step
