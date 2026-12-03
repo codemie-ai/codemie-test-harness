@@ -40,6 +40,9 @@ MALFORMED_STORED_SELECTION = [
     {"name": "no-id-and-no-type"},
 ]
 
+# Context type a file datasource is stored with in a selection
+KNOWLEDGE_BASE_CONTEXT_TYPE = "knowledge_base"
+
 MESSAGE_TEXT = "Hello, please answer briefly"
 
 
@@ -48,6 +51,17 @@ def default_indication(*datasource_names: str) -> str:
     if not datasource_names:
         return "Default"
     return f"Default: {', '.join(datasource_names)}"
+
+
+def well_formed_stored_selection(datasource_id: str, datasource_name: str) -> list:
+    """A stored selection of one file datasource, in the {id, name, context_type} shape."""
+    return [
+        {
+            "id": datasource_id,
+            "name": datasource_name,
+            "context_type": KNOWLEDGE_BASE_CONTEXT_TYPE,
+        }
+    ]
 
 
 def stored_selection_key(user_id: str, chat_id: str) -> str:
@@ -59,7 +73,7 @@ def ordering_datasource_names() -> tuple[str, str]:
     """Names of (target, decoy) for the reopened-list ordering case.
 
     The target sorts last alphabetically, which is the Configuration list's order. Create it
-    before the decoy: the toolbar list is newest first, so the decoy leads and the target does not.
+    before the decoy: with nothing selected the toolbar list is newest first, so the decoy leads.
     """
     suffix = get_random_name().removeprefix("autotest-")
     return f"autotest-zzzzzzzz-{suffix}", f"autotest-{suffix}-decoy"

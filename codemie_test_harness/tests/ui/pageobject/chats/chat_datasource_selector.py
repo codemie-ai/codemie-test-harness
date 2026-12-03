@@ -24,8 +24,10 @@ Selectors come from the frontend: ChatConfigContextSelector.tsx, ChatPromptDatas
 ChatDatasourcesSelector.tsx and DatasourceSelectorList.tsx.
 """
 
+import json
 import re
 import time
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
@@ -42,6 +44,22 @@ CONTROL_RENDER_TIMEOUT_MS = 30000
 # panel opens
 DROPDOWN_OPEN_TIMEOUT_MS = 30000
 DROPDOWN_OPEN_ATTEMPT_MS = 1500
+
+
+def is_availability_check(url: str) -> bool:
+    """True for the request the controls wait for: the datasource index asked for one row,
+    filtered to completed datasources (the order of the query parameters does not matter)."""
+    parsed = urlparse(url)
+    if not parsed.path.endswith("/v1/index"):
+        return False
+    query = parse_qs(parsed.query)
+    if query.get("per_page") != ["1"]:
+        return False
+    try:
+        filters = json.loads(query.get("filters", ["{}"])[0])
+    except ValueError:
+        return False
+    return isinstance(filters, dict) and filters.get("status") == "completed"
 
 
 class ChatDatasourceSelector:
@@ -128,8 +146,18 @@ class ChatDatasourceSelector:
         """The shared react-tooltip bubble."""
         return self.page.get_by_role("tooltip")
 
+    @property
+    def _modal_rows(self) -> Locator:
+        """Datasource rows of the modal list: the labels that hold a checkbox."""
+        return self.modal.locator("label").filter(has=self.page.get_by_role("checkbox"))
+
     def _modal_row(self, name: str) -> Locator:
-        return self.modal.locator("label").filter(has_text=name)
+        return self._modal_rows.filter(has_text=name)
+
+    def _entries(self, place: str) -> Locator:
+        if place == TOOLBAR:
+            return self._modal_rows
+        return self.configuration_panel_list.get_by_role("option")
 
     def _option(self, place: str, name: str) -> Locator:
         if place == TOOLBAR:
@@ -137,9 +165,7 @@ class ChatDatasourceSelector:
         return self.configuration_panel_list.get_by_role("option").filter(has_text=name)
 
     def _first_entry(self, place: str) -> Locator:
-        if place == TOOLBAR:
-            return self.modal.locator("label").first
-        return self.configuration_panel_list.get_by_role("option").first
+        return self._entries(place).first
 
     # ==================== INTERACTIONS ====================
 
@@ -310,7 +336,9 @@ class ChatDatasourceSelector:
     @step
     def should_not_list_first(self, place: str, name: str):
         """The first entry of the open dropdown or modal is not the given datasource."""
-        expect(self._first_entry(place)).to_be_visible()
+        expect(self._first_entry(place)).to_be_visible(
+            timeout=CONTROL_RENDER_TIMEOUT_MS
+        )
         expect(self._first_entry(place)).not_to_contain_text(name)
         return self
 
@@ -332,9 +360,28 @@ class ChatDatasourceSelector:
         return self
 
     @step
+    def should_list_unfiltered(self, place: str):
+        """The search field is empty and the list holds more than one entry, so the order
+        checked next is not that of a list still narrowed to one datasource."""
+        field = (
+            self.modal_search
+            if place == TOOLBAR
+            else self.configuration_panel_list.get_by_role("searchbox")
+        )
+        expect(field).to_have_value("")
+        # The list reloads on every open: wait for a row so a still-loading list cannot pass
+        expect(self._first_entry(place)).to_be_visible(
+            timeout=CONTROL_RENDER_TIMEOUT_MS
+        )
+        expect(self._entries(place)).not_to_have_count(1)
+        return self
+
+    @step
     def should_list_selected_first(self, place: str, name: str):
         """The first entry of the open dropdown or modal is the given (selected) datasource."""
-        expect(self._first_entry(place)).to_contain_text(name)
+        expect(self._first_entry(place)).to_contain_text(
+            name, timeout=CONTROL_RENDER_TIMEOUT_MS
+        )
         return self
 
     @step
@@ -398,6 +445,33 @@ class ChatDatasourceSelector:
     # ==================== AVAILABILITY CHECK ====================
 
     @step
+    def watch_availability_checks(self) -> list:
+        """Start recording the availability-check requests of the page; call before navigating.
+        Returns the list that fills as they are sent."""
+        checks = []
+        self.page.on(
+            "request",
+            lambda request: checks.append(request)
+            if is_availability_check(request.url)
+            else None,
+        )
+        return checks
+
+    @step
+    def should_not_be_in_dom_once_settled(self, checks: list):
+        """Neither control is in the DOM after every availability check the page sent has
+        been answered and the page is idle. Without that wait the count-0 check would pass
+        before the controls could have rendered."""
+        for request in list(checks):
+            request.response()
+        self.page.wait_for_load_state("networkidle", timeout=CONTROL_RENDER_TIMEOUT_MS)
+        # Two animation frames let the app render what the last response changed
+        self.page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        return self.should_not_be_in_dom()
+
+    @step
     def should_report_no_completed_datasource(self, availability_response):
         """The availability check answered with no completed datasource for the user."""
         assert availability_response.ok, (
@@ -414,9 +488,7 @@ class ChatDatasourceSelector:
         for (one completed datasource, no project filter), so an absent control is not just
         one that has not rendered yet."""
         with self.page.expect_response(
-            lambda response: "v1/index" in response.url
-            and "per_page=1&" in response.url
-            and "completed" in response.url,
+            lambda response: is_availability_check(response.url),
             timeout=AVAILABILITY_CHECK_TIMEOUT_MS,
         ) as response_info:
             chat_page.navigate_to(chat_id)

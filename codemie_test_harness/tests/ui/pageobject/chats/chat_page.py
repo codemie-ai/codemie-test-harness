@@ -1051,8 +1051,11 @@ class ChatPage(BasePage):
     @step
     def should_carry_context_override(self, request: Request, datasource_ids: list):
         """The captured model request carries `context_override` with exactly these ids."""
+        sent = request.post_data_json.get("context_override") or []
+        # The app sends a flat list of ids; an object entry is read by its id
+        sent_ids = [item["id"] if isinstance(item, dict) else item for item in sent]
         assert_that(
-            sorted(request.post_data_json.get("context_override", [])),
+            sorted(sent_ids),
             equal_to(sorted(datasource_ids)),
             "context_override of the model request",
         )
