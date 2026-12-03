@@ -495,9 +495,9 @@ class TestGitLabWebhookEventFilter:
 
 
 # Grounding: codemie src/codemie/triggers/bindings/webhook.py — the detail
-# constants (lines 89-90), verify_security_header ordering (provider check,
-# then legacy header, then rejection of an unmatched secret, lines 291-310),
-# _verify_legacy_header (line 491) and _reject_unmatched_secret (line 528).
+# message constants, the order of checks in verify_security_header (provider
+# check, then legacy header, then rejection of an unmatched secret),
+# _verify_legacy_header and _reject_unmatched_secret.
 _UNVERIFIED_REQUEST_DETAIL = (
     "Webhook secret configured but request could not be verified"
 )
