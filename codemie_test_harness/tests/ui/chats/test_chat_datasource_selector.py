@@ -335,8 +335,10 @@ def test_selected_datasource_is_sent_and_survives_reload(
     place, new_chat_with_datasource
 ):
     """The datasource selected in either place goes out as context_override with its id, and
-    after a reload both places still show it."""
+    after a reload both places still show it. A different new chat in the same browser
+    session does not inherit it: Default in both places and no context_override sent."""
     chat_page, datasource = new_chat_with_datasource
+    first_chat_id = chat_page.chat_id
     chat_page.datasources.select(place, datasource.name)
 
     request = chat_page.send_message_and_capture_model_request(MESSAGE_TEXT)
@@ -348,6 +350,17 @@ def test_selected_datasource_is_sent_and_survives_reload(
     chat_page.open_configuration()
     chat_page.datasources.should_show_selection(CONFIGURATION, datasource.name)
     chat_page.datasources.should_show_selection(TOOLBAR, datasource.name)
+
+    chat_page.start_new_chat()
+    chat_page.should_have_left_chat(first_chat_id)
+    chat_page.should_have_chat_input_visible()
+    chat_page.open_configuration()
+    chat_page.datasources.should_show_default(CONFIGURATION)
+    chat_page.datasources.should_have_default_badge_text(default_indication())
+    chat_page.datasources.should_show_default(TOOLBAR)
+    second_request = chat_page.send_message_and_capture_model_request(MESSAGE_TEXT)
+
+    chat_page.should_not_carry_context_override(second_request)
 
 
 # @case ui-datasource-selector-in-chat_TC_009

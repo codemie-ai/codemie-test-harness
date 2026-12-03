@@ -1748,6 +1748,12 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_left_chat(self, chat_id: str):
+        """The browser is no longer on the page of the chat with this id."""
+        expect(self.page).not_to_have_url(f"{self.page_url}/{chat_id}")
+        return self
+
+    @step
     def should_have_new_chat_created(self):
         """Verify that a new chat has been successfully created."""
         # Check that we can interact with chat elements
