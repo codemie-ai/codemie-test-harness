@@ -22,10 +22,16 @@ from datetime import datetime
 import pytest
 from codemie_sdk.models.conversation import FeedbackMark, HistoryItem
 
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    EMPTY_ANSWER_TEXT,
+    ERROR_STATUS,
+    empty_answer_retry,
+)
 from codemie_test_harness.tests.test_data.feedback_test_data import (
     FeedbackSeed,
     feedback_seed,
 )
+from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.conversation_utils import (
     CLI_IMPORT_ASSISTANT_ID,
     ConversationUtils,
@@ -133,4 +139,47 @@ def feedback_conversation():
                 "Cleanup leaked conversation %s",
                 item.conversation_id,
                 exc_info=True,
+            )
+
+
+@pytest.fixture
+def failed_empty_answer_conversation(assistant, conversation_utils):
+    """A conversation whose only turn failed with an empty answer, plus the assistant.
+
+    The turn is written through the history upsert (no LLM call): a User message and an
+    Assistant message with the empty-answer text and status ``error``, both at history
+    index 0. The conversation is deleted after the test, also when it fails.
+    """
+    assistant_obj = assistant()
+    texts = empty_answer_retry()
+    conversation_id = f"test_conv_{get_random_name()}"
+    now = datetime.now()
+    history = [
+        HistoryItem(
+            role="User",
+            message=texts.original_question,
+            historyIndex=0,
+            date=now,
+            fileNames=[],
+        ),
+        HistoryItem(
+            role="Assistant",
+            message=EMPTY_ANSWER_TEXT,
+            historyIndex=0,
+            date=now,
+            fileNames=[],
+            status=ERROR_STATUS,
+        ),
+    ]
+    try:
+        conversation_utils.upsert_history(
+            conversation_id, history, assistant_id=assistant_obj.id
+        )
+        yield assistant_obj, conversation_id, texts
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
             )
