@@ -48,6 +48,7 @@ from codemie_test_harness.tests.utils.constants import FILES_PATH
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_list_conversations(assistant, assistant_utils, conversation_utils):
     assistant = assistant()
@@ -149,6 +150,7 @@ def test_delete_conversation(assistant, assistant_utils, conversation_utils):
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_get_non_existent_conversation(assistant, assistant_utils, conversation_utils):
     invalid_id = get_random_name()
@@ -179,6 +181,7 @@ def test_get_non_existent_conversation(assistant, assistant_utils, conversation_
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_create_conversation(assistant, conversation_utils):
     """Test creating a new conversation with initial assistant."""
