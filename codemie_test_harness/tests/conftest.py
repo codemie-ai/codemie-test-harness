@@ -97,6 +97,7 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
     catalog_entry_create_request,
 )
@@ -541,7 +542,10 @@ def similarity_check(client, similarity_workflow_yaml, workflow_utils):
     )
     yield SimilarityCheck(client, similarity_workflow.id)
     if similarity_workflow:
-        workflow_utils.delete_workflow(similarity_workflow)
+        try:
+            workflow_utils.delete_workflow(similarity_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {similarity_workflow.id}: {e}")
 
 
 @pytest.fixture(scope="session")
@@ -552,6 +556,15 @@ def integration_utils(client):
 @pytest.fixture(scope="session")
 def datasource_utils(client):
     return DataSourceUtils(client)
+
+
+@pytest.fixture
+def created_datasources(datasource_utils):
+    """List collecting datasources a test creates in its body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        datasource_utils.safe_delete_datasource(datasource)
 
 
 @pytest.fixture(scope="session")
@@ -594,7 +607,26 @@ def create_script_workflow(workflow_utils):
 
     yield _create
     for workflow in created:
-        workflow_utils.delete_workflow(workflow)
+        try:
+            workflow_utils.delete_workflow(workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {workflow.id}: {e}")
+
+
+@pytest.fixture
+def workflow_cleanup(workflow_utils):
+    """Yield a list for registering created Workflow objects; deletes all on teardown.
+
+    For tests that call ``workflow_utils.create_workflow()`` directly instead of using the
+    ``workflow`` factory: append the result right after creating it.
+    """
+    created = []
+    yield created
+    for wf in created:
+        try:
+            workflow_utils.delete_workflow(wf)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {wf.id}: {e}")
 
 
 @pytest.fixture(scope="session")
@@ -646,7 +678,8 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
@@ -654,20 +687,50 @@ def catalog_mcp_config(client):
         config = client.mcp_configs.create(
             catalog_entry_create_request(name=name, is_public=is_public)
         )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
-            )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
@@ -747,6 +810,18 @@ def raw_skill(skill_utils):
     yield _create
 
     for skill_id in created_ids:
+        try:
+            skill_utils.delete_skill_by_id(skill_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete skill {skill_id}: {e}")
+
+
+@pytest.fixture
+def created_skill_ids(skill_utils):
+    """List collecting ids of skills a test created outside the `skill` factory; deleted after."""
+    ids = []
+    yield ids
+    for skill_id in ids:
         try:
             skill_utils.delete_skill_by_id(skill_id)
         except Exception as e:
@@ -2260,6 +2335,7 @@ def invalid_gitlab_datasource(
             name=datasource_name,
             setting_id=invalid_gitlab_integration.id,
             embeddings_model=default_embedding_llm.base_name,
+            keep_on_failure=True,
         )
     except Exception as e:
         logger.warning(f"Datasource creation failed as expected: {e}")
@@ -2419,7 +2495,7 @@ def skill(skill_utils):
     All parameters are optional. Defaults are provided by skill_utils.create_skill()
     using constants from test_data.skill_test_data.
     """
-    created_skill = None
+    created_skills = []
 
     def _create_skill(
         skill_name=None,
@@ -2429,7 +2505,6 @@ def skill(skill_utils):
         categories=None,
         mcp_servers=None,
     ):
-        nonlocal created_skill
         from codemie_sdk.models.skill import SkillVisibility
 
         created_skill = skill_utils.create_skill(
@@ -2440,16 +2515,16 @@ def skill(skill_utils):
             categories=categories,
             mcp_servers=mcp_servers,
         )
+        created_skills.append(created_skill)
         return created_skill
 
     yield _create_skill
 
-    # Cleanup
-    if created_skill:
+    for created_skill in created_skills:
         try:
             skill_utils.delete_skill(created_skill)
         except Exception as e:
-            logger.error(f"Failed to delete skill: {e}")
+            logger.error(f"Failed to delete skill {created_skill.id}: {e}")
 
 
 @pytest.fixture(scope="function")
@@ -2495,6 +2570,17 @@ def project(project_utils):
             project_utils.delete_project_cascade(proj.name)
         except Exception as e:
             logger.error(f"Failed to delete project {proj.name}: {e}")
+
+
+@pytest.fixture
+def disposable_project_name(project_utils):
+    """A fresh project name for a test that creates the project itself.
+
+    The project is removed after the test when it still exists; a test may delete it itself.
+    """
+    name = get_random_name()
+    yield name
+    project_utils.delete_project_cascade_quietly(name)
 
 
 @pytest.fixture(scope="function")
@@ -2554,16 +2640,13 @@ def workflow(workflow_utils):
         return created_workflow
 
     yield _create_workflow
-    # A test may create several workflows and every one is deleted. A failure on the
-    # last one still fails the teardown, as before; an earlier one (a test may have
-    # deleted it itself) is logged so it cannot hide the cleanup of the others.
-    for created_workflow in created_workflows[:-1]:
+    # A test may create several workflows and every one is deleted; a failure (a test may
+    # have deleted one itself) is logged so it cannot skip the cleanup of the others.
+    for created_workflow in created_workflows:
         try:
             workflow_utils.delete_workflow(created_workflow)
         except Exception as e:
             logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
-    if created_workflows:
-        workflow_utils.delete_workflow(created_workflows[-1])
 
 
 @pytest.fixture(scope="function")
@@ -2961,8 +3044,8 @@ def pytest_sessionfinish(session):
     predicate still requires the session prefix too, not "autotest-"
     alone. Skills are only scoped by created_by (matches every skill this
     TEST_USER created, across sessions — same as before this refactor,
-    not narrowed further here). Providers match a structural name pattern,
-    also session-agnostic. Cost centers are scoped to this session's own
+    not narrowed further here). Providers are scoped to this session's own
+    prefix as well (see delete_providers). Cost centers are scoped to this session's own
     name letters (see get_random_cost_center_name), and one still pinned to
     a project (409 on delete) gets one prefix-scoped retry: see
     delete_cost_centers' own docstring. Jira/Confluence/ADO
@@ -3051,7 +3134,7 @@ def pytest_sessionfinish(session):
 
     if has_full_platform:
         try:
-            cleanup_utils.delete_providers(client)
+            cleanup_utils.delete_providers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup providers: {e}")
 
@@ -3316,13 +3399,14 @@ def draft_assistant(
 ):
     """Factory: an assistant of the submitter that was never published."""
 
-    def _create(name=None, categories=None, mcp_servers=None):
+    def _create(name=None, categories=None, mcp_servers=None, assistant_ids=None):
         assistant = marketplace_submitter.create_assistant(
             build_marketplace_submission(
                 marketplace_core_gates,
                 name=name,
                 categories=categories,
                 mcp_servers=mcp_servers,
+                assistant_ids=assistant_ids,
             )
         )
         marketplace_assistants_to_delete.append(assistant)
@@ -3390,8 +3474,10 @@ def approved_assistant(
     background after the approval, and the UI tests look for the card straight away.
     """
 
-    def _create(name=None, categories=None):
-        assistant = pending_assistant(name=name, categories=categories)
+    def _create(name=None, categories=None, mcp_servers=None):
+        assistant = pending_assistant(
+            name=name, categories=categories, mcp_servers=mcp_servers
+        )
         version = marketplace_management_utils.get_detail(
             assistant.id
         ).marketplace_version

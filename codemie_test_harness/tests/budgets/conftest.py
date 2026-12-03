@@ -476,6 +476,24 @@ def keycloak_user_2(keycloak_utils, lite_llm_budget_utils):
 
 
 @pytest.fixture(scope="function")
+def regular_budget_user(keycloak_utils, lite_llm_budget_utils):
+    """Logged-in user with no platform role (not an admin), so analytics reads use the
+    restricted access scope; yields a LoggedInUser.
+
+    After the user is deleted, the LiteLLM customers the budgets created for it are removed.
+    """
+    email = user_email("budget")
+    with new_logged_in_user(keycloak_utils, email, admin=False, strict=True) as user:
+        yield user
+    for customer_id in (
+        email,
+        f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}",
+        f"{email}_{DEFAULT_CLI_BUDGET_ID}",
+    ):
+        lite_llm_budget_utils.delete_customer(customer_id)
+
+
+@pytest.fixture(scope="function")
 def mixed_case_keycloak_user(keycloak_utils, lite_llm_budget_utils):
     """Same shape as keycloak_user_2, but the email contains uppercase letters."""
     uid = secrets.token_hex(4)
@@ -720,10 +738,9 @@ def user_workflow_utils(user_client):
 
 @pytest.fixture(scope="function")
 def user_workflow(default_llm, user_workflow_utils):
-    created_workflow = None
+    created_workflows = []
 
     def _create(project_name: str, shared: bool = False):
-        nonlocal created_workflow
         assistant_model = AssistantModel(
             id="budget_test_state",
             model=default_llm.base_name,
@@ -745,12 +762,16 @@ def user_workflow(default_llm, user_workflow_utils):
             project_name=project_name,
             shared=shared,
         )
+        created_workflows.append(created_workflow)
         return created_workflow
 
     yield _create
 
-    if created_workflow:
-        user_workflow_utils.delete_workflow(created_workflow)
+    for created_workflow in created_workflows:
+        try:
+            user_workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
 def _single_state_workflow_yaml(model: str, assistant=None) -> str:

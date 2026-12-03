@@ -1427,6 +1427,13 @@ class ChatPage(BasePage):
         )
         return self
 
+    @step
+    def should_not_show_text_in_chat(self, text: str):
+        """No element in the chat history shows `text`. Check it only after the message
+        has rendered, or it passes on an empty page."""
+        expect(self.chat_history_container.get_by_text(text)).to_have_count(0)
+        return self
+
     @property
     def inline_file_download_buttons(self) -> Locator:
         """'Download file' buttons anywhere in the chat: a markdown link to a decodable
