@@ -115,7 +115,7 @@ def test_owner_opens_own_new_application(hosted_live_app, hosted_owner):
     assert_that(
         hosted_owner.service.get_thumbnail(app.id).status_code,
         equal_to(200),
-        "the owner reads the thumbnail route; an application with an automatic preview serves it",
+        "the owner reads the thumbnail route: the automatic preview of the live version",
     )
     HostedContentSession.open(hosted_owner.service, app.id).should_serve(
         artifact.marker
