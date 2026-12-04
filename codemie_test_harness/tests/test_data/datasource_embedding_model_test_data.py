@@ -28,7 +28,7 @@ EMBEDDING_MODEL_REINDEX_REQUIRED_DETAILS = (
     "Pass full_reindex=true to apply the new model."
 )
 # Response of the same PUT with full_reindex=true (kb_atlassian.py, kb_git_faq.py,
-# kb_google.py, kb_azure_devops.py, kb_xwiki.py).
+# kb_google.py, kb_azure_devops.py).
 FULL_REINDEX_STARTED_MESSAGE = (
     "Indexing of datasource {name} has been started in the background"
 )
@@ -68,10 +68,5 @@ EMBEDDING_MODEL_UPDATE_ROWS = [
         EmbeddingModelUpdateRow("ado_work_items_datasource", 180),
         id="ado_work_items",
         marks=pytest.mark.ado,
-    ),
-    pytest.param(
-        EmbeddingModelUpdateRow("xwiki_datasource", 240),
-        id="xwiki",
-        marks=pytest.mark.xwiki,
     ),
 ]

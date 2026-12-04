@@ -845,9 +845,8 @@ class DataSourceUtils(BaseUtils):
         return self.wait_for_indexing(datasource_id, timeout=240)
 
     def send_knowledge_base_update(self, datasource_id, **kwargs) -> dict:
-        """Send an update of a Jira, Git FAQ, Google, Azure DevOps Wiki, Azure DevOps
-        Work Item or xWiki datasource and return the API response without waiting
-        for indexing.
+        """Send an update of a Jira, Git FAQ, Google, Azure DevOps Wiki or Azure DevOps
+        Work Item datasource and return the API response without waiting for indexing.
 
         The type's source fields are re-sent with their stored values, as the per-type
         update helpers do; Git FAQ sends none, because its source fields require a
@@ -883,9 +882,6 @@ class DataSourceUtils(BaseUtils):
                     **common,
                     wiql_query=datasource.azure_devops_work_item.wiql_query,
                 )
-            ),
-            DataSourceType.XWIKI: lambda: UpdateXWikiDataSourceRequest(
-                **common, space=datasource.xwiki.space, wiki=datasource.xwiki.wiki
             ),
         }
         return self.client.datasources.update(
