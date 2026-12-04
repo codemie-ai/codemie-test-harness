@@ -34,6 +34,7 @@ import pytest
 from hamcrest import (
     all_of,
     assert_that,
+    contains_string,
     equal_to,
     greater_than,
     has_entry,
@@ -418,6 +419,13 @@ def test_activity_log_records_config_change(client, saved_disclaimer):
         attributes,
         has_key("new_value"),
         "activity event attributes must contain 'new_value'",
+    )
+    # The disclaimer text is unique per run, so this proves the event is the one
+    # this test's save wrote, not an older chatDisclaimer event left on the stand
+    assert_that(
+        str(attributes["new_value"]),
+        contains_string(saved_disclaimer.text),
+        "the newest chatDisclaimer event must carry the disclaimer text this test saved",
     )
 
 
