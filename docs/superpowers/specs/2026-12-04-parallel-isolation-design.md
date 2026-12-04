@@ -22,8 +22,9 @@ All paths below are relative to `codemie_test_harness/tests/`.
 
 | Remedy | Count | Tests |
 |---|---|---|
-| Stale: the test only touches its own fresh entities | 23 | `marketplace/test_marketplace_clone_counter.py`, `budgets/test_budget_delete.py:345`, `headroom/test_headroom_compression.py:233,282`, `integrations/test_settings_transfer.py:685`, `projects/test_project_chargeback_attribution.py:281`, the `scheduler/test_scheduler_timezone.py` class `TestSchedulerTimezoneUpdate`, `ui/assistants/test_assistant_marketplace.py:254`, `ui/assistants/test_assistant_marketplace_clone.py` (2), `ui/chats/test_hide_tool_outputs.py` (2), `ui/datasource/test_datasource_integration_refresh.py`, `ui/workflows/test_workflow_execution_deletion.py`, `workflow/chat_mode/test_workflow_execution_deletion.py`, `workflow/test_generate_workflow.py` (3), `user/test_platform_roles.py:115,130,145,161`, `user/test_user_management.py:366` |
-| `xdist_group` | 18 | `cli_corporate_list`: 17 analytics tests that use `classification_run`, `corporate_list` or `account_world` (`test_cli_analytics_{classification,accounts,routing,unlisted_sessions}.py`). The existing `marketplace_thresholds` group: `ui/administration/test_marketplace_thresholds_config.py` |
+| Stale: the test only touches its own fresh entities | 21 | `marketplace/test_marketplace_clone_counter.py`, `budgets/test_budget_delete.py:345`, `headroom/test_headroom_compression.py:233,282`, `integrations/test_settings_transfer.py:685`, `projects/test_project_chargeback_attribution.py:281`, the `scheduler/test_scheduler_timezone.py` class `TestSchedulerTimezoneUpdate`, `ui/assistants/test_assistant_marketplace.py:254`, `ui/assistants/test_assistant_marketplace_clone.py` (1), `ui/chats/test_hide_tool_outputs.py` (2), `ui/workflows/test_workflow_execution_deletion.py`, `workflow/chat_mode/test_workflow_execution_deletion.py`, `workflow/test_generate_workflow.py` (3), `user/test_platform_roles.py:115,130,145,161`, `user/test_user_management.py:366` |
+| Held back in PR1, moved to PR2 | 2 | `ui/datasource/test_datasource_integration_refresh.py` and `ui/assistants/test_assistant_marketplace_clone.py::test_clone_count_badge_updates_after_ui_clone`. They fail on the stand: clone badge, dialog overlay under `-n`; datasource refresh, fails even sequentially, triage first |
+| `xdist_group` | 18 | `cli_corporate_list`: 17 analytics tests that use `classification_run`, `corporate_list` or `account_world` (`test_cli_analytics_{classification,accounts,routing,unlisted_sessions}.py`) and `test_stale_policy_version_with_a_differing_type_is_409`. New group `chat_disclaimer`: all writers of the `chatDisclaimer` customer-config key. New group `web_search`: all writers of `features:webSearch`. The existing `marketplace_thresholds` group: `ui/administration/test_marketplace_thresholds_config.py` |
 | Run as a fresh user | 79 | The default-integration family (55 functions in 11 files under `assistant/default_integrations/` and `workflow/*/default_integrations/`), `integrations/project/test_default_integrations.py` (8), public git API (2) and UI (2), Headroom baseline tests (3), `conversations/test_conversations_endpoints.py:372`, `assistant/test_assistant_sharing.py:443`, `budgets/test_project_budget_member_override.py:2110`, `user/test_platform_roles.py:35,50`, `user/test_user_management.py:161,194,321,342` |
 | Own project only | 9 | `integrations/user/test_default_integrations.py` (8), `assistant/integrations/test_integration_validation.py` |
 | Changes behaviour for the whole deployment | 4 | `skill/test_skill_content_length_limit.py`, `ui/budgets/test_project_models_tab_model_status.py:384`, `workspace_scripts/test_script_tool_calling_switch.py`, `workspace_scripts/test_skill_files_gating.py:119` |
@@ -96,19 +97,18 @@ integrations.
   - Replace the marker rule with "isolate with `isolated_user`, or group with `xdist_group`".
   - Delete the "`-n` silently drops" trap.
   - Fix the "Also left unmarked" paragraph about `prod_regression`.
-- Fix the docstring in `administration/test_customer_config_api.py:25`, which claims markers
-  the file does not have.
 
 ## Delivery
 
 Four PRs, each from its own `refactor/` or `test/` branch, titled
 `<type>(test-harness): …`.
 
-1. **Stale markers and groups.** Remove the 23 stale markers, add the `cli_corporate_list`
-   and `marketplace_thresholds` groups, fix the docstring. No new code.
+1. **Stale markers and groups.** Remove the 21 stale markers, add the `cli_corporate_list`,
+   `marketplace_thresholds`, `chat_disclaimer` and `web_search` groups, fix the docstring. No new code.
 2. **`isolated_user` and the user-scoped tests.** User management, platform roles,
    assistant sharing, conversations, Headroom baselines, the budget member override and the
-   public-git API tests.
+   public-git API tests, plus the two UI tests held back from PR1 (clone count badge,
+   datasource integration refresh).
 3. **Default-integration family.** Remove the broad cleanup, add the UI datasource login,
    move the public-git UI tests.
 4. **Deployment-wide tests and marker removal.** The three rewrites, the
