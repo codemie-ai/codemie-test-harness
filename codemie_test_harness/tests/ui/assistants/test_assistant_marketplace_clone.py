@@ -182,7 +182,6 @@ def seeded_marketplace_assistant(
     )
 
 
-@pytest.mark.not_for_parallel_run
 @pytest.mark.marketplace
 @pytest.mark.assistant
 @pytest.mark.ui
