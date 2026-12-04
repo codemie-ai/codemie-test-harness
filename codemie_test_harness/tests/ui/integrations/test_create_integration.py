@@ -274,12 +274,6 @@ def test_create_git_integration_complete_workflow(page):
     integrations_page.should_see_specific_integration(integration_test_data.alias)
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The saved toast covers the More options button of the first row and stays "
-    "open while the pointer is on it, so the row actions cannot be reached",
-)
 @pytest.mark.integration
 @pytest.mark.ui
 @pytest.mark.prod_regression
