@@ -1223,19 +1223,20 @@ def project_admin_override_ready(member_override_project):
 
 @pytest.fixture(scope="function")
 def auditor_assigned_to_project(
-    member_override_project, auditor_client, admin_project_utils
+    member_override_project, verified_auditor_client, admin_project_utils
 ):
-    """Assign the shared auditor account to the project as a non-admin member.
+    """Assign a fresh auditor (verified_auditor_client) to the project as a non-admin member.
 
-    Yields the auditor client; the assignment is removed on teardown so the
-    shared account stays clean.
+    Not the shared auditor_client account: adding it to a project changes what every
+    parallel test running as it sees. Yields the auditor client; the assignment is removed
+    on teardown.
     """
     project_name = member_override_project[0]
-    auditor_id = auditor_client.users.about_me().user_id
+    auditor_id = verified_auditor_client.users.about_me().user_id
     admin_project_utils.assign_user_to_project(
         project_name, auditor_id, is_project_admin=False
     )
-    yield auditor_client
+    yield verified_auditor_client
     try:
         admin_project_utils.remove_user_from_project(project_name, auditor_id)
     except Exception:
