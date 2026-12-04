@@ -82,9 +82,6 @@ from codemie_test_harness.tests.utils.budget_usage_utils import (
 @pytest.mark.analytics
 @pytest.mark.ui
 @pytest.mark.enterprise
-# Worst case: fixtures 250s + cache delay 60s + chat 60s + ledger wait 300s + CLI request
-# 120s + ledger wait 300s + the cards wait 900s + one API figure that never
-# matches 900s (a failing figure stops the test) + page 200s = 3090s
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize(
     "asset_budgeted, has_default",
@@ -222,8 +219,7 @@ def test_insights_page_renders_the_spend_of_a_user(
         1,
         tolerance=0,
     )
-    # Requests by Model counts the chat and the CLI proxy request: llm_handler.py get_llms_usage
-    # filters on CONVERSATION_ASSISTANT_USAGE and LLM_PROXY_REQUESTS_TOTAL, among others.
+    # Requests by Model counts both the chat and the CLI proxy request.
     assert_insights_figure(
         f"Requests by Model, model {model} (llms-usage): one chat and one CLI request",
         lambda: analytics_utils.get_model_requests(user).get(model, 0),
@@ -234,8 +230,7 @@ def test_insights_page_renders_the_spend_of_a_user(
     # Step 6: the page.
     insights_tab.open_for_users([user2_id])
 
-    # Weekly Money Spent (GET /v1/analytics/engagement/weekly-histogram) is not checked: it returns the
-    # last 7 days in fixed 3-hour UTC buckets with 2-decimal values, so a test cannot isolate its own spend.
+    # Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
     insights_tab.should_show_summary_metrics(
         summary_metric_expectations(platform_ledger, cli_ledger, tokens)
     )
@@ -264,8 +259,6 @@ def test_insights_page_renders_the_spend_of_a_user(
 @pytest.mark.ui
 @pytest.mark.enterprise
 @pytest.mark.marketplace
-# Worst case: fixtures 200s + cache delay 60s + chat 60s + ledger wait 300s + workflow 120s
-# + webhook 60s + tables wait 900s + API wait 900s + page 7 tables 420s = 3020s
 @pytest.mark.timeout(900)
 def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     insights_tab,

@@ -99,7 +99,6 @@ LITELLM_LOG_LOOKBACK = timedelta(minutes=5)
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 200s + cache delay 60s + chat 60s + ledger wait 300s + tables wait 900s = 1520s
 @pytest.mark.timeout(1000)
 @pytest.mark.parametrize(
     "asset_categories, has_default, charged, uncharged",
@@ -172,8 +171,7 @@ def test_platform_spend_shows_in_insights_under_the_charged_project(
         "The ledger must not charge the other project",
     )
 
-    # Step 3: the analytics. Weekly Money Spent (GET /v1/analytics/engagement/weekly-histogram) is not checked: it returns the
-    # last 7 days in fixed 3-hour UTC buckets with 2-decimal values, so a test cannot isolate its own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user2_id)
         costs = analytics_utils.get_project_costs(
@@ -232,7 +230,6 @@ def test_platform_spend_shows_in_insights_under_the_charged_project(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixture 30s + the request 120s + ledger wait 300s + tables wait 900s = 1350s
 @pytest.mark.timeout(600)
 def test_cli_spend_shows_in_insights_equal_to_the_ledger(
     keycloak_user,
@@ -247,7 +244,7 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
     # 2. Wait until the user's personal CLI ledger shows spend (> 0).
     # 3. API: wait until the CLI cost, total money and CLI Spent by User equal the ledger.
     # 4. API: CLI Requests by Model counts the one request.
-    # Variant: none; compare with the embedding test, which spends through an indexing.
+    # Compare with the embedding test, which spends through an indexing.
 
     # Step 1: one CLI request (both CLI headers, see cli_request_headers).
     logger.info("Sending one CLI request as %s", keycloak_user[0])
@@ -259,8 +256,7 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
     )
     assert_that(ledger, greater_than(0), "The ledger must show the CLI request")
 
-    # Step 3: the analytics. Weekly Money Spent (GET /v1/analytics/engagement/weekly-histogram) is not checked: it returns the
-    # last 7 days in fixed 3-hour UTC buckets with 2-decimal values, so a test cannot isolate its own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user_id)
         return {
@@ -301,8 +297,6 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 100s + cache delay 60s + indexing 120s + ledger wait 300s + tables wait 900s
-# = 1480s
 @pytest.mark.timeout(800)
 def test_embedding_spend_shows_in_insights_equal_to_the_ledger(
     user2_id,
@@ -317,7 +311,7 @@ def test_embedding_spend_shows_in_insights_equal_to_the_ledger(
     #    ledger shows spend (> 0).
     # 3. API: wait until the embedding cost, platform cost, total money and Platform Spent by
     #    User equal the ledger, and the CLI cost is 0.
-    # Variant: none; compare with the CLI test, which spends through a proxy request.
+    # Compare with the CLI test, which spends through a proxy request.
 
     # Step 1: the project (the factory deletes it) and the budget cache delay.
     project_name = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (user2_id,))
@@ -329,8 +323,7 @@ def test_embedding_spend_shows_in_insights_equal_to_the_ledger(
     ledger = wait_for_settled_project_spend(admin_project_utils, project_name)
     assert_that(ledger, greater_than(0), "The ledger must show the indexing")
 
-    # Step 3: the analytics. Weekly Money Spent (GET /v1/analytics/engagement/weekly-histogram) is not checked: it returns the
-    # last 7 days in fixed 3-hour UTC buckets with 2-decimal values, so a test cannot isolate its own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user2_id)
         return {
@@ -483,10 +476,8 @@ def test_token_cards_equal_litellm_tokens_of_a_workflow_run(
     logger.info("Running a personal workflow as %s", email)
     run_workflow(user_workflow_utils, workflow)
 
-    # Steps 3 and 4: Requests by Model is not checked for a workflow run: its LLM calls are not among the
-    # metrics that table counts (llm_handler.py, LLMHandler.get_llms_usage filters on
-    # CONVERSATION_ASSISTANT_USAGE, CLI_TOOL_USAGE_TOTAL, CLI_AGENT_USAGE_TOTAL and
-    # LLM_PROXY_REQUESTS_TOTAL), so the token cards are the check of the workflow.
+    # Steps 3 and 4: Requests by Model is not checked for a workflow run: its LLM calls are not
+    # among the metrics that table counts, so the token cards are the check of the workflow.
     assert_tokens_equal_litellm(
         analytics_utils, lite_llm_budget_utils, user_id, email, since
     )
@@ -501,8 +492,6 @@ def test_token_cards_equal_litellm_tokens_of_a_workflow_run(
 @pytest.mark.api
 @pytest.mark.enterprise
 @pytest.mark.requires_capability(ROUTING_ANALYTICS_CAPABILITY)
-# Worst case: fixtures 200s + five long chats 600s + five ledger waits 1500s + routing paths
-# wait 900s + the other routing reads 60s = 3260s
 @pytest.mark.timeout(1200)
 def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     router_model,
@@ -521,7 +510,6 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     #    below 0.005 (at most five); the ledger is the user's platform spend in the project.
     # 4. API: wait until the router paths' actual cost equals the ledger (two decimals).
     # 5. API: Routing Paths, Summary, Routers and Activity count the messages sent.
-    # Variant: none.
 
     # Steps 1 and 2: the project and the router assistant (the fixtures delete them).
     project_name, _, _ = project_with_platform_budget
@@ -641,7 +629,6 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 200s + two chats 120s + two ledger waits 600s + tables wait 900s = 1820s
 @pytest.mark.timeout(1200)
 def test_requests_by_model_and_the_platform_premium_split_match_the_ledger(
     client,
@@ -664,7 +651,6 @@ def test_requests_by_model_and_the_platform_premium_split_match_the_ledger(
     # 4. API: wait until Requests by Model (1 and 1), the member's platform and premium spend
     #    and the project total equal what was sent and the ledgers.
     # 5. API: Requests by Model lists each of the two models once.
-    # Variant: none.
 
     # Step 1: the project (the fixture deletes it) and the catalog check.
     project_name, *_ = project_with_all_three_budgets

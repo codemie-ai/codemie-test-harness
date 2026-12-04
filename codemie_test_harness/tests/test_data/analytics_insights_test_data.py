@@ -43,8 +43,8 @@ INSIGHTS_LEDGER_TIMEOUT = 300.0
 
 # The spend the analytics tests generate is at least this much: it shows as at least $0.01
 # after the page's two-decimal rounding, and is about fifty times the 0.0001 the API figures
-# are compared within. Every step sends one request (a long answer asked for, about 0.0084
-# for a chat, about 0.006 for a short generated text) and asserts the settled ledger reaches it.
+# are compared within. Every step sends a request that asks for a long answer and asserts the
+# settled ledger reaches it.
 INSIGHTS_MIN_VISIBLE_SPEND = 0.005
 # Most messages ``generate_visible_spend`` sends, the first included, before it fails: a
 # request whose cost varies a lot (the complexity router, a generation request) gets more

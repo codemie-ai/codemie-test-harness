@@ -183,7 +183,6 @@ def test_web_and_cli_personal_fallback_use_the_username_customers(
         "A CLI request must be charged to the CLI customer named after the username",
     )
 
-    # Added for automate-analytics-insights-page-tests_TC_014: the analytics step.
     logger.info("The analytics list the person once, with the money of the ledger")
     assert_person_has_one_analytics_row_equal_to_the_personal_ledger(
         analytics_utils, admin_project_utils, user.client.users.about_me().user_id
@@ -294,7 +293,6 @@ def test_mixed_case_personal_project_is_charged_under_its_real_name(
         "The ledger must show the spend on the personal CLI budget",
     )
 
-    # Added for automate-analytics-insights-page-tests_TC_014: the analytics step.
     logger.info(
         "Phase 3: the analytics list the person once, with the money of the ledger"
     )

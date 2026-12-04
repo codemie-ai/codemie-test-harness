@@ -97,7 +97,6 @@ GENERATION_REQUEST_NAMES = (
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixture 200s + per user (chat 60s + ledger wait 300s) x 2 + tables wait 900s = 1820s
 @pytest.mark.timeout(1000)
 def test_two_users_in_one_project_sum_in_total_spent_by_project(
     keycloak_user_1,
@@ -118,7 +117,6 @@ def test_two_users_in_one_project_sum_in_total_spent_by_project(
     # 3. User 2 does the same with their own assistant.
     # 4. API: wait until the project row equals the sum of both ledgers and Total Spent by
     #    User lists one row per user with its own ledger.
-    # Variant: none.
 
     # Step 1: the shared project (the fixture deletes it).
     project_name, _, _, user1_id, user2_id = two_user_project_with_platform_budget
@@ -146,9 +144,8 @@ def test_two_users_in_one_project_sum_in_total_spent_by_project(
         "One chat of user 2",
     )
 
-    # Step 4: the analytics. Weekly Money Spent (GET /v1/analytics/engagement/weekly-histogram)
-    # is not checked: it returns the last 7 days in fixed 3-hour UTC buckets with 2-decimal
-    # values, so a test cannot isolate its own spend.
+    # Step 4: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets
+    # cannot isolate a test's own spend.
     def read_insights():
         rows = analytics_utils.get_users_spending_rows(both_users)
         by_email = {
@@ -187,8 +184,6 @@ def test_two_users_in_one_project_sum_in_total_spent_by_project(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 200s + two phases (chat 60s + ledger wait 300s + tables wait 900s)
-# + cache delay 60s = 2780s
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize(
     "budget_fixture, llm_model, category, personal_budget_id",
@@ -231,8 +226,7 @@ def test_removed_member_spend_moves_to_the_personal_row_and_the_project_row_is_k
     #    ledger must not have grown.
     # 5. API: the project row keeps its value, the personal row shows the new spend, and the
     #    user rows add both.
-    # Variant: platform = a platform-model assistant, platform budget; premium (currently
-    #          commented out) = the premium model, premium budget.
+    # Variant: platform = a platform-model assistant, platform budget; premium = the premium model, premium budget.
 
     # Step 1: the project (the fixture deletes it).
     email, _ = keycloak_user_2
@@ -315,8 +309,6 @@ def test_removed_member_spend_moves_to_the_personal_row_and_the_project_row_is_k
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 200s + three phases (cache delay 60s + request 60s + ledger wait 300s
-# + tables wait 900s = 1320s) = 4160s
 @pytest.mark.timeout(1200)
 def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     keycloak_user_2,
@@ -338,7 +330,6 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     # 4. User 1 removes user 2 from the second project (waits for the cache); one more request;
     #    wait until the personal ledger >= 0.005; API: both projects are frozen and the
     #    personal row shows the spend.
-    # Variant: none.
 
     # Step 1: the projects (the factory deletes them) and the default project.
     email, _ = keycloak_user_2
@@ -451,8 +442,6 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 200s + cache delay 60s + five requests 300s + five ledger waits 1500s
-# + the project spend wait 620s + tables wait 900s = 3580s
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("request_name", GENERATION_REQUEST_NAMES)
 @pytest.mark.parametrize(
@@ -548,8 +537,6 @@ def test_ai_generation_shows_under_the_default_project_or_the_personal_project(
 @pytest.mark.analytics
 @pytest.mark.api
 @pytest.mark.enterprise
-# Worst case: fixtures 250s + three chats 180s + key spend waits 240s + chats guard 900s +
-# project rows wait 900s = 2470s
 @pytest.mark.timeout(1000)
 def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projects_in_the_analytics(
     keycloak_user_2,
@@ -572,7 +559,6 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
     # 4. API: wait for the three chats in Assistants Chats (advisory, not a gate).
     # 5. API: each Total Spent by Project row (both projects and the personal one) is above
     #    its baseline; a failure prints the deltas, the key spend and the raw rows.
-    # Variant: none.
 
     # Step 1: the projects, the global key integration (the fixtures delete them), baseline.
     user2_email, _ = keycloak_user_2
