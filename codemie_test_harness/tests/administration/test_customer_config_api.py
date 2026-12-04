@@ -21,15 +21,11 @@ Covers:
   SC-06 — Non-admin write rejected with 403 (AC-21)
   User management is always reported as enabled
 
-The CRUD and activity-log tests write the fixed ``chatDisclaimer`` component
-key, which other test files also write (test_customer_config_precedence_api.py,
-ui/administration/test_customer_configuration.py, ui/chats/test_chat_disclaimer.py);
-none of them is grouped, so they can overlap in a parallel run.
-``test_activity_log_records_marketplace_thresholds_save_and_reset`` writes the
-shared ``marketplaceThresholds`` override, so it carries
-``xdist_group(name="marketplace_thresholds")`` and serializes with the other
-tests of that key (test_marketplace_thresholds_api.py and the Config tab UI
-test); strategy.md explains the required ``--dist=loadgroup`` flag.
+Tests that write or assert on the ``chatDisclaimer`` override share
+``xdist_group(name="chat_disclaimer")`` with the other chat-disclaimer tests.
+``test_activity_log_records_marketplace_thresholds_save_and_reset`` is in
+``xdist_group(name="marketplace_thresholds")``. strategy.md explains the
+required ``--dist=loadgroup`` flag.
 """
 
 from __future__ import annotations
@@ -137,6 +133,7 @@ def ensure_disclaimer_reset(customer_config_utils):
 # ── SC-01: CRUD lifecycle ─────────────────────────────────────────────────────
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_customer_config_crud_lifecycle(customer_config_utils, ensure_disclaimer_reset):
@@ -347,6 +344,7 @@ def test_declarations_endpoint_structure_and_namespace(customer_config_utils):
 # ── SC-03: Activity log records config change ─────────────────────────────────
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_activity_log_records_config_change(client, saved_disclaimer):
@@ -369,8 +367,15 @@ def test_activity_log_records_config_change(client, saved_disclaimer):
         f"at least one {_ACTIVITY_EVENT_UPDATED} event must be present (AC-22)",
     )
 
-    # The most recent update event corresponds to our saved disclaimer
-    latest_event = events[0]
+    # The most recent update event for our key (other keys' events can interleave
+    # when tests of other groups write customer config in parallel)
+    disclaimer_events = [e for e in events if e.entity_id == _COMPONENT_ID]
+    assert_that(
+        len(disclaimer_events),
+        greater_than(0),
+        f"a {_ACTIVITY_EVENT_UPDATED} event for {_COMPONENT_ID} must be present",
+    )
+    latest_event = disclaimer_events[0]
     assert_that(
         latest_event.domain,
         equal_to(_ACTIVITY_DOMAIN),
@@ -517,6 +522,7 @@ def test_activity_log_records_marketplace_thresholds_save_and_reset(
 # ── SC-06: Non-admin write rejected with 403 ─────────────────────────────────
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.skipif(
     not EnvironmentResolver.is_preview(),

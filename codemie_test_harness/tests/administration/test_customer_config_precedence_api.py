@@ -235,6 +235,7 @@ def test_reset_removes_override_and_returns_to_yaml(
     )
 
 
+@pytest.mark.xdist_group(name="chat_disclaimer")
 @pytest.mark.customer_configuration
 @pytest.mark.api
 def test_field_absent_from_override_keeps_yaml_value(
