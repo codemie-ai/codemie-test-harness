@@ -78,7 +78,6 @@ def test_clone_count_badge_visible_on_marketplace_card(page):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.not_for_parallel_run
 @pytest.mark.marketplace
 @pytest.mark.assistant
 @pytest.mark.ui
@@ -126,8 +125,7 @@ def test_clone_count_badge_updates_after_ui_clone(
     cleanup_cloned_assistants.append(cloned_name)
 
     # Submit the form to complete the clone
-    create_page.save_button.click()
-    create_page.wait_for_page_load()
+    create_page.save_when_unmasked()
 
     # Navigate back to marketplace and verify badge incremented
     marketplace_page.navigate_to()
