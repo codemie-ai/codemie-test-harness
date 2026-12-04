@@ -171,7 +171,8 @@ def test_platform_spend_shows_in_insights_under_the_charged_project(
         "The ledger must not charge the other project",
     )
 
-    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets
+    # cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user2_id)
         costs = analytics_utils.get_project_costs(
@@ -256,7 +257,8 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
     )
     assert_that(ledger, greater_than(0), "The ledger must show the CLI request")
 
-    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets
+    # cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user_id)
         return {
@@ -323,7 +325,8 @@ def test_embedding_spend_shows_in_insights_equal_to_the_ledger(
     ledger = wait_for_settled_project_spend(admin_project_utils, project_name)
     assert_that(ledger, greater_than(0), "The ledger must show the indexing")
 
-    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
+    # Step 3: the analytics. Weekly Money Spent is not checked: its fixed 3-hour UTC buckets
+    # cannot isolate a test's own spend.
     def read_insights():
         summary = analytics_utils.get_summary_values(user2_id)
         return {
@@ -509,28 +512,23 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     # 3. The user chats with the biggest prompt, one more message while the settled ledger is
     #    below 0.005 (at most five); the ledger is the user's platform spend in the project.
     # 4. API: wait until the router paths' actual cost equals the ledger (two decimals).
-    # 5. API: Routing Paths, Summary, Routers and Activity count the messages sent.
+    # 5. API: Routing Paths counts the messages sent.
+    # 6. API: Routing Summary counts the messages sent.
+    # 7. API: Routers lists the router model with the messages sent.
+    # 8. API: Routing Activity counts the messages sent.
 
-    # Steps 1 and 2: the project and the router assistant (the fixtures delete them).
+    # Step 1: the project (the fixture deletes it) and the router model.
     project_name, _, _ = project_with_platform_budget
     router = router_model.base_name
     filters = {"time_period": INSIGHTS_PERIOD, "users": user_id}
-    assistant = user_model_assistant(project_name, router)
 
-    # Step 3: The complexity router sends a request it judges simple to a cheaper concrete model, so
-    # the same prompt cost 0.00014 to 0.0050 in different runs whatever it asks for. The chat
-    # uses the biggest prompt, and while the settled ledger is under the floor one more message
-    # is sent (INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES at most): the figures below follow the number
-    # of messages actually sent.
-    # The routing endpoints and the page show money rounded to two decimals, so the spend must
-    # be large enough that the figure shown is not $0.00.
-    logger.info("Chatting with an assistant on the router model %s", router)
-
-    def routing_paths_text() -> str:
-        rows = analytics_utils.get_routing_paths(
+    def routing_path_rows():
+        return analytics_utils.get_routing_paths(
             **filters, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
-        mine = [row for row in rows if row.get("router") == router]
+
+    def routing_paths_text() -> str:
+        mine = [row for row in routing_path_rows() if row.get("router") == router]
         lines = [f"router {router}", f"Routing Paths rows of the router: {len(mine)}"]
         for row in mine[:20]:
             lines.append(
@@ -540,6 +538,17 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
             )
         return "\n".join(lines)
 
+    # Step 2: the router assistant (the fixture deletes it).
+    assistant = user_model_assistant(project_name, router)
+
+    # Step 3: the chat. The complexity router sends a request it judges simple to a cheaper
+    # concrete model, so the same prompt cost 0.00014 to 0.0050 in different runs whatever it
+    # asks for. The chat uses the biggest prompt, and while the settled ledger is under the
+    # floor one more message is sent (INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES at most): the figures
+    # below follow the number of messages actually sent. The routing endpoints and the page
+    # show money rounded to two decimals, so the spend must be large enough that the figure
+    # shown is not $0.00.
+    logger.info("Chatting with an assistant on the router model %s", router)
     ledger, sent = generate_visible_spend(
         lambda: user_assistant_utils.ask_assistant(
             assistant, budget_chat_prompt_biggest()
@@ -552,18 +561,16 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         diagnostics=routing_paths_text,
     )
 
+    # Step 4: the routing endpoints return money rounded to two decimals, so the actual cost is
+    # compared with the ledger within half a cent (plus the usual 0.0001), not at 0.0001.
     def read_paths():
-        rows = analytics_utils.get_routing_paths(
-            **filters, per_page=INSIGHTS_PAGE_SIZE
-        ).data.rows
         return {
             "actual_cost": sum_costs(
-                [row for row in rows if row["router"] == router], "actual_cost_usd"
+                [row for row in routing_path_rows() if row["router"] == router],
+                "actual_cost_usd",
             )
         }
 
-    # Step 4: the routing endpoints return money rounded to two decimals, so the actual cost is
-    # compared with the ledger within half a cent (plus the usual 0.0001), not at 0.0001.
     assert_figures_close_to(
         wait_for_values_close_to(
             read_paths,
@@ -578,16 +585,19 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         diagnostics=routing_paths_text,
     )
 
-    # Step 5: the request counts of the four routing endpoints equal the messages sent.
-    paths = analytics_utils.get_routing_paths(
-        **filters, per_page=INSIGHTS_PAGE_SIZE
-    ).data.rows
+    # Step 5: Routing Paths counts the messages on the router -> routed model paths.
     assert_that(
-        sum(row["request_count"] for row in paths if row["router"] == router),
+        sum(
+            row["request_count"]
+            for row in routing_path_rows()
+            if row["router"] == router
+        ),
         equal_to(sent),
         f"Routing Paths must count the {sent} messages sent on the router -> routed model "
         "paths",
     )
+
+    # Step 6: Routing Summary.
     summary = {
         metric.id: metric.value
         for metric in analytics_utils.get_routing_summary(**filters).data.metrics
@@ -597,6 +607,8 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         equal_to(sent),
         f"Routing Summary must count the {sent} messages sent",
     )
+
+    # Step 7: Routers (the requested model distribution).
     routers = {
         row["requested_model"]: row["request_count"]
         for row in analytics_utils.get_routing_requested_model_distribution(
@@ -608,6 +620,8 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         has_entry(router, equal_to(sent)),
         f"Routers must list the router model with the {sent} messages sent",
     )
+
+    # Step 8: Routing Activity, the requests of all buckets of the window.
     activity = analytics_utils.get_routing_activity(**filters).data.rows
     assert_that(
         sum(

@@ -226,7 +226,8 @@ def test_removed_member_spend_moves_to_the_personal_row_and_the_project_row_is_k
     #    ledger must not have grown.
     # 5. API: the project row keeps its value, the personal row shows the new spend, and the
     #    user rows add both.
-    # Variant: platform = a platform-model assistant, platform budget; premium = the premium model, premium budget.
+    # Variant: platform = a platform-model assistant, platform budget; premium = the premium
+    #          model, premium budget.
 
     # Step 1: the project (the fixture deletes it).
     email, _ = keycloak_user_2
@@ -339,11 +340,9 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     sleep(BUDGET_CACHE_DELAY)
     projects = [first_project, second_project, email]
 
-    def read_projects():
-        return analytics_utils.get_project_costs(projects, user2_id)
-
-    def project_diagnostics():
-        return table_diagnostics(
+    def assert_project_rows(expected, message):
+        """Wait until Total Spent by Project shows ``expected``; a failure prints the rows."""
+        diagnostics = table_diagnostics(
             {
                 "Total Spent by Project": lambda: analytics_utils.get_project_cost_rows(
                     projects, user2_id
@@ -353,6 +352,16 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
                 ),
             },
             summary=lambda: analytics_utils.get_money_cards(user2_id),
+        )
+        assert_figures_close_to(
+            wait_for_values_close_to(
+                lambda: analytics_utils.get_project_costs(projects, user2_id),
+                expected,
+                timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
+            ),
+            expected,
+            message,
+            diagnostics=diagnostics,
         )
 
     def send_generation():
@@ -370,15 +379,9 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
         ),
         "One skill refinement on the initial default project",
     )
-    after_first_spend = {first_project: first_ledger, second_project: 0.0, email: 0.0}
-    diagnostics = project_diagnostics()
-    assert_figures_close_to(
-        wait_for_values_close_to(
-            read_projects, after_first_spend, timeout=INSIGHTS_TABLES_WAIT_TIMEOUT
-        ),
-        after_first_spend,
+    assert_project_rows(
+        {first_project: first_ledger, second_project: 0.0, email: 0.0},
         "Only the initial default project must show the spend",
-        diagnostics=diagnostics,
     )
 
     # Step 3: the default changes, the old total freezes.
@@ -392,19 +395,9 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
         ),
         "One skill refinement on the new default project",
     )
-    after_change = {
-        first_project: first_ledger,
-        second_project: second_ledger,
-        email: 0.0,
-    }
-    diagnostics = project_diagnostics()
-    assert_figures_close_to(
-        wait_for_values_close_to(
-            read_projects, after_change, timeout=INSIGHTS_TABLES_WAIT_TIMEOUT
-        ),
-        after_change,
+    assert_project_rows(
+        {first_project: first_ledger, second_project: second_ledger, email: 0.0},
         "The first project must keep its total and the new default show only the later spend",
-        diagnostics=diagnostics,
     )
 
     # Step 4: the default membership is removed, the spend turns personal.
@@ -418,19 +411,13 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
         ),
         "One skill refinement after the removal",
     )
-    after_removal = {
-        first_project: first_ledger,
-        second_project: second_ledger,
-        email: personal_ledger,
-    }
-    diagnostics = project_diagnostics()
-    assert_figures_close_to(
-        wait_for_values_close_to(
-            read_projects, after_removal, timeout=INSIGHTS_TABLES_WAIT_TIMEOUT
-        ),
-        after_removal,
+    assert_project_rows(
+        {
+            first_project: first_ledger,
+            second_project: second_ledger,
+            email: personal_ledger,
+        },
         "Both projects must stay frozen and the personal row show the spend after the removal",
-        diagnostics=diagnostics,
     )
 
 
@@ -554,11 +541,14 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
     # 1. Two projects with budgets (project 1: platform; project 2: all three) and the user's
     #    own global LiteLLM key as an integration; baseline of the money figures.
     # 2. User 2 chats once in each context: project 1, project 2 and the personal project.
-    # 3. The user's own key spent >= 0.005, the project keys are at 0 and the ledger is 0
-    #    (the ledger does not track the user's own key).
-    # 4. API: wait for the three chats in Assistants Chats (advisory, not a gate).
-    # 5. API: each Total Spent by Project row (both projects and the personal one) is above
-    #    its baseline; a failure prints the deltas, the key spend and the raw rows.
+    # 3. The user's own key spent >= 0.005.
+    # 4. The project keys are at 0 and the ledger is 0 (the ledger does not track the user's
+    #    own key).
+    # 5. API: wait for the three chats in Assistants Chats (advisory, not a gate).
+    # 6. API: wait until each Total Spent by Project row (both projects and the personal one)
+    #    is above its baseline.
+    # 7. No row is left at its baseline; a failure prints the deltas, the key spend and the
+    #    raw rows.
 
     # Step 1: the projects, the global key integration (the fixtures delete them), baseline.
     user2_email, _ = keycloak_user_2
@@ -596,7 +586,7 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
         user2_assistants(user2_email), budget_chat_prompt_bigger()
     )
 
-    # Step 3: the user's own key paid, the project keys and the ledger stayed at 0.
+    # Step 3: the user's own key paid for the three chats.
     key_info = lite_llm_budget_utils.wait_for_key_spending(user2_litellm_key)
     assert_that(key_info, not_none(), "No spend on the user's own LiteLLM key")
     key_spend = wait_for_settled_spend(
@@ -608,6 +598,8 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
         "The user's own key must have paid for the three chats, and enough of it that the "
         "analytics figures below are not rounding noise",
     )
+
+    # Step 4: the project keys and the ledger stayed at 0.
     assert_that(
         lite_llm_budget_utils.get_spends(
             {
@@ -629,12 +621,25 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
         "The project budget keys must stay unused while the global key pays: the ledger "
         "does not track the user's own key",
     )
+    project1_ledger = admin_project_utils.get_project_budget_spending(
+        project1_name, "platform"
+    )
+    project2_ledger = sum(
+        admin_project_utils.get_project_budget_spending(project2_name, category)
+        for category in ("platform", "cli", "premium_models")
+    )
+    personal_ledger = admin_project_utils.get_member_budget_spending(
+        DEFAULT_PLATFORM_BUDGET_ID, "platform", user2_id
+    )
+    ledger_total = project1_ledger + project2_ledger + personal_ledger
+    assert_that(
+        ledger_total, equal_to(0.0), "The ledger must not track the user's own key"
+    )
 
-    # Step 4: the tables list their rows from metric documents, which can arrive after the ledger, so
-    # the three-chats guard is only an explanation of a failure, not a gate: it is waited for,
-    # but when it does not reach 3 the test goes on to the final comparison, and if that fails
-    # the message reports the guard's last figure and the Assistants Chats rows.
-    chats = {"chats": 3.0}
+    # Step 5: wait for the three chats in Assistants Chats. The tables list their rows from
+    # metric documents, which can arrive after the ledger, so this is not a gate: when it does
+    # not reach 3 the test goes on, and a failure of Step 7 reports what the guard saw.
+    expected_chats = {"chats": 3.0}
     chats_diagnostics = table_diagnostics(
         {
             "Assistants Chats": lambda: analytics_utils.get_assistants_chats(
@@ -654,34 +659,14 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
                 )
             )
         },
-        chats,
+        expected_chats,
         tolerance=0,
         timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
     )
 
-    # Step 3 (continued): the ledger of the three contexts is 0.
-    project1_ledger = admin_project_utils.get_project_budget_spending(
-        project1_name, "platform"
-    )
-    project2_ledger = sum(
-        admin_project_utils.get_project_budget_spending(project2_name, category)
-        for category in ("platform", "cli", "premium_models")
-    )
-    personal_ledger = admin_project_utils.get_member_budget_spending(
-        DEFAULT_PLATFORM_BUDGET_ID, "platform", user2_id
-    )
-    ledger_total = project1_ledger + project2_ledger + personal_ledger
-    assert_that(
-        ledger_total, equal_to(0.0), "The ledger must not track the user's own key"
-    )
-
-    # Step 5: expected: the user's own LiteLLM key pays, so the ledger stays at 0, but the analytics
-    # attribute each chat's spend to the project it was generated under (both projects and the
-    # personal one). How the three figures relate to the key spend is not verified, so the
-    # deltas and the key spend are only reported in the message.
-    def read_project_costs():
-        return analytics_utils.get_project_costs(projects, user2_id)
-
+    # Step 6: wait until every Total Spent by Project row (both projects and the personal one)
+    # is above its baseline. The ledger stays at 0 because the user's own key pays, but the
+    # analytics attribute each chat's spend to the project it was generated under.
     def increased(costs):
         return all(
             costs[project] > baseline[project] + INSIGHTS_MONEY_TOLERANCE
@@ -703,35 +688,41 @@ def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projec
         summary=lambda: analytics_utils.get_money_cards(user2_id),
     )
     after = poll_until(
-        read_project_costs,
+        lambda: analytics_utils.get_project_costs(projects, user2_id),
         increased,
         timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
         interval=INSIGHTS_POLL_INTERVAL,
     )
-    deltas = {project: after[project] - baseline[project] for project in projects}
-    # The message, and the API reads of its diagnostics, are built only for the first project
-    # whose row did not increase; a passing test reads nothing more.
+
+    # Step 7: no row is left at its baseline. How the three figures relate to the key spend is
+    # not verified, so the deltas and the key spend are only reported in the failure message.
     not_increased = [
         project
         for project in projects
         if not after[project] > baseline[project] + INSIGHTS_MONEY_TOLERANCE
     ]
+
+    def failure_message(project):
+        deltas = {name: after[name] - baseline[name] for name in projects}
+        message = (
+            f"Total Spent by Project of {project} should have increased over the "
+            f"baseline {baseline[project]}: it is {after[project]}. Deltas {deltas}, the "
+            f"user's own key spent {key_spend}, the ledger holds {ledger_total}. "
+            f"The three-chats guard read {chats_seen['chats']} of 3.0 chats in the "
+            "Assistants Chats table"
+        )
+        if chats_seen["chats"] != expected_chats["chats"]:
+            message += (
+                " (the tables had not taken in all the chats, which may explain it)"
+            )
+        return with_diagnostics(
+            message, lambda: chats_diagnostics() + "\n" + spend_diagnostics()
+        )
+
     if not_increased:
         project = not_increased[0]
         assert_that(
             after[project],
             greater_than(baseline[project] + INSIGHTS_MONEY_TOLERANCE),
-            with_diagnostics(
-                f"Total Spent by Project of {project} should have increased over the "
-                f"baseline {baseline[project]}: it is {after[project]}. Deltas {deltas}, the "
-                f"user's own key spent {key_spend}, the ledger holds {ledger_total}. "
-                f"The three-chats guard read {chats_seen['chats']} of 3.0 chats in the "
-                "Assistants Chats table"
-                + (
-                    ""
-                    if chats_seen["chats"] == chats["chats"]
-                    else " (the tables had not taken in all the chats, which may explain it)"
-                ),
-                lambda: chats_diagnostics() + "\n" + spend_diagnostics(),
-            ),
+            failure_message(project),
         )

@@ -20,6 +20,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from codemie_sdk.models.analytics import (
     AnalyticsDetailResponse,
@@ -144,6 +145,27 @@ def wait_for_values_close_to(
         )
 
     return poll_until(read, matches, timeout=timeout, interval=interval)
+
+
+def wait_until_stable(
+    read: Callable[[], Any],
+    is_filled: Callable[[Any], bool],
+    timeout: float = INSIGHTS_WAIT_TIMEOUT,
+    interval: float = INSIGHTS_POLL_INTERVAL,
+) -> Any:
+    """Poll ``read()`` until its value ``is_filled`` and two reads in a row are equal.
+
+    Returns the last read whether or not it settled, so the caller's assertion shows what
+    the analytics held.
+    """
+    deadline = time.monotonic() + timeout
+    previous = None
+    value = read()
+    while time.monotonic() < deadline and (value != previous or not is_filled(value)):
+        previous = value
+        time.sleep(interval)
+        value = read()
+    return value
 
 
 def assert_insights_figure(

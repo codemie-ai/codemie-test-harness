@@ -25,7 +25,6 @@ Covers:
             (one setup: the API values first, then the same figures on the page)
 """
 
-import time
 from time import sleep
 
 import pytest
@@ -69,6 +68,7 @@ from codemie_test_harness.tests.utils.analytics_utils import (
     table_diagnostics,
     sum_costs,
     wait_for_values_close_to,
+    wait_until_stable,
 )
 from codemie_test_harness.tests.utils.budget_usage_utils import (
     run_workflow,
@@ -113,8 +113,11 @@ def test_insights_page_renders_the_spend_of_a_user(
     # 3. User 2 sends one CLI proxy request naming the charged project; wait until its CLI
     #    ledger >= 0.005.
     # 4. API: wait until the money cards equal the two ledgers, read tokens and request counts.
-    # 5. API: compare the cards, project rows, user rows and Requests by Model with the ledgers.
-    # 6. UI: open Insights for user 2 and compare the cards, the tables and the donut legends.
+    # 5. API: the money cards equal the ledgers.
+    # 6. API: Total Spent by Project, Total Spent by User and Platform Spent by User equal the
+    #    ledgers; the uncharged project shows nothing.
+    # 7. API: Requests by Model counts the chat and the CLI request.
+    # 8. UI: open Insights for user 2 and compare the cards, the tables and the donut legends.
     # Variant: project_budget = the asset project has the budget and is charged;
     #          default_project = the asset project has none, the default project is charged.
     email, _ = keycloak_user_2
@@ -166,17 +169,13 @@ def test_insights_page_renders_the_spend_of_a_user(
         model, 0
     )
 
-    # Step 5: the analytics API first: each figure is compared with the ledger at 0.0001 and
-    # a failure names the figure and its source, so the first one that disagrees is reported.
-    user = user2_id
+    # Step 5: the money cards, each compared with the ledger at 0.0001; a failure names the
+    # figure and its source, so the first one that disagrees is reported.
     total_ledger = platform_ledger + cli_ledger
     total = Money(total_ledger, TOTAL_COST_COLUMN)
 
     def summary_card(card):
-        return lambda: analytics_utils.get_summary_values(user)[card]
-
-    def project_cost(project):
-        return lambda: analytics_utils.get_project_costs([project], user)[project]
+        return lambda: analytics_utils.get_summary_values(user2_id)[card]
 
     assert_insights_figure(
         f"Summary Metrics '{MONEY_CARD_TOTAL}'",
@@ -193,6 +192,12 @@ def test_insights_page_renders_the_spend_of_a_user(
         summary_card(MONEY_CARD_CLI),
         cli_ledger,
     )
+
+    # Step 6: the tables of money. Weekly Money Spent is not checked: its fixed 3-hour UTC
+    # buckets cannot isolate a test's own spend.
+    def project_cost(project):
+        return lambda: analytics_utils.get_project_costs([project], user2_id)[project]
+
     assert_insights_figure(
         f"Total Spent by Project, charged project {charged_project}",
         project_cost(charged_project),
@@ -205,32 +210,31 @@ def test_insights_page_renders_the_spend_of_a_user(
     )
     assert_insights_figure(
         "Total Spent by User (users-spending)",
-        lambda: sum_costs(analytics_utils.get_users_spending_rows(user)),
+        lambda: sum_costs(analytics_utils.get_users_spending_rows(user2_id)),
         total_ledger,
     )
     assert_insights_figure(
         "Platform Spent by User (spending/by-users/platform)",
-        lambda: sum_costs(analytics_utils.get_platform_spending_rows(user)),
+        lambda: sum_costs(analytics_utils.get_platform_spending_rows(user2_id)),
         platform_ledger,
     )
+
+    # Step 7: the request counts; Requests by Model counts both the chat and the CLI request.
     assert_insights_figure(
         f"CLI Requests by Model, model {model} (cli-llms)",
-        lambda: analytics_utils.get_model_requests(user, cli=True).get(model, 0),
+        lambda: analytics_utils.get_model_requests(user2_id, cli=True).get(model, 0),
         1,
         tolerance=0,
     )
-    # Requests by Model counts both the chat and the CLI proxy request.
     assert_insights_figure(
         f"Requests by Model, model {model} (llms-usage): one chat and one CLI request",
-        lambda: analytics_utils.get_model_requests(user).get(model, 0),
+        lambda: analytics_utils.get_model_requests(user2_id).get(model, 0),
         2,
         tolerance=0,
     )
 
-    # Step 6: the page.
+    # Step 8: the page shows the same figures.
     insights_tab.open_for_users([user2_id])
-
-    # Weekly Money Spent is not checked: its fixed 3-hour UTC buckets cannot isolate a test's own spend.
     insights_tab.should_show_summary_metrics(
         summary_metric_expectations(platform_ledger, cli_ledger, tokens)
     )
@@ -279,9 +283,10 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     # 3. User 1 chats once with the long prompt; wait until the personal platform ledger >= 0.005.
     # 4. User 1 runs a workflow once.
     # 5. User 2 triggers a webhook of the assistant once.
-    # 6. API: wait until the activity tables are stable, then compare them with the expected
-    #    figures (lower bounds for the workflow and webhook counts, see the comments).
-    # 7. UI: open Insights for both users and compare the rows with the API's.
+    # 6. API: read the activity tables until they are all filled and two reads agree.
+    # 7. API: compare the figures of what the two users did with the expected ones (lower
+    #    bounds for the workflow and webhook counts, see the comments).
+    # 8. UI: open Insights for both users and compare the rows with the API's.
     user_ids = f"{user1_id},{user2_id}"
     runs = 1
     triggers = 1
@@ -310,9 +315,9 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     # Step 5: one webhook trigger (the fixture deletes the webhook).
     user2_trigger["webhook"](project_name, assistant)
 
-    # Step 6a: read every activity table until they are all filled and two reads agree, so
-    # the page, opened afterwards, is compared with what the analytics will keep showing.
-    def read_tables():
+    # Step 6: read every activity table until they are all filled and two reads agree, so the
+    # page, opened afterwards, is compared with what the analytics will keep showing.
+    def read_activity_tables():
         tables = {}
         for table in ACTIVITY_TABLES:
             response = getattr(analytics_utils, table.api_method)(
@@ -329,17 +334,14 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
             ]
         return tables
 
-    deadline = time.monotonic() + INSIGHTS_TABLES_WAIT_TIMEOUT
-    previous = None
-    activity_tables = read_tables()
-    while time.monotonic() < deadline and (
-        activity_tables != previous or not all(activity_tables.values())
-    ):
-        previous = activity_tables
-        time.sleep(INSIGHTS_POLL_INTERVAL)
-        activity_tables = read_tables()
+    activity_tables = wait_until_stable(
+        read_activity_tables,
+        lambda tables: all(tables.values()),
+        timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
+        interval=INSIGHTS_POLL_INTERVAL,
+    )
 
-    # Step 6b: the analytics API first: the figures of what the two users did, the cost of
+    # Step 7: the analytics API first: the figures of what the two users did, the cost of
     # the assistant equal to the ledger.
     expected = {
         "assistant_chats": 1.0,  # one conversation
@@ -377,6 +379,6 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
         diagnostics=diagnostics,
     )
 
-    # Step 7: the page shows the same rows.
+    # Step 8: the page shows the same rows.
     insights_tab.open_for_users([user1_id, user2_id])
     insights_tab.should_list_tables(activity_tables)
