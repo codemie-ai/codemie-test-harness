@@ -18,9 +18,10 @@ Personal or Unknown, what a Personal session exposes, and the classification hea
 A session is read back through the sessions list: an admin lists the shared (work-project)
 sessions, `projects=<name>` proves the stored project; only the owner lists their own Personal
 sessions. The corporate organization list is shared stand configuration, so the tests that
-depend on it or change it share `xdist_group("cli_corporate_list")` and run on one worker; the
-run sets it once (`classification_run`) and puts it back at the end, and a test that changes it
-puts the run's list back.
+depend on it or change it, or that read the classification policy version (the version follows
+the corporate list), share `xdist_group("cli_corporate_list")` and run on one worker; the run
+sets it once (`classification_run`) and puts it back at the end, and a test that changes it puts
+the run's list back.
 
 The module's sessions are sent together when it starts (`classification_sessions`), so the wait
 for the rollup is paid once. The Personal-session absence check (TC-003) is in
@@ -385,6 +386,7 @@ def test_later_personal_classification_of_a_shared_bound_session_is_rejected(
 
 # @case classify-cli-sessions-by-subscription_TC_022
 @pytest.mark.cli_analytics
+@pytest.mark.xdist_group(name="cli_corporate_list")
 @pytest.mark.api
 def test_stale_policy_version_with_a_differing_type_is_409(classification_world):
     """A client that states a classification and an out-of-date policy version, and whose
