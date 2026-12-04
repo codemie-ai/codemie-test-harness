@@ -19,6 +19,10 @@ audit run and lists only published assistants. A row's ``creator`` is the latest
 display name (the Review queue's ``submitted_by``), else the author's display name; it is
 never the generic "System".
 
+The review detail of an assistant (``GET .../entities/assistants/{id}``) carries the Similarity
+check of the same audit: ``similarity_verdict`` follows the score of the top match against the
+effective ``marketplaceSimilarity`` thresholds, read per request.
+
 One module-scoped fixture publishes the assistants and runs one audit after them, so the
 audit (minutes long, one active per deployment) is paid once for the module. The tests pin to
 one xdist worker for the same reason (``--dist=loadgroup``, see strategy.md).
@@ -27,26 +31,55 @@ one xdist worker for the same reason (``--dist=loadgroup``, see strategy.md).
 from dataclasses import dataclass
 
 import pytest
+from codemie_sdk.models.assistant import (
+    Context,
+    ContextType,
+    ToolDetails,
+    ToolKitDetails,
+)
 from codemie_sdk.models.marketplace_management import (
     MarketplaceAuditRunStatus,
     MarketplaceCleanupBucket,
 )
-from hamcrest import assert_that, equal_to, has_item, has_length, is_not
+from hamcrest import (
+    assert_that,
+    equal_to,
+    greater_than,
+    has_item,
+    has_length,
+    is_,
+    is_not,
+    less_than,
+    not_none,
+)
 
 from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
     build_marketplace_submission,
 )
+from codemie_test_harness.tests.enums.tools import AgentWorkspaceTool, Toolkit
 from codemie_test_harness.tests.test_data.marketplace_cleanup_test_data import (
     CLEANUP_ITEM_KEYS,
     CLEANUP_RESPONSE_KEYS,
+    SIMILARITY_COMPONENT_ID,
+    SIMILARITY_FIELDS,
+    SIMILARITY_THRESHOLD_ROWS,
     SYSTEM_CREATOR,
+    VERDICT_FAILED,
+    SimilarityThresholdRow,
+    threshold_text,
 )
+from codemie_test_harness.tests.test_data.file_test_data import file_test_data
+from codemie_test_harness.tests.utils.base_utils import get_random_name, poll_until
+from codemie_test_harness.tests.utils.constants import FILES_PATH
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
+from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.marketplace_management_utils import (
     CLEANUP_PAGE_SIZE,
     delete_submitter_assistant,
     poll_marketplace_listing,
 )
+
+logger = setup_logger(__name__)
 
 pytestmark = pytest.mark.skipif(
     EnvironmentResolver.is_production(),
@@ -65,6 +98,16 @@ class CleanupAudit:
     queue_submitted_by: str
     admin_published_id: str
     admin_name: str | None
+    similar_pair_ids: list[str]
+
+
+@dataclass
+class SimilarityMatch:
+    """An audited assistant with a similar match, and the raw score the audit stored for it."""
+
+    assistant_id: str
+    assistant_name: str
+    score: float
 
 
 @pytest.fixture(scope="module")
@@ -72,11 +115,18 @@ def cleanup_audit(
     client,
     default_llm,
     assistant_utils,
+    datasource_utils,
+    skill_utils,
+    default_embedding_llm,
     marketplace_submitter,
     marketplace_management_utils,
     marketplace_core_gates,
 ):
-    """Two published assistants, then one audit run that started after both were published.
+    """Published assistants, then one audit run that started after all of them were published.
+
+    Besides the two below, the admin publishes a similar pair (same toolkit, datasource,
+    skill and categories, different names) for the Similarity check; see
+    ``_publish_similar_pair``.
 
     The submitter's assistant is read in the Review queue, then approved by the admin (it
     has a submission record). The admin publishes the other one directly, which skips the
@@ -87,6 +137,9 @@ def cleanup_audit(
     )
     admin_submission = build_marketplace_submission(marketplace_core_gates)
     admin_assistant = None
+    similar_pair = []
+    shared_datasource = None
+    shared_skill = None
     try:
         marketplace_submitter.submit_for_review(submitted)
         queued = [
@@ -135,6 +188,31 @@ def cleanup_audit(
             "the admin-published assistant did not appear in the marketplace listing in time",
         )
 
+        shared_datasource = datasource_utils.create_file_datasource(
+            name=get_random_name(),
+            description="[Autotest] shared by the similar marketplace assistants",
+            files=[str(FILES_PATH / file_test_data[2][0])],
+            embeddings_model=default_embedding_llm.base_name,
+        )
+        shared_skill = skill_utils.create_skill()
+        _publish_similar_pair(
+            similar_pair,
+            assistant_utils,
+            skill_utils,
+            default_llm,
+            marketplace_core_gates,
+            shared_datasource,
+            shared_skill,
+        )
+        listed_pair = poll_marketplace_listing(
+            assistant_utils, similar_pair[-1].id, listed=True
+        )
+        assert_that(
+            listed_pair,
+            has_item(similar_pair[-1].id),
+            "the similar assistants did not appear in the marketplace listing in time",
+        )
+
         audit = marketplace_management_utils.run_audit()
         assert_that(
             audit.is_running, equal_to(False), "the audit run must have finished"
@@ -161,6 +239,7 @@ def cleanup_audit(
             queue_submitted_by=queued[0].submitted_by,
             admin_published_id=admin_assistant.id,
             admin_name=client.users.about_me().name,
+            similar_pair_ids=[assistant.id for assistant in similar_pair],
         )
     finally:
         delete_submitter_assistant(marketplace_submitter, client, submitted.id)
@@ -168,6 +247,55 @@ def cleanup_audit(
             delete_submitter_assistant(
                 marketplace_submitter, client, admin_assistant.id
             )
+        for assistant in similar_pair:
+            delete_submitter_assistant(marketplace_submitter, client, assistant.id)
+        if shared_skill:
+            try:
+                skill_utils.delete_skill(shared_skill)
+            except Exception as e:
+                logger.error(f"Failed to delete skill {shared_skill.id}: {e}")
+        if shared_datasource:
+            datasource_utils.safe_delete_datasource(shared_datasource)
+
+
+def _publish_similar_pair(
+    pair: list,
+    assistant_utils,
+    skill_utils,
+    default_llm,
+    gates,
+    datasource,
+    skill,
+) -> None:
+    """Publish two assistants the audit scores as similar, appending each to ``pair`` as it exists.
+
+    They share toolkit, datasource, skill and categories; only the names differ, so the
+    structural score of the pair is at or above the report threshold and still below 1. The
+    audit scores a pair from name, tools, MCP servers, skills, datasources and categories;
+    description and system prompt do not count, so each assistant gets its own.
+    """
+    toolkits = [
+        ToolKitDetails(
+            toolkit=Toolkit.AGENT_WORKSPACE,
+            tools=[ToolDetails(name=AgentWorkspaceTool.LIST_WORKSPACE_FILES)],
+        )
+    ]
+    context = [Context(name=datasource.name, context_type=ContextType.KNOWLEDGE_BASE)]
+    for _ in range(2):
+        base = build_marketplace_submission(gates)
+        created = assistant_utils.create_assistant(
+            llm_model_type=default_llm.base_name,
+            assistant_name=base.name,
+            description=base.description,
+            system_prompt=base.system_prompt,
+            toolkits=toolkits,
+            context=context,
+        )
+        pair.append(created)
+        skill_utils.attach_skill_to_assistant(created.id, skill.id)
+        assistant_utils.publish_assistant_to_marketplace(
+            created.id, categories=base.categories, ignore_recommendations=True
+        )
 
 
 def _row_of(rows: list, assistant_id: str):
@@ -301,3 +429,128 @@ def test_cleanup_q_filter_narrows_to_published_assistant(
         "the q filter must narrow the Cleanup list to the published assistant",
     )
     assert_that(response.total, equal_to(1), "total must count the filtered set")
+
+
+@pytest.fixture(scope="module")
+def similarity_setting(customer_config_utils):
+    """The ``marketplaceSimilarity`` setting as it stands before any test changes it.
+
+    Yields the four fields of its effective value. Teardown puts the setting back: an override
+    that existed is saved again with its old value, one that did not is removed.
+    """
+    declaration = customer_config_utils.get_declaration(SIMILARITY_COMPONENT_ID)
+    overridden = bool(declaration["overridden"])
+    value = declaration["value"]
+    assert_that(
+        set(SIMILARITY_FIELDS) <= set(value),
+        equal_to(True),
+        f"the effective {SIMILARITY_COMPONENT_ID} value must carry {SIMILARITY_FIELDS}, got {sorted(value)}",
+    )
+    effective = {name: value[name] for name in SIMILARITY_FIELDS}
+    try:
+        yield effective
+    finally:
+        if overridden:
+            customer_config_utils.save_setting(SIMILARITY_COMPONENT_ID, effective)
+        else:
+            customer_config_utils.reset_setting(SIMILARITY_COMPONENT_ID)
+
+
+@pytest.fixture(scope="module")
+def similarity_match(cleanup_audit, marketplace_management_utils):
+    """An assistant of the similar pair that the audit gave a top match, with the raw score stored.
+
+    The score is the ``top_similar.combined`` of its Cleanup row. The audit stored it, so no
+    threshold change moves it.
+    """
+    matches = []
+    for assistant_id in cleanup_audit.similar_pair_ids:
+        name = marketplace_management_utils.get_detail(assistant_id).name
+        rows = marketplace_management_utils.get_cleanup(
+            bucket=MarketplaceCleanupBucket.ALL, q=name
+        ).items
+        row = _row_of(rows, assistant_id)
+        if row.top_similar is not None:
+            matches.append(
+                SimilarityMatch(assistant_id, name, row.top_similar.combined)
+            )
+    assert_that(
+        matches,
+        is_not(has_length(0)),
+        "the audit must report a top match for at least one assistant of the similar pair "
+        "(shared toolkit, datasource, skill and categories); a pair below the report threshold "
+        "is dropped",
+    )
+    match = matches[0]
+    assert_that(
+        match.score,
+        greater_than(0.0),
+        "the stored score of the top match must be a positive number",
+    )
+    assert_that(
+        match.score,
+        less_than(1.0),
+        f"the pair scored {match.score!r}: it must score below 1 so that a threshold can sit "
+        "just above the score; the two assistants must differ in name",
+    )
+    return match
+
+
+# @case marketplace-cleanup-queue-shows-similarity_TC_001
+@pytest.mark.xdist_group(name="marketplace_cleanup_audit")
+@pytest.mark.marketplace
+@pytest.mark.assistant
+@pytest.mark.parametrize(
+    "row",
+    list(SIMILARITY_THRESHOLD_ROWS.values()),
+    ids=list(SIMILARITY_THRESHOLD_ROWS),
+)
+@pytest.mark.api
+def test_similarity_verdict_follows_score_against_effective_thresholds(
+    row: SimilarityThresholdRow,
+    similarity_match,
+    similarity_setting,
+    customer_config_utils,
+    marketplace_management_utils,
+):
+    score = similarity_match.score
+    critical, optional = row.critical(score), row.optional(score)
+    customer_config_utils.save_setting(
+        SIMILARITY_COMPONENT_ID,
+        {
+            **similarity_setting,
+            "criticalThreshold": threshold_text(critical),
+            "optionalThreshold": threshold_text(optional),
+        },
+    )
+
+    detail = poll_until(
+        lambda: marketplace_management_utils.get_detail(similarity_match.assistant_id),
+        lambda read: read.similarity_verdict == row.verdict,
+        timeout=30,
+        interval=2,
+    )
+
+    assert_that(
+        detail.similarity_verdict,
+        equal_to(row.verdict),
+        f"the verdict for score {score!r} with critical {critical!r} and optional "
+        f"{optional!r} must follow the effective thresholds",
+    )
+    assert_that(
+        detail.similarity_failed,
+        is_(row.verdict == VERDICT_FAILED),
+        "similarity_failed must be true exactly when the verdict is failed",
+    )
+    stored = _row_of(
+        marketplace_management_utils.get_cleanup(
+            bucket=MarketplaceCleanupBucket.ALL, q=similarity_match.assistant_name
+        ).items,
+        similarity_match.assistant_id,
+    ).top_similar
+    assert_that(stored, not_none(), "the Cleanup row must still carry its top match")
+    assert_that(
+        stored.combined,
+        equal_to(score),
+        "changing the thresholds must not change the stored score",
+    )
