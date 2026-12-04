@@ -174,15 +174,14 @@ def budget_creator(keycloak_utils, user_utils):
 
 
 @pytest.fixture(scope="function")
-def budget_for_creator_state(
-    request, budget_creator, admin_budget_utils, manual_budgets
-):
+def budget_for_creator_state(request, budget_creator, admin_budget_utils):
     """Indirect-parametrized: ``(budget_id, expected created_by_name)`` for one creator state.
 
     ``request.param`` is one of ``"named"``, ``"system"``, ``"unresolved"``.
     ``orphaned_creator_budget`` (tests/conftest.py) is requested lazily, only for the
-    ``"unresolved"`` state, so the other two states don't pay for provisioning and
-    deleting an extra user. There is no "unnamed" (username-fallback) state here: see
+    ``"unresolved"`` state, and ``manual_budgets`` (which provisions a maintainer user) only
+    for ``"named"``, so the other states don't pay for provisioning and deleting an extra
+    user. There is no "unnamed" (username-fallback) state here: see
     ``budget_creator``'s docstring for why that state cannot be produced live on this
     stand.
     """
@@ -191,7 +190,7 @@ def budget_for_creator_state(
         user_client, display_name = budget_creator(get_random_name())
         budget_id = f"autotest-cs-{secrets.token_hex(4)}"
         AdminBudgetUtils(user_client).create_budget(budget_id, "platform")
-        manual_budgets.track(budget_id)
+        request.getfixturevalue("manual_budgets").track(budget_id)
         return budget_id, display_name
     if state == "system":
         return admin_budget_utils.find_preconfigured_budget()["budget_id"], None
@@ -255,6 +254,20 @@ def user_id(user_client):
     return user_client.users.about_me().user_id
 
 
+def _release_budget(
+    admin_budget_utils, lite_llm_budget_utils, user_id, category, budget_id
+):
+    """Unassign the user, delete the budget in CodeMie and LiteLLM, then sync.
+
+    Every step runs even when an earlier one raises; the failure is raised at the end.
+    """
+    with ExitStack() as steps:
+        steps.callback(admin_budget_utils.sync_budgets)
+        steps.callback(lite_llm_budget_utils.delete_budget, budget_id)
+        steps.callback(admin_budget_utils.delete_budget_quietly, budget_id)
+        steps.callback(admin_budget_utils.unassign_user_budget, user_id, category)
+
+
 @pytest.fixture(scope="function")
 def assigned_platform_budget(
     admin_budget_utils,
@@ -276,10 +289,9 @@ def assigned_platform_budget(
     admin_budget_utils.create_budget(budget_id, "platform")
     admin_budget_utils.assign_user_budget(user_id, "platform", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "platform")
-    admin_budget_utils.delete_budget_quietly(budget_id)
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "platform", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
@@ -306,10 +318,9 @@ def assigned_cli_budget(
     admin_budget_utils.create_budget(budget_id, "cli")
     admin_budget_utils.assign_user_budget(user_id, "cli", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "cli")
-    admin_budget_utils.delete_budget_quietly(budget_id)
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "cli", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
@@ -330,10 +341,9 @@ def assigned_premium_budget(
     admin_budget_utils.create_budget(budget_id, "premium_models")
     admin_budget_utils.assign_user_budget(user_id, "premium_models", budget_id)
     yield budget_id, initial_spend
-    admin_budget_utils.unassign_user_budget(user_id, "premium_models")
-    admin_budget_utils.delete_budget_quietly(budget_id)
-    lite_llm_budget_utils.delete_budget(budget_id)
-    admin_budget_utils.sync_budgets()
+    _release_budget(
+        admin_budget_utils, lite_llm_budget_utils, user_id, "premium_models", budget_id
+    )
 
 
 @pytest.fixture(scope="function")
