@@ -55,9 +55,8 @@ from codemie_test_harness.tests.utils.credentials_manager import CredentialsMana
 def public_git_datasource(request, isolated_user, default_embedding_llm):
     """TC-001: Create a public Git datasource without integration, as isolated_user.
 
-    isolated_user has no Git integration in its project_a and no global one, so nothing can
-    be attached to the datasource; the shared harness account may hold such integrations
-    from parallel tests.
+    The datasource is created in isolated_user's own project_a, so its listing and cleanup
+    see no datasource another worker creates in the shared project.
 
     Yields:
         tuple[dict, DataSource]: The raw create-response dict and the created
@@ -165,7 +164,10 @@ def test_create_private_git_datasource_without_integration_rejected_422(
 ):
     """POST /v1/application/{name}/index with private URL, no setting_id → HTTP 422.
 
-    Runs as isolated_user, who has no Git integration the backend could fall back to.
+    Without a setting_id the backend only probes the repository for public access; it does
+    not fall back to any integration, so Git integrations other workers create (global ones
+    included) cannot turn the 422 into a success. Runs as isolated_user to create in its own
+    project_a.
     """
     request = CodeDataSourceRequest(
         project_name=isolated_user.project_a,

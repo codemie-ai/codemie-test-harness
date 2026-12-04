@@ -84,11 +84,15 @@ def _require_distinct_owner_and_grantee(client, regular_client):
 
 @pytest.fixture
 def assistant_project_admin_client(platform_user, user_utils):
-    """Client of a plain user who is a project admin of the project the assistants here are made in."""
+    """Client of a plain user who is a project admin of the project the assistants here are made in.
+
+    Logged in after the assignment, because a token carries the project membership it had
+    at login.
+    """
     user_utils.assign_user_to_project(
         platform_user.user_id, PROJECT, is_project_admin=True
     )
-    yield platform_user.client
+    yield get_client(username=platform_user.email, password=platform_user.password)
     try:
         user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
     except Exception:
@@ -203,14 +207,14 @@ def test_shared_assistant_visible_only_to_granted_user(
 @pytest.mark.assistant
 @pytest.mark.api
 def test_shared_only_recipient_cannot_update_assistant(
-    assistant_factory, client, platform_user, user_utils
+    assistant_factory, client, project_member_grantee
 ):
     """@case share-an-assistant-with-selected_TC_004"""
     assistant = assistant_factory.create()
-    grantee_id, member_client = platform_user.user_id, platform_user.client
     # A plain project member (not just a named grant) is required so the request clears
     # project_access_check before the WRITE-ability check this case targets is reached.
-    user_utils.assign_user_to_project(grantee_id, PROJECT)
+    grantee_id = project_member_grantee.user_id
+    member_client = project_member_grantee.client
     client.assistants.share(assistant.id, [grantee_id])
 
     full_assistant = client.assistants.get(assistant.id)

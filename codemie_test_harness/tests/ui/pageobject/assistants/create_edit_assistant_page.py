@@ -54,6 +54,7 @@ class CreateEditAssistantPage(BasePage):
 
     # How long to wait for the one-time 'Guided Tour Available' dialog on the form.
     GUIDED_TOUR_WAIT_MS = 3000
+    SAVE_CLICK_WAIT_MS = 10000
 
     def __init__(self, page):
         """Initialize the Create Assistant page object."""
@@ -1400,10 +1401,19 @@ class CreateEditAssistantPage(BasePage):
         The one-time 'Guided Tour Available' dialog is dismissed first; any other
         PrimeReact dialog mask (``.p-dialog-mask``) that is still open or closing
         would intercept the click, so the method waits until no mask is left.
+
+        The tour can show up after the bounded wait has given up on it; the click then
+        stays blocked by its mask. A blocked click is retried once, after dismissing the
+        tour and waiting for the mask again.
         """
         self.dismiss_guided_tour_if_shown()
         expect(self.dialog_mask).to_have_count(0)
-        self.save_button.click()
+        try:
+            self.save_button.click(timeout=self.SAVE_CLICK_WAIT_MS)
+        except PlaywrightTimeoutError:
+            self.dismiss_guided_tour_if_shown()
+            expect(self.dialog_mask).to_have_count(0)
+            self.save_button.click()
         self.wait_for_page_load()
         return self
 

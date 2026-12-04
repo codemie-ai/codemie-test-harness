@@ -1173,19 +1173,22 @@ def member_override_project(
     """Project with a budget group, a project admin and a developer-only member.
 
     Enables member budget tracking and assigns the regular user as a non-admin
-    member so the budget exposes per-member allocations.
+    member so the budget exposes per-member allocations. member_client logs in after the
+    assignment, because a token carries the project membership it had at login; with an
+    earlier client a denial could be the non-member 403 and prove nothing about members.
 
     Yields:
         tuple: (project_name, budget_id, pa_client, member_id, member_client) where
         ``budget_id`` is the platform category budget of the project's budget group.
     """
     project_name, group_id = project_budget_group
-    email, password = platform_user.email, platform_user.password
-    member_client = get_client(username=email, password=password)
-    member_id = member_client.users.about_me().user_id
+    member_id = platform_user.user_id
     admin_project_utils.enable_member_budget_tracking(project_name)
     admin_project_utils.assign_user_to_project(
         project_name, member_id, is_project_admin=False
+    )
+    member_client = get_client(
+        username=platform_user.email, password=platform_user.password
     )
     group = project_admin_budget_group_utils.get_group(group_id)
     budget_id = AdminProjectBudgetUtils.budget_ids_by_category(group)["platform"]

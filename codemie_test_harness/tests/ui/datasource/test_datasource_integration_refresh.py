@@ -64,5 +64,5 @@ def test_integration_appears_and_disappears_after_refresh(
 
     integration_utils.delete_integration(integration)
 
-    create_page.click_refresh_integrations()
+    create_page.reload_integration_settings()
     create_page.should_not_see_integration_in_dropdown(alias)

@@ -31,6 +31,7 @@ from codemie_sdk.models.integration import IntegrationType
 from codemie_test_harness.tests.utils.analytics_utils import AnalyticsUtils
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.conversation_utils import ConversationUtils
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.logger_util import setup_logger
@@ -71,12 +72,15 @@ class IsolatedUser:
     analytics_utils: AnalyticsUtils
 
 
-def _remove_integrations(user_client: CodeMieClient, projects: list[str]) -> None:
+def _remove_integrations(
+    user_client: CodeMieClient, user_id: str, projects: list[str]
+) -> None:
     """Delete the project integrations of each project, then the user's own integrations.
 
-    delete_project_cascade leaves integrations behind, so they go first. User-scope
-    integrations include the global ones (is_global=True). Runs as the user, who sees
-    everything it created. A failure is logged, so the rest of the teardown still runs.
+    delete_project_cascade leaves integrations behind, so they go first. The user-scope
+    list can also return global integrations (is_global=True) other users own, such as one
+    a test on another xdist worker is using, so only those whose user_id (the owner) is
+    this user's are deleted. A failure is logged, so the rest of the teardown still runs.
     """
     user_project_utils = ProjectUtils(user_client)
     for project in projects:
@@ -93,6 +97,8 @@ def _remove_integrations(user_client: CodeMieClient, projects: list[str]) -> Non
         logger.warning(f"{TEARDOWN}: listing user integrations: {e}")
         return
     for integration in own_integrations:
+        if integration.user_id != user_id:
+            continue
         try:
             integration_utils.delete_integration(integration)
         except Exception as e:
@@ -112,34 +118,37 @@ def isolated_user_session(
     the role is active on every backend replica. It creates its two projects itself, so it
     is their creator and a member of both.
 
-    Teardown order: the project integrations of each project, the user's own user-scope and
-    global integrations, each project with everything scoped to it (as the harness admin,
-    admin_project_utils), and last the user.
+    Teardown order: the project integrations of each project, the user-scope and global
+    integrations this user owns, each project with everything scoped to it (as the harness
+    admin, admin_project_utils), and last the user. Tests get a client logged in after the
+    projects exist, so its token carries both memberships.
     """
     with new_logged_in_user(user_lifecycle, user_email("isolated"), admin=True) as user:
         admin_user_utils.update_admin_user(user.user_id, is_admin=True)
         UserUtils(user.client).wait_until_user_management_effective()
         user_project_utils = ProjectUtils(user.client)
         projects: list[str] = []
+        user_client = user.client
         try:
             for _ in range(PROJECT_COUNT):
                 name = get_random_name()
                 user_project_utils.create_project(name=name)
                 projects.append(name)
+            user_client = get_client(username=user.email, password=user.password)
             yield IsolatedUser(
-                client=user.client,
+                client=user_client,
                 user_id=user.user_id,
                 email=user.email,
                 password=user.password,
                 project_a=projects[0],
                 project_b=projects[1],
-                assistant_utils=AssistantUtils(user.client),
-                workflow_utils=WorkflowUtils(user.client),
-                conversation_utils=ConversationUtils(user.client),
-                analytics_utils=AnalyticsUtils(user.client),
+                assistant_utils=AssistantUtils(user_client),
+                workflow_utils=WorkflowUtils(user_client),
+                conversation_utils=ConversationUtils(user_client),
+                analytics_utils=AnalyticsUtils(user_client),
             )
         finally:
-            _remove_integrations(user.client, projects)
+            _remove_integrations(user_client, user.user_id, projects)
             for project in projects:
                 try:
                     admin_project_utils.delete_project_cascade(project)

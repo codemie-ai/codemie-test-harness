@@ -1243,6 +1243,10 @@ class CreateEditDatasourcePage(BasePage):
         then no option can carry the alias. The open dropdown panel has its own
         'Add User Integration' button, so the empty state is decided by the
         dropdown being absent, not by that button being visible.
+
+        Call after `reload_integration_settings()`: it waits for the settings response and
+        for Refresh to re-enable, so the form is no longer switching between the dropdown
+        and the empty state when this method decides which one it shows.
         """
         expect(
             self.integration_input.or_(self.add_integration_button).first
