@@ -243,12 +243,14 @@ def cleanup_audit(
         )
     finally:
         delete_submitter_assistant(marketplace_submitter, client, submitted.id)
-        if admin_assistant:
-            delete_submitter_assistant(
-                marketplace_submitter, client, admin_assistant.id
-            )
-        for assistant in similar_pair:
-            delete_submitter_assistant(marketplace_submitter, client, assistant.id)
+        # The admin created these, so the admin client deletes them directly: the submitter
+        # would get a 401 for a non-owner assistant.
+        admin_created = ([admin_assistant] if admin_assistant else []) + similar_pair
+        for assistant in admin_created:
+            try:
+                client.assistants.delete(assistant.id)
+            except Exception as e:
+                logger.error(f"Failed to delete assistant {assistant.id}: {e}")
         if shared_skill:
             try:
                 skill_utils.delete_skill(shared_skill)
@@ -531,6 +533,12 @@ def test_similarity_verdict_follows_score_against_effective_thresholds(
         interval=2,
     )
 
+    for field in ("similarity_verdict", "similarity_failed"):
+        assert_that(
+            field in detail.model_fields_set,
+            equal_to(True),
+            f"the detail response must carry {field}; the SDK default is not a result",
+        )
     assert_that(
         detail.similarity_verdict,
         equal_to(row.verdict),
