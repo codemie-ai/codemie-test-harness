@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from typing import Iterator, NamedTuple, Optional
 
 from codemie_sdk import CodeMieClient
+from hamcrest import assert_that, equal_to
 
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
@@ -113,3 +114,40 @@ def new_logged_in_user(
         yield LoggedInUser(
             email, password, user_client.users.about_me().user_id, user_client
         )
+
+
+@contextmanager
+def new_service_account(
+    user_lifecycle: UserLifecycleUtils,
+    email: str,
+    admin_users,
+    *,
+    strict: bool = False,
+) -> Iterator[LoggedInUser]:
+    """Create a service account, sign it in once, yield a LoggedInUser, delete it on leaving.
+
+    The account has the `service_account` user type from its first sign-in and no personal
+    project, so it belongs to no project until a test assigns one. The first sign-in creates
+    its backend record; `admin_users` (the UserUtils of a platform admin) then confirms the
+    stored type, so a test never runs against an account of another kind. The account is
+    deleted even when the sign-in or the check fails.
+    """
+    password = user_lifecycle.create_platform_user_of_type(
+        email, "service_account", personal_project=False
+    )
+    try:
+        user_client = get_client(username=email, password=password)
+        user_id = user_client.users.about_me().user_id
+        assert_that(
+            admin_users.get_admin_user(user_id).user_type,
+            equal_to("service_account"),
+            f"{email} must be stored as a service account",
+        )
+        yield LoggedInUser(email, password, user_id, user_client)
+    finally:
+        try:
+            user_lifecycle.delete_user(email)
+        except Exception as e:
+            if strict:
+                raise
+            logger.warning(f"Failed to delete service account {email}: {e}")
