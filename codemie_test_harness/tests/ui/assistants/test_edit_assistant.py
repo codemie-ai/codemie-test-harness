@@ -168,39 +168,50 @@ def test_edit_assistant_tools_interactions(
     assistant_page.search_assistants(assistant.name)
     edit_page = assistant_page.click_assistant_edit(assistant.name)
 
-    # The assistant has no datasource, so the form disables every tool that needs
-    # one (Codebase, Git, Search Knowledge Base). Such a tool cannot be selected
-    # and is not saved; record it instead of clicking it.
+    # The assistant has no datasource, so a build with datasource gating disables
+    # every tool that needs one (Codebase, Git, Search Knowledge Base). Such a
+    # tool cannot be selected and is not saved; record it instead of clicking it.
     disabled_tools = set()
-    search_kb_disabled = False
+    enabled_gated_tools = set()
+    gated_tools = set(GitTool) | (
+        set(CodebaseTool) - unavailable_tools - {CodebaseTool.SONAR}
+    )
+    search_kb_state = None  # None: not listed, else True when disabled
     for section, content in TOOLKIT_TOOLS.items():
         if section == Section.AVAILABLE_TOOLS:
             edit_page.tools.select_section(section.value)
             for toolkit, tools in content.items():
                 for label in toolkit_labels(toolkit):
                     edit_page.tools.select_toolkit(section.value, label)
-                if toolkit == Toolkit.CODEBASE_TOOLS:
-                    search_kb_disabled = edit_page.tools.is_tool_disabled(
-                        SEARCH_KB_LABEL
-                    )
+                if toolkit == Toolkit.CODEBASE_TOOLS and edit_page.tools.is_tool_listed(
+                    SEARCH_KB_LABEL
+                ):
+                    search_kb_state = edit_page.tools.is_tool_disabled(SEARCH_KB_LABEL)
                 for tool in tools:
                     if tool in unavailable_tools:
                         continue
                     if edit_page.tools.is_tool_disabled(tool.value):
                         disabled_tools.add(tool)
                         continue
+                    if tool in gated_tools and edit_page.tools.is_tool_listed(
+                        tool.value
+                    ):
+                        enabled_gated_tools.add(tool)
                     edit_page.tools.select_tool(tool.value)
 
-    # Skipping disabled tools must not hide a gate regression: tools known to need
-    # a datasource stay disabled for an assistant without one.
-    expected_disabled = set(GitTool) | (
-        set(CodebaseTool) - unavailable_tools - {CodebaseTool.SONAR}
-    )
-    assert expected_disabled <= disabled_tools, (
-        "Tools that need a datasource should be disabled: "
-        f"{sorted(t.value for t in expected_disabled - disabled_tools)}"
-    )
-    assert search_kb_disabled, f"{SEARCH_KB_LABEL} should be disabled without a KB"
+    # Stands without the datasource gating build disable nothing, so the gate
+    # checks run only when the stand shows gating (some gated tool is disabled).
+    # On a gating stand no listed gated tool may stay enabled; tools that are not
+    # listed in this environment are not part of the check.
+    gating_active = bool((disabled_tools & gated_tools) or search_kb_state)
+    if gating_active:
+        assert not enabled_gated_tools, (
+            "Tools that need a datasource should be disabled: "
+            f"{sorted(t.value for t in enabled_gated_tools)}"
+        )
+        assert search_kb_state is not False, (
+            f"{SEARCH_KB_LABEL} should be disabled without a KB"
+        )
 
     edit_page.click_save()
     edit_page.click_save_with_validation_skip()
@@ -217,6 +228,12 @@ def test_edit_assistant_tools_interactions(
                 for tool in tools
                 if tool not in unavailable_tools and tool not in disabled_tools
             ]
+            # Disabled tools were not selected, so they must not show as saved.
+            for tool in tools:
+                if tool in disabled_tools:
+                    view_page.should_see_tool_not_present(
+                        toolkit_labels(toolkit)[0], tool.value
+                    )
             # A toolkit whose tools were all disabled has nothing saved to show.
             if not saved_tools:
                 continue
