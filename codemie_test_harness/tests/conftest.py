@@ -1449,6 +1449,56 @@ def isolated_assistant(isolated_user, default_llm):
             logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
 
 
+@pytest.fixture
+def isolated_workflow_with_virtual_assistant(isolated_user, default_llm):
+    """Factory: a one-state workflow of isolated_user with an inline assistant.
+
+    The isolated_user counterpart of workflow_with_virtual_assistant, limited to the
+    arguments its tests pass. Created in isolated_user.project_a; every workflow is deleted
+    after the test.
+    """
+    created = []
+
+    def _create(assistant_and_state_name, task=None, headroom=None):
+        workflow_yaml = WorkflowYamlModel(
+            assistants=[
+                AssistantModel(
+                    id=assistant_and_state_name,
+                    model=default_llm.base_name,
+                    system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
+                    tools=[],
+                )
+            ],
+            states=[
+                StateModel(
+                    id=assistant_and_state_name,
+                    assistant_id=assistant_and_state_name,
+                    task=task,
+                )
+            ],
+        )
+        yaml_dict = workflow_yaml.model_dump(exclude_none=True)
+        # Top-level Headroom block of the workflow YAML; the YAML model has no field for it.
+        if headroom is not None:
+            yaml_dict["headroom"] = headroom
+        created_workflow = isolated_user.workflow_utils.create_workflow(
+            workflow_type=WorkflowMode.SEQUENTIAL,
+            workflow_yaml=prepare_yaml_content(yaml_dict),
+            workflow_name=get_random_name(),
+            shared=True,
+            project_name=isolated_user.project_a,
+        )
+        created.append(created_workflow)
+        return created_workflow
+
+    yield _create
+    for created_workflow in created:
+        try:
+            isolated_user.workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
+
+
 @pytest.fixture(scope="session")
 def cost_center_utils(client):
     return CostCenterUtils(client)
