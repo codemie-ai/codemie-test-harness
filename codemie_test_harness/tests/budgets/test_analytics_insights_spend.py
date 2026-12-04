@@ -100,7 +100,7 @@ LITELLM_LOG_LOOKBACK = timedelta(minutes=5)
 @pytest.mark.api
 @pytest.mark.enterprise
 # Worst case: fixtures 200s + cache delay 60s + chat 60s + ledger wait 300s + tables wait 900s = 1520s
-@pytest.mark.timeout(1800)
+@pytest.mark.timeout(1000)
 @pytest.mark.parametrize(
     "asset_categories, has_default, charged, uncharged",
     [
@@ -233,7 +233,7 @@ def test_platform_spend_shows_in_insights_under_the_charged_project(
 @pytest.mark.api
 @pytest.mark.enterprise
 # Worst case: fixture 30s + the request 120s + ledger wait 300s + tables wait 900s = 1350s
-@pytest.mark.timeout(1700)
+@pytest.mark.timeout(600)
 def test_cli_spend_shows_in_insights_equal_to_the_ledger(
     keycloak_user,
     user_id,
@@ -303,7 +303,7 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
 @pytest.mark.enterprise
 # Worst case: fixtures 100s + cache delay 60s + indexing 120s + ledger wait 300s + tables wait 900s
 # = 1480s
-@pytest.mark.timeout(1800)
+@pytest.mark.timeout(800)
 def test_embedding_spend_shows_in_insights_equal_to_the_ledger(
     user2_id,
     budget_project_factory,
@@ -416,7 +416,7 @@ def assert_tokens_equal_litellm(
 @pytest.mark.budget
 @pytest.mark.analytics
 @pytest.mark.api
-@pytest.mark.timeout(1800)
+@pytest.mark.timeout(600)
 def test_token_cards_equal_litellm_tokens_of_an_assistant_chat(
     keycloak_user,
     user_id,
@@ -458,7 +458,7 @@ def test_token_cards_equal_litellm_tokens_of_an_assistant_chat(
 @pytest.mark.budget
 @pytest.mark.analytics
 @pytest.mark.api
-@pytest.mark.timeout(1800)
+@pytest.mark.timeout(600)
 def test_token_cards_equal_litellm_tokens_of_a_workflow_run(
     keycloak_user,
     user_id,
@@ -503,7 +503,7 @@ def test_token_cards_equal_litellm_tokens_of_a_workflow_run(
 @pytest.mark.requires_capability(ROUTING_ANALYTICS_CAPABILITY)
 # Worst case: fixtures 200s + five long chats 600s + five ledger waits 1500s + routing paths
 # wait 900s + the other routing reads 60s = 3260s
-@pytest.mark.timeout(3700)
+@pytest.mark.timeout(1200)
 def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     router_model,
     user_id,
@@ -642,7 +642,7 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
 @pytest.mark.api
 @pytest.mark.enterprise
 # Worst case: fixtures 200s + two chats 120s + two ledger waits 600s + tables wait 900s = 1820s
-@pytest.mark.timeout(2200)
+@pytest.mark.timeout(1200)
 def test_requests_by_model_and_the_platform_premium_split_match_the_ledger(
     client,
     user_id,

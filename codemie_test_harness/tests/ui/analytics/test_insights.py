@@ -85,7 +85,7 @@ from codemie_test_harness.tests.utils.budget_usage_utils import (
 # Worst case: fixtures 250s + cache delay 60s + chat 60s + ledger wait 300s + CLI request
 # 120s + ledger wait 300s + the cards wait 900s + one API figure that never
 # matches 900s (a failing figure stops the test) + page 200s = 3090s
-@pytest.mark.timeout(3400)
+@pytest.mark.timeout(1200)
 @pytest.mark.parametrize(
     "asset_budgeted, has_default",
     [
@@ -266,7 +266,7 @@ def test_insights_page_renders_the_spend_of_a_user(
 @pytest.mark.marketplace
 # Worst case: fixtures 200s + cache delay 60s + chat 60s + ledger wait 300s + workflow 120s
 # + webhook 60s + tables wait 900s + API wait 900s + page 7 tables 420s = 3020s
-@pytest.mark.timeout(3400)
+@pytest.mark.timeout(900)
 def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     insights_tab,
     user1_id,

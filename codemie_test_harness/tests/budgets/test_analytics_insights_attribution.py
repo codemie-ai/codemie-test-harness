@@ -98,7 +98,7 @@ GENERATION_REQUEST_NAMES = (
 @pytest.mark.api
 @pytest.mark.enterprise
 # Worst case: fixture 200s + per user (chat 60s + ledger wait 300s) x 2 + tables wait 900s = 1820s
-@pytest.mark.timeout(2200)
+@pytest.mark.timeout(1000)
 def test_two_users_in_one_project_sum_in_total_spent_by_project(
     keycloak_user_1,
     keycloak_user_2,
@@ -189,7 +189,7 @@ def test_two_users_in_one_project_sum_in_total_spent_by_project(
 @pytest.mark.enterprise
 # Worst case: fixtures 200s + two phases (chat 60s + ledger wait 300s + tables wait 900s)
 # + cache delay 60s = 2780s
-@pytest.mark.timeout(2900)
+@pytest.mark.timeout(1200)
 @pytest.mark.parametrize(
     "budget_fixture, llm_model, category, personal_budget_id",
     [
@@ -317,7 +317,7 @@ def test_removed_member_spend_moves_to_the_personal_row_and_the_project_row_is_k
 @pytest.mark.enterprise
 # Worst case: fixtures 200s + three phases (cache delay 60s + request 60s + ledger wait 300s
 # + tables wait 900s = 1320s) = 4160s
-@pytest.mark.timeout(4500)
+@pytest.mark.timeout(1200)
 def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     keycloak_user_2,
     user2_id,
@@ -453,7 +453,7 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
 @pytest.mark.enterprise
 # Worst case: fixtures 200s + cache delay 60s + five requests 300s + five ledger waits 1500s
 # + the project spend wait 620s + tables wait 900s = 3580s
-@pytest.mark.timeout(4000)
+@pytest.mark.timeout(1200)
 @pytest.mark.parametrize("request_name", GENERATION_REQUEST_NAMES)
 @pytest.mark.parametrize(
     "has_default, expected_charged",
@@ -550,7 +550,7 @@ def test_ai_generation_shows_under_the_default_project_or_the_personal_project(
 @pytest.mark.enterprise
 # Worst case: fixtures 250s + three chats 180s + key spend waits 240s + chats guard 900s +
 # project rows wait 900s = 2470s
-@pytest.mark.timeout(2800)
+@pytest.mark.timeout(1000)
 def test_chat_through_the_global_litellm_integration_is_attributed_to_the_projects_in_the_analytics(
     keycloak_user_2,
     user2_project1_with_platform_budget,
