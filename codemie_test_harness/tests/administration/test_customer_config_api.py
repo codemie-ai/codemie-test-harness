@@ -356,26 +356,21 @@ def test_activity_log_records_config_change(client, saved_disclaimer):
         domain=[_ACTIVITY_DOMAIN],
         entity_type=[_ACTIVITY_ENTITY_TYPE],
         event_type=[_ACTIVITY_EVENT_UPDATED],
+        entity_id=_COMPONENT_ID,
         sort_dir="desc",
-        limit=10,
+        limit=1,
     )
 
     events = events_response.data
     assert_that(
         len(events),
         greater_than(0),
-        f"at least one {_ACTIVITY_EVENT_UPDATED} event must be present (AC-22)",
+        f"a {_ACTIVITY_EVENT_UPDATED} event for {_COMPONENT_ID} must be present (AC-22)",
     )
 
-    # The most recent update event for our key (other keys' events can interleave
-    # when tests of other groups write customer config in parallel)
-    disclaimer_events = [e for e in events if e.entity_id == _COMPONENT_ID]
-    assert_that(
-        len(disclaimer_events),
-        greater_than(0),
-        f"a {_ACTIVITY_EVENT_UPDATED} event for {_COMPONENT_ID} must be present",
-    )
-    latest_event = disclaimer_events[0]
+    # The server filters on entity_id, so the newest event is for our key even
+    # when tests of other groups write customer config in parallel
+    latest_event = events[0]
     assert_that(
         latest_event.domain,
         equal_to(_ACTIVITY_DOMAIN),
