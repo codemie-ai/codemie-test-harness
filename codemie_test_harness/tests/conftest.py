@@ -174,6 +174,7 @@ from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
     user_email,
 )
+from codemie_test_harness.tests.utils.isolated_user import isolated_user_session
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
     CORE_GATE_MINIMUM,
@@ -1408,6 +1409,44 @@ def verified_auditor_client(auditor_user):
     assert_principal_is(client, auditor_user.email, not_admin=True)
     assert_auditor_without_admin_roles(client)
     return client
+
+
+@pytest.fixture(scope="module")
+def isolated_user(keycloak_utils, user_utils, project_utils):
+    """A fresh platform admin who created two projects of its own (tests/utils/isolated_user.py).
+
+    For tests that act as a user and change or read that user's own state: chats, workflow
+    runs, "delete all my conversations", per-user analytics totals. Shared by the tests of one
+    module on one xdist worker; each worker that runs the module creates its own user. Grants
+    a platform role through the harness account, so a test that takes it is never
+    prod_regression.
+    """
+    with isolated_user_session(keycloak_utils, user_utils, project_utils) as user:
+        yield user
+
+
+@pytest.fixture
+def isolated_assistant(isolated_user, default_llm):
+    """Factory: an assistant of isolated_user; every one is deleted after the test.
+
+    Takes the keyword arguments of AssistantUtils.create_assistant. The model defaults to
+    default_llm and the project to isolated_user.project_a.
+    """
+    created = []
+
+    def _create(**kwargs):
+        kwargs.setdefault("llm_model_type", default_llm.base_name)
+        kwargs.setdefault("project_name", isolated_user.project_a)
+        created_assistant = isolated_user.assistant_utils.create_assistant(**kwargs)
+        created.append(created_assistant)
+        return created_assistant
+
+    yield _create
+    for created_assistant in created:
+        try:
+            isolated_user.assistant_utils.delete_assistant(created_assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {created_assistant.id}: {e}")
 
 
 @pytest.fixture(scope="session")
