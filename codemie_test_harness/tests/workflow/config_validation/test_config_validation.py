@@ -15,8 +15,9 @@
 import re
 
 import pytest
-from hamcrest import assert_that, equal_to, is_in
+from hamcrest import assert_that, equal_to, is_in, not_none
 
+from codemie_sdk.models.integration import CredentialTypes
 from codemie_sdk.models.workflow import WorkflowCreateRequest
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.test_data.workflow_validation_messages import (
@@ -70,7 +71,16 @@ from codemie_test_harness.tests.test_data.workflow_validation_messages import (
     JSON_INPUT_SCHEMA_TOO_LARGE,
     JSON_INPUT_SCHEMA_TOO_DEEP,
 )
+from codemie_test_harness.tests.test_data.workflow_git_integration_test_data import (
+    GIT_PR_TOOL_NAMES,
+)
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.yaml_utils import (
+    AssistantModel,
+    StateModel,
+    ToolModel,
+)
 
 # Map of test yaml file names to expected error messages (as in Java test)
 VALIDATION_TEST_DATA = [
@@ -279,3 +289,59 @@ def test_create_workflow_with_invalid_config_json_error_format(
                 else:
                     actual_value = actual_error.get(key)
                     assert_that(actual_value, equal_to(expected_value))
+
+
+@pytest.fixture
+def github_app_only_project(project, integration_utils):
+    """Name of a fresh project whose only Git integration is a GitHub App one.
+
+    The integration carries url, app_id and private_key and no token. The project and the
+    integration are deleted after the test.
+    """
+    created_project = project()
+    integration = integration_utils.create_integration(
+        credential_type=CredentialTypes.GIT,
+        credential_values=CredentialsManager.github_app_credentials(),
+        project_name=created_project.name,
+    )
+    yield created_project.name
+    integration_utils.delete_integration_if_exists(integration)
+
+
+# @case workflow-save-github-app-git_TC_001
+@pytest.mark.workflow
+@pytest.mark.requires_setting("GITHUB_URL", "GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY")
+@pytest.mark.api
+def test_create_workflow_with_git_tools_for_github_app_integration(
+    workflow, default_llm, github_app_only_project
+):
+    # A workflow whose inline assistant uses Git pull-request tools is saved in a project that
+    # has only a GitHub App Git integration: the save must not reject it as missing integrations.
+    assistant_model = AssistantModel(
+        id="git-assistant",
+        model=default_llm.base_name,
+        system_prompt="You are a helpful assistant",
+        tools=[ToolModel(name=tool_name) for tool_name in GIT_PR_TOOL_NAMES],
+    )
+    state_model = StateModel(
+        id="git-state",
+        assistant_id=assistant_model.id,
+        task="Describe the changes of a pull request",
+    )
+
+    created_workflow = workflow(
+        assistant_model=assistant_model,
+        state_model=state_model,
+        project_name=github_app_only_project,
+    )
+
+    assert_that(
+        created_workflow.id,
+        not_none(),
+        "Workflow with Git tools was not saved for a GitHub App Git integration",
+    )
+    assert_that(
+        created_workflow.project,
+        equal_to(github_app_only_project),
+        "Workflow was saved in an unexpected project",
+    )
