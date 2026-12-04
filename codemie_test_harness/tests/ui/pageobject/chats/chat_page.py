@@ -62,6 +62,13 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_SUBTITLE,
 )
 
+# The request the chat UI sends to start a generation. Older UIs post to the assistant
+# (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model); newer UIs
+# post to the conversation (POST .../conversations/{conversation_id}/messages).
+CHAT_SEND_REQUEST_URL = re.compile(
+    r"(?:/assistants/(?:virtual|[^/]+)/model|/conversations/[^/]+/messages)(?:\?.*)?$"
+)
+
 
 # noinspection PyArgumentList
 class ChatPage(BasePage):
@@ -947,8 +954,9 @@ class ChatPage(BasePage):
     @step
     def send_message_and_capture_model_request(self, message: str, assistant_name=""):
         """
-        Send a message and capture the outgoing request to the model endpoint
-        (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model).
+        Send a message and capture the outgoing request that starts the generation
+        (``CHAT_SEND_REQUEST_URL``: the assistant's ``/model`` endpoint or the
+        conversation's ``/messages`` endpoint, depending on the UI version).
 
         Returns the Playwright Request so callers can assert on
         ``request.post_data_json["skill_ids"]`` and ``request.response().status``
@@ -959,8 +967,7 @@ class ChatPage(BasePage):
             assistant_name: assistant_name to @-mention, if any
         """
         with self.page.expect_request(
-            re.compile(r"/assistants/(?:virtual|[^/]+)/model(?:\?.*)?$"),
-            timeout=30000,
+            CHAT_SEND_REQUEST_URL, timeout=30000
         ) as request_info:
             self.send_message(message, assistant_name=assistant_name)
         return request_info.value
