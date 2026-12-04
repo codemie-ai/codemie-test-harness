@@ -21,13 +21,15 @@ Covers:
   SC-06 — Non-admin write rejected with 403 (AC-21)
   User management is always reported as enabled
 
-Tests that mutate shared deployment state (customer config overrides) are
-marked ``not_for_parallel_run``, except ``test_activity_log_records_
-marketplace_thresholds_save_and_reset``, which carries
-``xdist_group(name="marketplace_thresholds")`` instead so it serializes with
-the other ``marketplaceThresholds`` tests in test_marketplace_thresholds_api.py
-without blocking the rest of the suite from running in parallel (see that
-file's docstring, and strategy.md for the required ``--dist=loadgroup`` flag).
+The CRUD and activity-log tests write the fixed ``chatDisclaimer`` component
+key, which other test files also write (test_customer_config_precedence_api.py,
+ui/administration/test_customer_configuration.py, ui/chats/test_chat_disclaimer.py);
+none of them is grouped, so they can overlap in a parallel run.
+``test_activity_log_records_marketplace_thresholds_save_and_reset`` writes the
+shared ``marketplaceThresholds`` override, so it carries
+``xdist_group(name="marketplace_thresholds")`` and serializes with the other
+tests of that key (test_marketplace_thresholds_api.py and the Config tab UI
+test); strategy.md explains the required ``--dist=loadgroup`` flag.
 """
 
 from __future__ import annotations
