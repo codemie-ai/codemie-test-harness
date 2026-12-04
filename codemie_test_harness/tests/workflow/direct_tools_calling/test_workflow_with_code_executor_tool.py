@@ -265,8 +265,11 @@ def test_workflow_code_executor_tool_node_without_pass_user_input_has_no_user_in
     )
 
 
-def _single_tool_state_workflow(tool_name, tool_args):
-    """``(workflow yaml, state id)`` of one tool state that asks for the run's user input."""
+def _single_tool_state_workflow(tool_name, tool_args, retry_policy=None):
+    """``(workflow yaml, state id)`` of one tool state that asks for the run's user input.
+
+    ``retry_policy`` is the state's own retry policy; unset keeps the workflow default.
+    """
     state_id = get_random_name()
     workflow_yaml = WorkflowYamlModel(
         enable_summarization_node=False,
@@ -278,7 +281,14 @@ def _single_tool_state_workflow(tool_name, tool_args):
                 pass_user_input=True,
             )
         ],
-        states=[StateModel(id=state_id, tool_id=state_id, next={"state_id": "end"})],
+        states=[
+            StateModel(
+                id=state_id,
+                tool_id=state_id,
+                next={"state_id": "end"},
+                retry_policy=retry_policy,
+            )
+        ],
     )
     return workflow_yaml, state_id
 
@@ -304,12 +314,18 @@ def test_workflow_code_executor_rejects_prompt_over_size_limit_without_echoing_i
         "The prompt is over the limit",
     )
     workflow_yaml, state_id = _single_tool_state_workflow(
-        FileManagementTool.CODE_EXECUTOR.value, {"code": REPORT_USER_INPUT_SCRIPT}
+        FileManagementTool.CODE_EXECUTOR.value,
+        {"code": REPORT_USER_INPUT_SCRIPT},
+        # A deterministic validation error should not be retried: one attempt fails the run at once.
+        retry_policy={"max_attempts": 1},
     )
     workflow = yaml_workflow(workflow_yaml)
 
     execution_id = workflow_utils.start_execution(workflow.id, prompt)
-    execution = workflow_utils.wait_for_execution_to_stop(workflow.id, execution_id)
+    # A timeout reports the last execution status and each state's output (cut short).
+    execution = workflow_utils.wait_for_execution_to_stop_or_describe(
+        workflow.id, execution_id
+    )
 
     assert_that(execution.status, equal_to(ExecutionStatus.FAILED))
     rows = workflow_utils.get_state_rows(workflow.id, execution_id, state_id)

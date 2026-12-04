@@ -40,12 +40,15 @@ print("USER_INPUT=" + ("set" if os.environ.get("USER_INPUT") is not None else "u
 """
 USER_INPUT_UNSET_OUTPUT = "USER_INPUT=unset"
 
-# Prints "long" for a prompt over the threshold, otherwise "short".
+# Prints {"output": "long"} for a prompt over the threshold, otherwise {"output": "short"}.
+# A JSON object, because a condition binds a bare `output` only to a top-level key of a
+# JSON-object tool output; a plain-text output does not bind it.
 CLASSIFY_SCRIPT = f"""\
+import json
 import os
 
 text = os.environ.get("USER_INPUT", "")
-print("long" if len(text) > {LONG_PROMPT_THRESHOLD} else "short")
+print(json.dumps({{"output": "long" if len(text) > {LONG_PROMPT_THRESHOLD} else "short"}}))
 """
 CLASSIFY_STATE = "classify"
 LONG_BRANCH_STATE = "long_branch"
