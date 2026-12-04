@@ -55,12 +55,14 @@ class IsolatedUser:
     """A fresh platform admin and the helpers bound to its own client.
 
     project_a is the default project for anything a test creates; project_b is a second
-    project of the same user, for "created in another project" cases.
+    project of the same user, for "created in another project" cases. The password lets a
+    UI test sign in as this user.
     """
 
     client: CodeMieClient
     user_id: str
     email: str
+    password: str
     project_a: str
     project_b: str
     assistant_utils: AssistantUtils
@@ -128,6 +130,7 @@ def isolated_user_session(
                 client=user.client,
                 user_id=user.user_id,
                 email=user.email,
+                password=user.password,
                 project_a=projects[0],
                 project_b=projects[1],
                 assistant_utils=AssistantUtils(user.client),

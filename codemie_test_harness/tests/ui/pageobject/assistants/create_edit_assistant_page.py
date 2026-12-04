@@ -120,6 +120,11 @@ class CreateEditAssistantPage(BasePage):
         )
 
     @property
+    def dialog_mask(self) -> Locator:
+        """Overlay mask of any open PrimeReact dialog; while one is present it intercepts clicks on the form."""
+        return self.page.locator(".p-dialog-mask")
+
+    @property
     def guided_tour_dismiss_button(self) -> Locator:
         """'Maybe Later' button of the 'Guided Tour Available' dialog.
 
@@ -1397,7 +1402,7 @@ class CreateEditAssistantPage(BasePage):
         would intercept the click, so the method waits until no mask is left.
         """
         self.dismiss_guided_tour_if_shown()
-        expect(self.page.locator(".p-dialog-mask")).to_have_count(0)
+        expect(self.dialog_mask).to_have_count(0)
         self.save_button.click()
         self.wait_for_page_load()
         return self
