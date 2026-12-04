@@ -1079,7 +1079,8 @@ def maintainer_user(keycloak_utils, user_utils):
 def auditor_user(keycloak_utils, user_utils):
     """User with the auditor flag only, shared within a module (and xdist worker).
 
-    Read/denial-only, so one per module avoids creating a user per parametrized case.
+    Used for read and denial checks; a test may assign it to its own project and remove it
+    again. One per module avoids creating a user per parametrized case.
     """
     with new_logged_in_user(
         keycloak_utils, user_email("cliauditor"), admin=False
