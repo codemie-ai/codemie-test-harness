@@ -22,6 +22,7 @@ in the Create/Edit Assistant page, including Available Tools and External Tools 
 import re
 
 from playwright.sync_api import Locator, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -263,13 +264,36 @@ class ToolsSection(BasePage):
         return self
 
     @step
+    def is_tool_listed(self, tool: str, timeout: int = 3000) -> bool:
+        """
+        Tell whether a tool row is rendered in the open toolkit group.
+
+        Waits up to ``timeout`` ms for the row, so a row that has not rendered yet
+        is not mistaken for a tool that is not listed in this environment.
+
+        Args:
+            tool: Name of the tool to look for
+            timeout: Milliseconds to wait for the row to attach
+
+        Returns:
+            bool: True when the row is attached to the page
+        """
+        try:
+            self.tool_label_spans_under_toolkit(tool).first.wait_for(
+                state="attached", timeout=timeout
+            )
+        except PlaywrightTimeoutError:
+            return False
+        return True
+
+    @step
     def is_tool_disabled(self, tool: str) -> bool:
         """
         Tell whether a listed tool cannot be selected right now.
 
         The form disables an unselected tool that needs a datasource the assistant
         does not have. A tool that is not listed in this environment is not
-        reported as disabled.
+        reported as disabled. Use ``should_have_tool_disabled`` to assert.
 
         Args:
             tool: Name of the tool to check
@@ -277,8 +301,33 @@ class ToolsSection(BasePage):
         Returns:
             bool: True when the tool is listed and its checkbox is disabled
         """
-        tool_locator = self.tool_label_spans_under_toolkit(tool)
-        return tool_locator.count() > 0 and not tool_locator.first.is_enabled()
+        if not self.is_tool_listed(tool):
+            return False
+        # Prefer the checkbox inside the exact row: the role locator matches by
+        # substring, so "Update File" would also find "Update File Diff".
+        row_checkbox = self.tool_label_spans_under_toolkit(tool).first.get_by_role(
+            "checkbox"
+        )
+        checkbox = (
+            row_checkbox
+            if row_checkbox.count()
+            else self.tool_state_checkbox(tool).first
+        )
+        return checkbox.is_disabled()
+
+    @step
+    def should_have_tool_disabled(self, tool: str):
+        """Verify a tool row in an open toolkit group is listed and disabled."""
+        expect(self.tool_state_checkbox(tool)).to_be_visible()
+        expect(self.tool_state_checkbox(tool)).to_be_disabled()
+        return self
+
+    @step
+    def should_have_tool_enabled(self, tool: str):
+        """Verify a tool row in an open toolkit group is listed and enabled."""
+        expect(self.tool_state_checkbox(tool)).to_be_visible()
+        expect(self.tool_state_checkbox(tool)).to_be_enabled()
+        return self
 
     @step
     def select_tool_option(self, toolkit_name: str, label: str, checked: bool = True):
