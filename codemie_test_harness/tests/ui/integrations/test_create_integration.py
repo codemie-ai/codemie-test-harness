@@ -65,6 +65,10 @@ SWITCHES_SCOPE_HINT_PREFIX = "Switches Scope to"
 SWITCHES_SCOPE_TO_PROJECT_HINT = f"{SWITCHES_SCOPE_HINT_PREFIX} Project"
 SWITCHES_SCOPE_TO_USER_HINT = f"{SWITCHES_SCOPE_HINT_PREFIX} User"
 
+# A saved toast with no action times out after about 3 s (frontend toaster success duration);
+# the margin covers the leave transition without waiting for the toast helper's 15 s default.
+SAVED_TOAST_TIMEOUT_MS = 6_000
+
 
 @pytest.mark.integration
 @pytest.mark.ui
@@ -274,12 +278,7 @@ def test_create_git_integration_complete_workflow(page):
     integrations_page.should_see_specific_integration(integration_test_data.alias)
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The saved toast covers the More options button of the first row and stays "
-    "open while the pointer is on it, so the row actions cannot be reached",
-)
+# @case integrations-saved-toast-auto-dismiss_TC_001
 @pytest.mark.integration
 @pytest.mark.ui
 @pytest.mark.prod_regression
@@ -298,12 +297,15 @@ def test_saved_toast_goes_away_while_the_pointer_is_on_the_row_actions(
     integrations_page.toast.should_show_success(SAVED_TOAST)
 
     # Act - the pointer goes to the row actions, which the toast covers
-    integrations_page.get_integration_row_by_alias(
-        integration_test_data.alias
-    ).point_at_menu_button()
+    row = integrations_page.get_integration_row_by_alias(integration_test_data.alias)
+    row.point_at_menu_button()
 
-    # Assert
-    integrations_page.toast.should_disappear(move_cursor_away=False)
+    # Assert - the toast times out (about 3 s) although the pointer is still on it
+    integrations_page.toast.should_disappear(
+        timeout=SAVED_TOAST_TIMEOUT_MS, move_cursor_away=False
+    )
+    # Assert - with the pointer left where it was, the row actions open
+    row.click_menu()
 
 
 @pytest.mark.integration
@@ -581,7 +583,8 @@ def test_saved_user_integration_keeps_the_filters_and_is_highlighted(
     form_page.save()
 
     list_page.toast.should_show_success(SAVED_TOAST)
-    list_page.toast.should_show(SAME_VIEW_TOAST)
+    list_page.toast.should_show(SAVED_TOAST, ("success",), exact=True)
+    list_page.toast.should_not_show(SAME_VIEW_TOAST)
     list_page.should_have_scope_selected(SCOPE_USER)
     list_page.should_show_scope_badge(alias, SCOPE_USER)
     list_page.should_mark_row_as_just_saved(alias)
