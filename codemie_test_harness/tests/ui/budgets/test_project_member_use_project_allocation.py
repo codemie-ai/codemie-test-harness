@@ -36,23 +36,6 @@ from codemie_test_harness.tests.utils.admin_project_budget_utils import (
 
 
 # @case remove-reset-budget-usage_TC_003
-@pytest.mark.xfail(
-    reason=(
-        "Confirmed pre-existing product defect, not a test bug, and unrelated to "
-        "the budget-usage reset removal this file was written for: clearing a "
-        "member's LAST fixed budget override hides the whole per-category action row (including the 'Undo' button), because "
-        "MemberAllocationOverrideModal computes hasAnyOverride across all categories "
-        "(codemie-ui src/pages/settings/administration/projectsManagement/components/"
-        "MemberAllocationOverrideModal.tsx:153) and passes that single flag as "
-        "hasActionRow to every category card (:325, :351). Once the only override is "
-        "cleared, 'Undo' disappears, so should_mark_category_as_using_project_allocation "
-        "fails. strict=True: when this is fixed upstream the test XPASSes and the "
-        "suite flags it so this mark gets removed. See "
-        "remove-reset-budget-usage_TC_008 for the case where Undo works."
-    ),
-    raises=AssertionError,
-    strict=True,
-)
 @pytest.mark.budget
 @pytest.mark.ui
 def test_use_project_allocation_clears_member_override(
@@ -102,7 +85,7 @@ def test_use_project_allocation_clears_member_override(
 # @case remove-reset-budget-usage_TC_008
 @pytest.mark.budget
 @pytest.mark.ui
-def test_use_project_allocation_shows_undo_when_another_category_stays_overridden(
+def test_use_project_allocation_is_one_staged_action_for_all_overridden_categories(
     page,
     project_admin_setup,
     project_admin_setup_client,
@@ -136,10 +119,71 @@ def test_use_project_allocation_shows_undo_when_another_category_stays_overridde
     members.should_show_fixed_allocation_marker_for(member_email, "CLI")
 
     modal = members.open_override_modal_from_category(member_email, "CLI")
-    modal.use_project_allocation_for("Platform")
+    modal.should_offer_single_use_project_allocation()
+    modal.use_project_allocation()
 
-    modal.should_show_undo_for("Platform")
-    modal.should_still_offer_use_project_allocation_for("CLI")
-    # Nothing is saved: the pre-save UI state is the whole contract under test.
+    modal.should_mark_category_as_using_project_allocation()
+    modal.should_show_reset_note("Platform and CLI")
+    # Nothing is saved on click: Cancel must leave both overrides in place.
     modal.cancel()
     modal.should_be_closed()
+    assert_that(
+        budget_utils.get_member_allocation(budget_ids["platform"], member_id)[
+            "allocation_mode"
+        ],
+        equal_to("fixed"),
+        "Cancel must leave the platform override saved",
+    )
+    assert_that(
+        budget_utils.get_member_allocation(budget_ids["cli"], member_id)[
+            "allocation_mode"
+        ],
+        equal_to("fixed"),
+        "Cancel must leave the cli override saved",
+    )
+
+
+@pytest.mark.budget
+@pytest.mark.ui
+def test_use_project_allocation_without_saved_override_follows_unsaved_changes(
+    page,
+    project_admin_setup,
+    project_admin_setup_client,
+    member_override_ui_ready,
+    platform_budget_id,
+):
+    project_name, _, _, _ = project_admin_setup
+    member_email, _, member_id = member_override_ui_ready
+    budget_utils = AdminProjectBudgetUtils(project_admin_setup_client)
+    assert_that(
+        budget_utils.get_member_allocation(platform_budget_id, member_id)[
+            "allocation_mode"
+        ],
+        is_not(equal_to("fixed")),
+        "Precondition: the member must have no saved override",
+    )
+    details_page = ProjectDetailsPage(page)
+    members = ProjectMembersBudgetSection(page)
+
+    details_page.navigate_to(project_name)
+    details_page.open_members_tab()
+    modal = members.open_override_modal(member_email)
+    project_hard, project_soft = modal.read_limits()
+    modal.should_offer_disabled_use_project_allocation()
+
+    modal.set_hard_limit(MEMBER_OVERRIDE_MAX)
+    modal.set_soft_limit(MEMBER_OVERRIDE_SOFT)
+    modal.should_enable_use_project_allocation()
+
+    modal.use_project_allocation()
+    modal.should_show_limits(project_hard, project_soft)
+    # Nothing is saved: the member still has no override.
+    modal.cancel()
+    modal.should_be_closed()
+    assert_that(
+        budget_utils.get_member_allocation(platform_budget_id, member_id)[
+            "allocation_mode"
+        ],
+        is_not(equal_to("fixed")),
+        "Discarding unsaved limits must not create an override",
+    )
