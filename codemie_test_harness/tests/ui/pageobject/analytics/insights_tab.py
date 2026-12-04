@@ -35,6 +35,7 @@ from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    INSIGHTS_MIN_VISIBLE_SPEND,
     INSIGHTS_MONEY_TOLERANCE,
     INSIGHTS_PERIOD,
 )
@@ -82,10 +83,20 @@ def money_tolerance(text: str) -> float:
 
 
 def money_reached(text: str, expected: float) -> bool:
-    """Whether the amount text is an amount equal to ``expected`` to the precision the text shows."""
+    """Whether the amount text is an amount equal to ``expected`` to the precision the text shows.
+
+    The tolerance follows the decimals of the text, so a text that dropped them would excuse
+    any amount. A charge of at least ``INSIGHTS_MIN_VISIBLE_SPEND`` is therefore never
+    reached by a text with fewer than two decimals (the page writes at least cents) or one
+    that shows less than that minimum, such as ``$0`` or ``$0.00``.
+    """
     if not MONEY_TEXT.match(text.strip()):
         return False
-    actual, _ = read_money(text)
+    actual, decimals = read_money(text)
+    if expected >= INSIGHTS_MIN_VISIBLE_SPEND and (
+        decimals < 2 or actual < INSIGHTS_MIN_VISIBLE_SPEND - INSIGHTS_MONEY_TOLERANCE
+    ):
+        return False
     return abs(actual - expected) <= money_tolerance(text)
 
 
