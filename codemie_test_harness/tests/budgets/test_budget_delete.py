@@ -342,7 +342,6 @@ def test_delete_unknown_budget_returns_not_found(maintainer_budget_utils):
 
 
 @pytest.mark.budget
-@pytest.mark.not_for_parallel_run
 @pytest.mark.api
 def test_sync_does_not_recreate_a_deleted_budget(
     manual_budget, maintainer_budget_utils
@@ -351,8 +350,8 @@ def test_sync_does_not_recreate_a_deleted_budget(
 
     AC-7: the delete removes the budget in LiteLLM too, so POST /v1/admin/budgets/sync (it
     upserts only what the provider returns, budget_service.py:837) neither lists it nor
-    brings it back. Sync is global, hence not_for_parallel_run; the shared counters are not
-    asserted, only the deleted id.
+    brings it back. Sync is global, so the shared counters are not asserted, only the
+    deleted id; that keeps the test safe alongside parallel syncs.
     """
     budget_id = manual_budget["budget_id"]
     response = maintainer_budget_utils.delete_budget(budget_id)
