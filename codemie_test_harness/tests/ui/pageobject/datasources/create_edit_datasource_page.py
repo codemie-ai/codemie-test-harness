@@ -1237,7 +1237,16 @@ class CreateEditDatasourcePage(BasePage):
         The dropdown must be opened first: PrimeReact removes all [role='option']
         nodes from the DOM when the overlay is closed, so asserting hidden without
         opening the dropdown would trivially pass for any alias.
+
+        When no integration of the selected type is left for the form's project,
+        the form renders no dropdown, only 'Add User Integration' and 'Refresh';
+        then no option can carry the alias.
         """
+        expect(
+            self.integration_input.or_(self.add_integration_button).first
+        ).to_be_visible()
+        if self.add_integration_button.is_visible():
+            return self
         self.integration_dropdown.click(force=True)
         try:
             expect(self.dropdown_values(alias)).not_to_be_visible()
