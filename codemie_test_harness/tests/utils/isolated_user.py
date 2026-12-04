@@ -33,6 +33,7 @@ from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.conversation_utils import ConversationUtils
+from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
@@ -57,7 +58,8 @@ class IsolatedUser:
 
     project_a is the default project for anything a test creates; project_b is a second
     project of the same user, for "created in another project" cases. The password lets a
-    UI test sign in as this user.
+    UI test sign in as this user; integration_utils and datasource_utils act as this user,
+    for the integrations a tool or datasource of this user resolves.
     """
 
     client: CodeMieClient
@@ -70,6 +72,8 @@ class IsolatedUser:
     workflow_utils: WorkflowUtils
     conversation_utils: ConversationUtils
     analytics_utils: AnalyticsUtils
+    integration_utils: IntegrationUtils
+    datasource_utils: DataSourceUtils
 
 
 def _remove_integrations(
@@ -146,6 +150,8 @@ def isolated_user_session(
                 workflow_utils=WorkflowUtils(user_client),
                 conversation_utils=ConversationUtils(user_client),
                 analytics_utils=AnalyticsUtils(user_client),
+                integration_utils=IntegrationUtils(user_client),
+                datasource_utils=DataSourceUtils(user_client),
             )
         finally:
             _remove_integrations(user_client, user.user_id, projects)

@@ -1451,6 +1451,76 @@ def isolated_assistant(isolated_user, default_llm):
 
 
 @pytest.fixture
+def isolated_integration(isolated_user):
+    """Factory: an integration of isolated_user; every one is deleted after the test.
+
+    Takes the arguments of general_integration. The project defaults to
+    isolated_user.project_a. A test may delete an integration itself; its teardown then
+    ignores the 404.
+    """
+    created = []
+
+    def _create(
+        integration_type: IntegrationType,
+        credential_type: CredentialTypes,
+        credential_values: List[CredentialValues],
+        integration_alias: str = None,
+        project_name: str = None,
+        is_global: bool = False,
+    ):
+        integration = isolated_user.integration_utils.create_integration(
+            setting_type=integration_type,
+            credential_type=credential_type,
+            credential_values=credential_values,
+            integration_alias=integration_alias,
+            project_name=project_name or isolated_user.project_a,
+            is_global=is_global,
+        )
+        created.append(integration)
+        return integration
+
+    yield _create
+    for integration in created:
+        try:
+            isolated_user.integration_utils.delete_integration_if_exists(integration)
+        except Exception as e:
+            logger.warning(f"Failed to delete integration {integration.id}: {e}")
+
+
+@pytest.fixture
+def isolated_datasources(isolated_user):
+    """List collecting datasources isolated_user creates in a test body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        isolated_user.datasource_utils.safe_delete_datasource(datasource)
+
+
+@pytest.fixture
+def isolated_tool_assistant(isolated_assistant):
+    """Factory: an assistant of isolated_user with one tool and no integration attached.
+
+    The tool resolves its integration in the platform's default order (user, global,
+    project), which the default-integration tests check. context is one Context, for
+    example code_context(datasource). The project defaults to isolated_user.project_a.
+    """
+
+    def _create(toolkit, tool_name, context=None, project_name=None):
+        kwargs = {
+            "toolkits": [
+                ToolKitDetails(toolkit=toolkit, tools=[ToolDetails(name=tool_name)])
+            ],
+            "context": [context] if context else [],
+            "system_prompt": COMMON_ASSISTANT_SYSTEM_PROMPT,
+        }
+        if project_name:
+            kwargs["project_name"] = project_name
+        return isolated_assistant(**kwargs)
+
+    return _create
+
+
+@pytest.fixture
 def isolated_workflow_with_virtual_assistant(isolated_user, default_llm):
     """Factory: a one-state workflow of isolated_user with an inline assistant.
 
