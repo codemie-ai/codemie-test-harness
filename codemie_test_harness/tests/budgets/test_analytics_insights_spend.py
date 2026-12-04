@@ -39,6 +39,7 @@ from hamcrest import (
     contains_inanyorder,
     equal_to,
     greater_than,
+    greater_than_or_equal_to,
     has_entries,
     has_entry,
     not_,
@@ -46,9 +47,11 @@ from hamcrest import (
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
+    INSIGHTS_MIN_VISIBLE_SPEND,
     INSIGHTS_TABLES_WAIT_TIMEOUT,
     INSIGHTS_PAGE_SIZE,
     INSIGHTS_PERIOD,
+    INSIGHTS_ROUTING_MIN_SHOWN_COST,
     INSIGHTS_ROUTING_MONEY_TOLERANCE,
     MONEY_CARD_CLI,
     MONEY_CARD_EMBEDDING,
@@ -571,18 +574,25 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
             )
         }
 
+    paths_cost = wait_for_values_close_to(
+        read_paths,
+        {"actual_cost": ledger},
+        tolerance=INSIGHTS_ROUTING_MONEY_TOLERANCE,
+        timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
+    )
     assert_figures_close_to(
-        wait_for_values_close_to(
-            read_paths,
-            {"actual_cost": ledger},
-            tolerance=INSIGHTS_ROUTING_MONEY_TOLERANCE,
-            timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
-        ),
+        paths_cost,
         {"actual_cost": ledger},
         f"The actual cost of the router paths must equal the ledger of the {sent} "
         "messages sent at the two-decimal precision of the routing endpoint",
         tolerance=INSIGHTS_ROUTING_MONEY_TOLERANCE,
         diagnostics=routing_paths_text,
+    )
+    assert_that(
+        paths_cost["actual_cost"],
+        greater_than_or_equal_to(INSIGHTS_ROUTING_MIN_SHOWN_COST),
+        f"The ledger of the {sent} messages is at least {INSIGHTS_MIN_VISIBLE_SPEND}, so the "
+        "router paths must not show $0.00",
     )
 
     # Step 5: Routing Paths counts the messages on the router -> routed model paths.

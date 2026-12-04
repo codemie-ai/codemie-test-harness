@@ -283,9 +283,9 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     # 3. User 1 chats once with the long prompt; wait until the personal platform ledger >= 0.005.
     # 4. User 1 runs a workflow once.
     # 5. User 2 triggers a webhook of the assistant once.
-    # 6. API: read the activity tables until they are all filled and two reads agree.
-    # 7. API: compare the figures of what the two users did with the expected ones (lower
+    # 6. API: wait until the figures of what the two users did equal the expected ones (lower
     #    bounds for the workflow and webhook counts, see the comments).
+    # 7. API: read the activity tables until they are all filled and two reads agree.
     # 8. UI: open Insights for both users and compare the rows with the API's.
     user_ids = f"{user1_id},{user2_id}"
     runs = 1
@@ -315,33 +315,7 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     # Step 5: one webhook trigger (the fixture deletes the webhook).
     user2_trigger["webhook"](project_name, assistant)
 
-    # Step 6: read every activity table until they are all filled and two reads agree, so the
-    # page, opened afterwards, is compared with what the analytics will keep showing.
-    def read_activity_tables():
-        tables = {}
-        for table in ACTIVITY_TABLES:
-            response = getattr(analytics_utils, table.api_method)(
-                time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
-            )
-            formats = {column.id: column.format for column in response.data.columns}
-            labels = {column.id: column.label for column in response.data.columns}
-            tables[table.title] = [
-                [
-                    cell_text(row.get(column), formats.get(column), labels.get(column))
-                    for column in table.columns
-                ]
-                for row in response.data.rows
-            ]
-        return tables
-
-    activity_tables = wait_until_stable(
-        read_activity_tables,
-        lambda tables: all(tables.values()),
-        timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
-        interval=INSIGHTS_POLL_INTERVAL,
-    )
-
-    # Step 7: the analytics API first: the figures of what the two users did, the cost of
+    # Step 6: the analytics API first: the figures of what the two users did, the cost of
     # the assistant equal to the ledger.
     expected = {
         "assistant_chats": 1.0,  # one conversation
@@ -377,6 +351,33 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
         "the ledger. The '..._capped_at_...' figures are the counts capped at the runs or "
         "triggers, so they reach them exactly when at least that many are counted",
         diagnostics=diagnostics,
+    )
+
+    # Step 7: with the figures final, read every activity table until they are all filled and
+    # two reads agree, so the page, opened afterwards, is compared with what the analytics
+    # will keep showing.
+    def read_activity_tables():
+        tables = {}
+        for table in ACTIVITY_TABLES:
+            response = getattr(analytics_utils, table.api_method)(
+                time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
+            )
+            formats = {column.id: column.format for column in response.data.columns}
+            labels = {column.id: column.label for column in response.data.columns}
+            tables[table.title] = [
+                [
+                    cell_text(row.get(column), formats.get(column), labels.get(column))
+                    for column in table.columns
+                ]
+                for row in response.data.rows
+            ]
+        return tables
+
+    activity_tables = wait_until_stable(
+        read_activity_tables,
+        lambda tables: all(tables.values()),
+        timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
+        interval=INSIGHTS_POLL_INTERVAL,
     )
 
     # Step 8: the page shows the same rows.

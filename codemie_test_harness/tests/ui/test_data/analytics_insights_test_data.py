@@ -129,19 +129,32 @@ class Money:
     column: str | None = None
 
 
+@dataclass(frozen=True)
+class Cell:
+    """The text a table cell shows, expected in the column headed ``column``."""
+
+    text: str
+    column: str
+
+
 def count_text(value: int) -> str:
     """A whole number as the page writes it: with thousands separators."""
     return f"{value:,}"
 
 
-def cell_text(value, column_format: str | None, column_label: str | None = None):
-    """What a table cell shows for one API value: its text, or ``Money`` for an amount."""
+def cell_text(value, column_format: str | None, column_label: str):
+    """What a table cell shows for one API value: ``Money`` for an amount, otherwise its
+    text as a ``Cell`` of the column ``column_label``."""
+    if column_format == "currency" and value is not None:
+        return Money(float(value), column_label)
+    return Cell(_cell_text(value, column_format), column_label)
+
+
+def _cell_text(value, column_format: str | None) -> str:
     if value is None:
         return "-"
     if isinstance(value, bool):
         return "Yes" if value else "No"
-    if column_format == "currency":
-        return Money(float(value), column_label)
     if column_format == "percentage":
         return f"{float(value):.2f}%"
     if isinstance(value, int):

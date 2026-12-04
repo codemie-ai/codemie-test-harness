@@ -42,6 +42,7 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.ui.test_data.analytics_insights_test_data import (
     INSIGHTS_TAB_NAME,
+    Cell,
     Money,
     SUMMARY_METRICS,
 )
@@ -55,6 +56,16 @@ MONEY_POLL_INTERVAL = 1.0
 MONEY_READ_TIMEOUT = 5_000
 # What a read of a cell gives when the cell cannot be read at that moment (it is being redrawn).
 UNREADABLE = "(not readable)"
+
+
+def xpath_literal(text: str) -> str:
+    """``text`` as an XPath string literal, whatever quotes it holds."""
+    if "'" not in text:
+        return f"'{text}'"
+    if '"' not in text:
+        return f'"{text}"'
+    parts = text.split("'")
+    return "concat(" + ', "\'", '.join(f"'{part}'" for part in parts) + ")"
 
 
 def read_money(text: str) -> tuple[float, int]:
@@ -136,29 +147,65 @@ class InsightsTab(BasePage):
         )
         return card_label.locator("xpath=../following-sibling::p[1]")
 
-    def rows_with_cells(self, title: str, cell_texts: list[str]) -> Locator:
-        """The rows of the table titled ``title`` that hold a cell with each of the texts."""
+    def rows_with_cells(
+        self, title: str, cell_texts: list[str], cells: list[Cell] | None = None
+    ) -> Locator:
+        """The rows of the table titled ``title`` that hold a cell with each of the texts and,
+        for each of the ``cells``, that text in the column the cell names."""
         rows = self.table(title).get_by_role("row")
         for text in cell_texts:
             rows = rows.filter(has=self.page.get_by_role("cell", name=text, exact=True))
+        for cell in cells or []:
+            position = self.column_index(title, cell.column) + 1
+            rows = rows.filter(
+                has=self.page.locator(
+                    f"xpath=./*[{position}][normalize-space(.)={xpath_literal(cell.text)}]"
+                )
+            )
         return rows
 
-    def money_cell(self, title: str, row: Locator, column: str) -> Locator:
-        """The cell of ``row`` in the column of the table titled ``title`` headed ``column``."""
-        headers = [
-            header.strip()
-            for header in self.table(title)
-            .get_by_role("columnheader")
-            .all_inner_texts()
-        ]
-        index = next(
-            (position for position, header in enumerate(headers) if column in header),
-            None,
+    def column_index(self, title: str, column: str) -> int:
+        """The position of the column headed ``column`` in the table titled ``title``.
+
+        The header must be written as ``column`` (any case); when none is, the first header
+        that holds it counts. Until the widget has drawn its own table the lookup can land on
+        the table of a widget below it, so the headers are read again until the column is
+        found, or LOAD_TIMEOUT.
+        """
+        wanted = column.strip().lower()
+
+        def read_headers() -> list[str]:
+            return [
+                header.strip()
+                for header in self.table(title)
+                .get_by_role("columnheader")
+                .all_inner_texts()
+            ]
+
+        def position_of(headers: list[str]) -> int | None:
+            for position, header in enumerate(headers):
+                if header.lower() == wanted:
+                    return position
+            for position, header in enumerate(headers):
+                if wanted in header.lower():
+                    return position
+            return None
+
+        headers = poll_until(
+            read_headers,
+            lambda value: position_of(value) is not None,
+            timeout=self.LOAD_TIMEOUT / 1000,
+            interval=0.5,
         )
+        index = position_of(headers)
         assert index is not None, (
             f"'{title}' has no column '{column}', its columns are {headers}"
         )
-        return row.get_by_role("cell").nth(index)
+        return index
+
+    def money_cell(self, title: str, row: Locator, column: str) -> Locator:
+        """The cell of ``row`` in the column of the table titled ``title`` headed ``column``."""
+        return row.get_by_role("cell").nth(self.column_index(title, column))
 
     def wait_for_money(self, what: str, cell: Locator, expected: Money):
         """Verify the amount in ``cell`` reaches ``expected.value`` to the precision the text shows.
@@ -238,24 +285,27 @@ class InsightsTab(BasePage):
         return self
 
     @step
-    def should_list_row(self, title: str, cells: list[str | Money]):
+    def should_list_row(self, title: str, cells: list[str | Cell | Money]):
         """Verify the table titled ``title`` has a row with the cells.
 
-        The row is found by its text cells; each ``Money`` cell is then read from the column
-        it names, again and again until it reaches its amount (see ``wait_for_money``).
+        The row is found by its text cells: a plain text anywhere in the row, a ``Cell`` in
+        the column it names. Each ``Money`` cell is then read from the column it names, again
+        and again until it reaches its amount (see ``wait_for_money``).
         """
-        texts = [cell for cell in cells if not isinstance(cell, Money)]
-        row = self.rows_with_cells(title, texts).first
-        expect(row, f"'{title}' should list a row with {texts}").to_be_visible(
+        texts = [cell for cell in cells if isinstance(cell, str)]
+        located = [cell for cell in cells if isinstance(cell, Cell)]
+        described = texts + [f"{cell.column}={cell.text}" for cell in located]
+        row = self.rows_with_cells(title, texts, located).first
+        expect(row, f"'{title}' should list a row with {described}").to_be_visible(
             timeout=self.LOAD_TIMEOUT
         )
         for amount in (cell for cell in cells if isinstance(cell, Money)):
             cell = self.money_cell(title, row, amount.column)
-            expect(cell, f"'{title}' row {texts} should show an amount").to_have_text(
-                MONEY_TEXT, timeout=self.LOAD_TIMEOUT
-            )
+            expect(
+                cell, f"'{title}' row {described} should show an amount"
+            ).to_have_text(MONEY_TEXT, timeout=self.LOAD_TIMEOUT)
             self.wait_for_money(
-                f"'{title}' row {texts} column '{amount.column}'", cell, amount
+                f"'{title}' row {described} column '{amount.column}'", cell, amount
             )
         return self
 
@@ -315,12 +365,12 @@ class InsightsTab(BasePage):
         return self
 
     @step
-    def should_list_tables(self, tables: dict[str, list[list[str | Money]]]):
+    def should_list_tables(self, tables: dict[str, list[list[str | Cell | Money]]]):
         """Verify each table lists a row for each of its expected rows of cells.
 
         Args:
             tables: Widget title to the rows it should list, each row as its cells: texts,
-                or ``Money`` for an amount
+                ``Cell`` for a text in a named column, or ``Money`` for an amount
         """
         for title, rows in tables.items():
             for cells in rows:
