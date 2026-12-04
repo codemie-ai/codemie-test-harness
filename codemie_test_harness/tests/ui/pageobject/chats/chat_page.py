@@ -36,6 +36,11 @@ from playwright.sync_api import expect, Locator, Request
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    EMPTY_ANSWER_TEXT,
+    FRONTEND_ERROR_TEXT,
+    RETRY_BUTTON_NAME,
+)
 from codemie_test_harness.tests.ui import conversation_ids
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.export_conversation_dialog import (
@@ -2816,4 +2821,115 @@ class ChatPage(BasePage):
         """
         expect(self.mcp_auth_prompt).to_be_visible()
         expect(self.mcp_auth_prompt.get_by_text(heading, exact=True)).to_be_visible()
+        return self
+
+    # ==================== FAILED (EMPTY-ANSWER) TURN ====================
+    # ChatAiMessage.tsx wraps every assistant reply in <div data-onboarding="chat-ai-message">.
+    # A failed turn shows its error text in that block and, on a chat the user can write to,
+    # a "Retry" button; the shared read-only page shows the text without the button.
+
+    @property
+    def ai_message(self) -> Locator:
+        """The block of one assistant reply (reply text, status line, Retry button)."""
+        return self.page.locator('[data-onboarding="chat-ai-message"]')
+
+    @property
+    def retry_button(self) -> Locator:
+        """The "Retry" button of a failed turn, inside its assistant reply block."""
+        return self.ai_message.get_by_role("button", name=RETRY_BUTTON_NAME, exact=True)
+
+    @step
+    def should_show_error_in_ai_message(self, text: str, timeout: int = 30000):
+        """The assistant reply block shows `text` as its reply text."""
+        expect(self.ai_message.get_by_text(text, exact=True)).to_be_visible(
+            timeout=timeout
+        )
+        return self
+
+    @step
+    def should_show_empty_answer_error(self, timeout: int = 30000):
+        """The reply block shows the backend's empty-answer text and a Retry button."""
+        self.should_show_error_in_ai_message(EMPTY_ANSWER_TEXT, timeout=timeout)
+        self.should_have_retry_button(timeout=timeout)
+        return self
+
+    @step
+    def should_show_frontend_error(self, timeout: int = 30000):
+        """The reply block shows the text the frontend produces for an empty reply that has
+        no stored error status, and a Retry button."""
+        self.should_show_error_in_ai_message(FRONTEND_ERROR_TEXT, timeout=timeout)
+        self.should_have_retry_button(timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button(self, timeout: int = 30000):
+        """A button named Retry is visible in the reply block."""
+        expect(self.retry_button).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_not_have_retry_button(self):
+        """No button named Retry exists in any reply block."""
+        expect(self.retry_button).to_have_count(0)
+        return self
+
+    @step
+    def should_not_show_empty_answer_error(self):
+        """A reply block is shown, and it holds neither error text nor a Retry button."""
+        expect(self.ai_message.first).to_be_visible()
+        self.should_not_show_text_in_chat(EMPTY_ANSWER_TEXT)
+        self.should_not_show_text_in_chat(FRONTEND_ERROR_TEXT)
+        self.should_not_have_retry_button()
+        return self
+
+    @step
+    def click_retry(self):
+        """Click Retry on the failed turn, after closing any modal (e.g. the Guided Tour
+        dialog) that would intercept the click."""
+        self.should_have_retry_button()
+        self._dismiss_release_notification_if_present()
+        self.retry_button.click()
+        return self
+
+    @step
+    def should_have_replaced_failed_turn(
+        self, assistant_messages: int, timeout: int = 120000
+    ):
+        """After Retry: the error text is gone, the chat holds `assistant_messages` replies,
+        the last one holds text and is not the error, and the generation has finished.
+
+        The reply count is awaited before the idle check: the Send button is still shown
+        in the instant between the click and the start of the generation.
+        """
+        expect(
+            self.ai_message.get_by_text(EMPTY_ANSWER_TEXT, exact=True)
+        ).to_have_count(0, timeout=timeout)
+        expect(self.assistant_message).to_have_count(
+            assistant_messages, timeout=timeout
+        )
+        expect(self.assistant_message.last).to_have_text(
+            re.compile(r"\S"), timeout=timeout
+        )
+        self.wait_for_idle_state(timeout=timeout)
+        expect(self.assistant_message.last).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        return self
+
+    @step
+    def should_show_user_message_once(self, text: str):
+        """Exactly one user message shows `text`."""
+        expect(self.user_message.filter(has_text=text)).to_have_count(1)
+        return self
+
+    @step
+    def should_have_first_turn(self, question: str, answer: str):
+        """The first user message is `question` and the first reply is `answer`."""
+        expect(self.user_message.first).to_have_text(question)
+        expect(self.assistant_message.first).to_have_text(answer)
+        return self
+
+    @step
+    def should_have_message_counts(self, user_messages: int, assistant_messages: int):
+        """The chat holds this many user messages and assistant replies."""
+        expect(self.user_message).to_have_count(user_messages)
+        expect(self.assistant_message).to_have_count(assistant_messages)
         return self
