@@ -10,6 +10,12 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-04-parallel-isolation-design.md` (section "Delivery", item 1).
 
+> **Execution outcome (read this before the tasks).** The tasks below are the plan as written; the merged change differs where stand runs showed the plan was wrong:
+> - Task 2: `test_clone_count_badge_updates_after_ui_clone` and `test_integration_appears_and_disappears_after_refresh` kept their marker (they failed on the stand) and moved to PR2. 21 stale markers were removed, not 23; the UI set collects 13/15 under `-n`, not 15/15.
+> - Task 3: `test_stale_policy_version_with_a_differing_type_is_409` also joined `cli_corporate_list`, because the classification policy version follows the corporate list.
+> - Task 4: the docstring text in Step 3 was false (the CRUD and activity-log tests write the shared `chatDisclaimer` key). All `chatDisclaimer` writers now share `xdist_group("chat_disclaimer")`, all `features:webSearch` writers share `xdist_group("web_search")`, and the activity-log test filters on `entity_id` and checks the event carries the text it saved.
+> - The `not_for_parallel_run` rule in `.ai-run/guides/testing/strategy.md` was rewritten in PR1, not PR4.
+
 ## Global Constraints
 
 - The repository is public. Do not put a ticket key, internal host, personal e-mail or customer name in any tracked file, commit message, branch name or PR text.
