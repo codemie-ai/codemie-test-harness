@@ -1503,6 +1503,10 @@ def isolated_tool_assistant(isolated_assistant):
     The tool resolves its integration in the platform's default order (user, global,
     project), which the default-integration tests check. context is one Context, for
     example code_context(datasource). The project defaults to isolated_user.project_a.
+
+    Create the integration the tool resolves BEFORE calling the factory: the platform
+    refuses to create a tool assistant whose integration does not resolve yet (it answers
+    without an assistant_id and create_assistant then times out).
     """
 
     def _create(toolkit, tool_name, context=None, project_name=None):
