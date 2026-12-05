@@ -46,6 +46,8 @@ from codemie_test_harness.tests.utils.workspace_script_utils import (
     upload_text_file,
 )
 
+pytestmark = pytest.mark.xdist_group(name="workspace_script_bridge")
+
 
 @pytest.fixture
 def creator_invalid_jira_integration(client):
