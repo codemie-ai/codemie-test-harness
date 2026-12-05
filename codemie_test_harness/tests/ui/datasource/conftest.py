@@ -191,11 +191,17 @@ def updated_file_datasource(datasource_utils, default_embedding_llm):
 def _delete_datasources_named(client, names):
     """Delete each listed datasource whose name is in names; logs and never raises per row."""
     utils = DataSourceUtils(client)
-    existing = {d.name: d for d in client.datasources.list(per_page=200)}
-    for name in names:
-        datasource = existing.get(name)
-        if datasource is not None:
-            utils.safe_delete_datasource(datasource)
+    wanted = set(names)
+    page, per_page = 0, 200
+    while wanted:
+        chunk = client.datasources.list(page=page, per_page=per_page)
+        for datasource in chunk:
+            if datasource.name in wanted:
+                wanted.discard(datasource.name)
+                utils.safe_delete_datasource(datasource)
+        if len(chunk) < per_page:
+            return
+        page += 1
 
 
 @pytest.fixture

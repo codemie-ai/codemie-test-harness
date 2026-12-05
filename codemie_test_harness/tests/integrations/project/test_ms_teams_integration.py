@@ -38,7 +38,6 @@ from codemie_sdk.models.integration import (
     Integration,
     IntegrationType,
 )
-from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
 logger = logging.getLogger(__name__)
@@ -78,12 +77,13 @@ def _ms_teams_request(
 
 
 @pytest.fixture
-def ms_teams_project(project, project_utils):
+def ms_teams_project(project, project_utils, integration_utils):
     """Factory of fresh projects; on teardown removes each project's integrations first.
 
     Deleting a project does not remove its integrations, so a row a failed test left
-    behind would leak. This fixture depends on `project`, so it is torn down before the
-    project is deleted. A failure is logged and the teardown goes on.
+    behind would leak. Both the project-scope rows and the harness account's user-scope
+    rows bound to the project are deleted. This fixture depends on `project`, so it is
+    torn down before the project is deleted. A failure is logged and the teardown goes on.
     """
     created = []
 
@@ -95,6 +95,17 @@ def ms_teams_project(project, project_utils):
     yield _create
 
     for project_name in created:
+        try:
+            for integration_id in integration_utils.list_integration_ids_in_project(
+                project_name, IntegrationType.USER
+            ):
+                integration_utils.delete_integration_by_id(
+                    integration_id, IntegrationType.USER
+                )
+        except Exception as e:
+            logger.warning(
+                f"Could not remove the user integrations of project {project_name}: {e}"
+            )
         try:
             project_utils.remove_all_project_integrations(project_name)
         except Exception as e:
@@ -279,14 +290,16 @@ def test_create_ms_teams_integration_duplicate_returns_409(
 @pytest.mark.project_integration
 @pytest.mark.api
 def test_create_ms_teams_integration_cross_project_assistant_returns_400(
-    default_llm, assistant_factory, project, integration_utils
+    default_llm, assistant_factory, project, ms_teams_project, integration_utils
 ):
     """POST /v1/settings/project with an assistant from a different project returns HTTP 400.
 
     validate_ms_teams_request.belongs_to_project rejects assistant_ids that do not
     belong to the target project_name.
     """
-    # Create an isolated second project
+    # The target project is fresh, so no MS Teams row can already exist there (a 409
+    # would hide the 400); the assistant lives in a second fresh project
+    target_project = ms_teams_project()
     project_b = project()
 
     # Create an assistant scoped to project B
@@ -295,10 +308,10 @@ def test_create_ms_teams_integration_cross_project_assistant_returns_400(
         project_name=project_b.name,
     )
 
-    # Attempt to create ms_teams for PROJECT using an assistant from project B
+    # Attempt to create ms_teams for the target project using an assistant from project B
     alias = get_random_name()
     request = _ms_teams_request(
-        project_name=PROJECT,
+        project_name=target_project.name,
         alias=alias,
         assistant_ids=[assistant_in_b.id],
     )
