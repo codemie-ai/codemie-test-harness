@@ -19,7 +19,7 @@
 - A feature disabled on the stand: stop and report, never skip around it.
 - On weekends Keycloak tool tests and ReportPortal are off; their failures are environmental.
 - Commit titles: `<type>(test-harness): <subject>`; body ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- Run tests with `poetry run pytest ... -n 4 --dist=loadgroup --reruns 0` and once without `-n`. In zsh pass several paths through an array (`files=(a b); pytest "${files[@]}"`).
+- Run tests with `poetry run pytest ... -n 4 --dist=loadgroup --reruns 0` and once without `-n`. UI tests always add `--ui-headless` (the harness opens a visible browser otherwise). In zsh pass several paths through an array (`files=(a b); pytest "${files[@]}"`).
 - Before each commit: `poetry run ruff check <files>` and `poetry run ruff format --check <files>`.
 
 ---
