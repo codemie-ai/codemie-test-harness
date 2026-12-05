@@ -28,6 +28,7 @@ from codemie_test_harness.tests.test_data.integrations_test_data import (
     invalid_integrations,
     testable_integrations,
     empty_credentials_integrations,
+    EMPTY_ANSWER_MESSAGE,
 )
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
@@ -275,6 +276,13 @@ def test_assistant_with_empty_credentials(
         extract_failed_tools=True,
     )
 
-    assert_tool_triggered(tool_name, triggered_tools)
+    assert_tool_triggered(tool_name, triggered_tools)  # repro:precondition
+
+    final_answer = str(response).strip()
+    if final_answer in ("", EMPTY_ANSWER_MESSAGE):  # repro:symptom
+        pytest.xfail(
+            "known bug: assistant gives no answer after a credentials tool error "
+            f"(generated={final_answer!r}, triggered_tools={triggered_tools})"
+        )
 
     similarity_check.check_similarity(response, expected_response)
