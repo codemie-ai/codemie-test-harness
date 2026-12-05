@@ -81,10 +81,10 @@ def _remove_integrations(
 ) -> None:
     """Delete the project integrations of each project, then the user's own integrations.
 
-    delete_project_cascade leaves integrations behind, so they go first. The user-scope
-    list can also return global integrations (is_global=True) other users own, such as one
-    a test on another xdist worker is using, so only those whose user_id (the owner) is
-    this user's are deleted. A failure is logged, so the rest of the teardown still runs.
+    delete_project_cascade leaves integrations behind, so they go first. Only user-scope
+    integrations whose user_id (the owner) is this user's are deleted, so the teardown
+    never removes another user's integration even if the list returns one. A failure is
+    logged, so the rest of the teardown still runs.
     """
     user_project_utils = ProjectUtils(user_client)
     for project in projects:

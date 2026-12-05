@@ -113,7 +113,7 @@ def test_create_public_git_datasource_without_integration_ui(
 @pytest.mark.prod_regression
 @pytest.mark.ui_login_as("platform_user")
 def test_private_git_repo_without_integration_shows_error_notification(
-    page, platform_user
+    page, platform_user, cleanup_platform_user_datasources
 ):
     """Submitting a private repo URL without integration shows an error notification.
 
@@ -132,7 +132,7 @@ def test_private_git_repo_without_integration_shows_error_notification(
     create_page.dismiss_guided_tour_if_shown()
 
     # Attempt creation — the health check will fail for the private repo
-    create_page.create_git_datasource(
+    datasource_name = create_page.create_git_datasource(
         repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
         branch="main",
         # no integration — private repo, will be rejected by health check; the
@@ -140,6 +140,8 @@ def test_private_git_repo_without_integration_shows_error_notification(
         # @case git-datasource-creation-integration-field_TC_001
         expect_empty_integration=True,
     )
+    # No datasource is expected; if one is created anyway, remove it after the test
+    cleanup_platform_user_datasources.append(datasource_name)
 
     # AC-6: Error notification visible; no datasource created
     create_page.should_see_public_access_error_notification()
