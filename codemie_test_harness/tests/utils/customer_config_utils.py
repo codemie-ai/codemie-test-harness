@@ -19,9 +19,16 @@ entry point tests should use for customer-config reads/writes instead of
 calling ``client.customer_config``/``client.dynamic_config`` directly.
 """
 
+import time
+
 from codemie_sdk import CodeMieClient
 
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
+
+# The backend keeps customer-config overrides in a process-local cache on every pod
+# (its CUSTOMER_CONFIG_CACHE_TTL_SECONDS default). A write expires the cache only on the
+# pod that served it; the other pods keep the old value for up to this many seconds.
+CUSTOMER_CONFIG_CACHE_TTL_SECONDS = 60
 
 
 class CustomerConfigUtils(BaseUtils):
@@ -29,6 +36,27 @@ class CustomerConfigUtils(BaseUtils):
 
     def __init__(self, client: CodeMieClient):
         super().__init__(client)
+
+    def wait_until_applied_everywhere(
+        self, written_at: float, margin_seconds: int = 5
+    ) -> None:
+        """Wait until every pod's override cache has expired since a write.
+
+        A write is applied at once only on the pod that served it; every other pod
+        serves its cached value until the cache TTL runs out. Polling a read cannot prove
+        the change reached all pods, because each read lands on one pod only. The
+        staleness is bounded by the TTL, so waiting until ``written_at`` plus the TTL
+        and a margin is the only reliable check. This is the documented exception to
+        the no-fixed-sleep rule.
+
+        Args:
+            written_at: ``time.monotonic()`` taken right after the write returned.
+            margin_seconds: Extra seconds on top of the TTL.
+        """
+        deadline = written_at + CUSTOMER_CONFIG_CACHE_TTL_SECONDS + margin_seconds
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(remaining)
 
     def reset_setting(self, component_id: str) -> None:
         """Reset a component setting to its YAML default.
