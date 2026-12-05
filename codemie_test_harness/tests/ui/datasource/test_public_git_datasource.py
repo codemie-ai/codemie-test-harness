@@ -26,6 +26,7 @@ Scenarios:
 """
 
 import pytest
+from hamcrest import assert_that, not_none
 
 from codemie_test_harness.tests.ui.pageobject.datasources.create_edit_datasource_page import (
     CreateEditDatasourcePage,
@@ -41,9 +42,6 @@ from codemie_test_harness.tests.utils.credentials_manager import CredentialsMana
 from codemie_test_harness.tests.utils.marketplace_management_utils import (
     personal_project_of,
 )
-
-# Both tests sign in as a fresh platform_user, who has no Git integration.
-pytestmark = pytest.mark.xdist_group("ui_public_git_datasource")
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +69,12 @@ def test_create_public_git_datasource_without_integration_ui(
     datasource_page = DataSourcePage(page)
 
     user = platform_user.client.users.about_me()
+    personal_project = personal_project_of(user)
+    assert_that(
+        personal_project,
+        not_none(),
+        "the fresh user must have a personal project to check the datasource row against",
+    )
 
     create_page.navigate_to()
     create_page.dismiss_guided_tour_if_shown()
@@ -91,7 +95,7 @@ def test_create_public_git_datasource_without_integration_ui(
     datasource_page.should_see_table_row_with_values(
         name=datasource_name,
         status=DataSourceStatus.COMPLETED,
-        project=personal_project_of(user),
+        project=personal_project,
         type_=DataSourceFilterType.CODE,
         created_by=user.name,
     )
