@@ -19,6 +19,10 @@ Covers the new ms_teams credential type:
   TC_003/TC_004 — update, parametrized over project- and user-scope (HTTP 200)
   TC_005 — singleton constraint (HTTP 409)
   TC_006 — cross-project assistant ownership (HTTP 400)
+
+Each test that creates the per-project singleton does so in a project of its own (the
+`project` fixture), so tests on other xdist workers and rows left by an interrupted run
+cannot collide with it.
 """
 
 from typing import Optional
@@ -66,32 +70,6 @@ def _ms_teams_request(
 
 
 # ---------------------------------------------------------------------------
-# Module-scoped pre-clean: remove any stale MSTeams integration from the
-# test project so TC-002, TC-003/TC-004, and TC-005 start from a clean slate.
-# Each test that creates an integration already deletes it on exit;
-# this fixture only handles leftover rows from a previously interrupted run.
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module", autouse=True)
-def cleanup_stale_ms_teams_integration(integration_utils):
-    """Delete any pre-existing MSTeams project/user integrations before this module runs.
-
-    Needed because the singleton constraint (one ms_teams row per project) causes
-    TC-002, TC-003/TC-004, and TC-005 to fail with HTTP 409 if a previous test run
-    was interrupted before its per-test cleanup could execute.  Runs once per module,
-    before any test in the file.  Covers both scopes since TC-003/TC-004 now creates
-    ms_teams integrations for both IntegrationType.PROJECT and IntegrationType.USER.
-    """
-    integration_utils.delete_integrations_by_type(
-        IntegrationType.PROJECT, CredentialTypes.MS_TEAMS
-    )
-    integration_utils.delete_integrations_by_type(
-        IntegrationType.USER, CredentialTypes.MS_TEAMS
-    )
-
-
-# ---------------------------------------------------------------------------
 # TC_002 — create ms_teams integration returns HTTP 200
 # ---------------------------------------------------------------------------
 
@@ -99,12 +77,13 @@ def cleanup_stale_ms_teams_integration(integration_utils):
 @pytest.mark.integration
 @pytest.mark.project_integration
 @pytest.mark.api
-def test_create_ms_teams_integration_succeeds(assistant, integration_utils):
+def test_create_ms_teams_integration_succeeds(project, assistant, integration_utils):
     """POST /v1/settings/project with credential_type='MSTeams' returns HTTP 200."""
-    assistant_obj = assistant()
+    target_project = project()
+    assistant_obj = assistant(project_name=target_project.name)
     alias = get_random_name()
     request = _ms_teams_request(
-        project_name=PROJECT,
+        project_name=target_project.name,
         alias=alias,
         assistant_ids=[assistant_obj.id],
     )
@@ -145,20 +124,25 @@ def test_create_ms_teams_integration_succeeds(assistant, integration_utils):
     ids=[IntegrationType.PROJECT, IntegrationType.USER],
 )
 def test_update_ms_teams_integration_succeeds(
-    default_llm, assistant_factory, integration_utils, setting_type
+    project, default_llm, assistant_factory, integration_utils, setting_type
 ):
     """PUT /v1/settings/{project|user}/{setting_id} updates assistant_ids and returns HTTP 200.
 
     Parametrized over IntegrationType.PROJECT and IntegrationType.USER — ms_teams
     now supports creating and updating the integration at either scope.
     """
-    assistant_1 = assistant_factory.create(llm_model_type=default_llm.base_name)
-    assistant_2 = assistant_factory.create(llm_model_type=default_llm.base_name)
+    target_project = project()
+    assistant_1 = assistant_factory.create(
+        llm_model_type=default_llm.base_name, project_name=target_project.name
+    )
+    assistant_2 = assistant_factory.create(
+        llm_model_type=default_llm.base_name, project_name=target_project.name
+    )
     alias = get_random_name()
 
     # Create ms_teams integration with assistant_1
     create_request = _ms_teams_request(
-        project_name=PROJECT,
+        project_name=target_project.name,
         alias=alias,
         assistant_ids=[assistant_1.id],
         setting_type=setting_type,
@@ -169,7 +153,7 @@ def test_update_ms_teams_integration_succeeds(
     try:
         # Update with assistant_2
         update_request = _ms_teams_request(
-            project_name=PROJECT,
+            project_name=target_project.name,
             alias=alias,
             assistant_ids=[assistant_2.id],
             setting_type=setting_type,
@@ -211,16 +195,17 @@ def test_update_ms_teams_integration_succeeds(
 @pytest.mark.project_integration
 @pytest.mark.api
 def test_create_ms_teams_integration_duplicate_returns_409(
-    assistant, integration_utils
+    project, assistant, integration_utils
 ):
     """Second ms_teams creation for same project returns HTTP 409.
 
     check_ms_teams_singleton enforces one ms_teams row per project.
     """
-    assistant_obj = assistant()
+    target_project = project()
+    assistant_obj = assistant(project_name=target_project.name)
     alias_1 = get_random_name()
     first_request = _ms_teams_request(
-        project_name=PROJECT,
+        project_name=target_project.name,
         alias=alias_1,
         assistant_ids=[assistant_obj.id],
     )
@@ -232,7 +217,7 @@ def test_create_ms_teams_integration_duplicate_returns_409(
     try:
         alias_2 = get_random_name()
         second_request = _ms_teams_request(
-            project_name=PROJECT,
+            project_name=target_project.name,
             alias=alias_2,
             assistant_ids=[assistant_obj.id],
         )
