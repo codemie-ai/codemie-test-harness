@@ -16,6 +16,10 @@
 UI E2E tests: Allow creating Git datasource for public
 repositories without specifying an integration.
 
+Both tests sign in as platform_user, who has no Git integration, so the form has
+nothing it could select by itself. The datasource goes to the user's personal
+project, which the create form preselects.
+
 Scenarios:
     TC-002  Create public Git datasource without integration (UI)
     TC-007  UI shows error notification when private repo used without integration
@@ -23,7 +27,6 @@ Scenarios:
 
 import pytest
 
-from codemie_test_harness.tests import PROJECT, TEST_USER
 from codemie_test_harness.tests.ui.pageobject.datasources.create_edit_datasource_page import (
     CreateEditDatasourcePage,
 )
@@ -35,6 +38,12 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceStatus,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.marketplace_management_utils import (
+    personal_project_of,
+)
+
+# Both tests sign in as a fresh platform_user, who has no Git integration.
+pytestmark = pytest.mark.xdist_group("ui_public_git_datasource")
 
 
 # ---------------------------------------------------------------------------
@@ -45,10 +54,10 @@ from codemie_test_harness.tests.utils.credentials_manager import CredentialsMana
 @pytest.mark.datasource
 @pytest.mark.git
 @pytest.mark.ui
-@pytest.mark.not_for_parallel_run
 @pytest.mark.prod_regression
+@pytest.mark.ui_login_as("platform_user")
 def test_create_public_git_datasource_without_integration_ui(
-    page, cleanup_file_datasources
+    page, platform_user, cleanup_platform_user_datasources
 ):
     """Public repo without an integration: datasource reaches COMPLETED status.
 
@@ -61,10 +70,13 @@ def test_create_public_git_datasource_without_integration_ui(
     create_page = CreateEditDatasourcePage(page)
     datasource_page = DataSourcePage(page)
 
+    user = platform_user.client.users.about_me()
+
     create_page.navigate_to()
+    create_page.dismiss_guided_tour_if_shown()
 
     datasource_name = create_page.create_git_datasource(
-        project_name=PROJECT,
+        # no project_name — the form preselects the user's personal project
         repo_link=CredentialsManager.get_parameter("GITHUB_PUBLIC_PROJECT"),
         branch="main",
         # no integration — public repo, no credentials needed; the Git form
@@ -72,15 +84,16 @@ def test_create_public_git_datasource_without_integration_ui(
         # @case git-datasource-creation-integration-field_TC_001
         expect_empty_integration=True,
     )
-    cleanup_file_datasources.append(datasource_name)
+    cleanup_platform_user_datasources.append(datasource_name)
 
     # AC-1, AC-4, AC-5: Datasource created successfully, indexing completes
+    datasource_page.dismiss_guided_tour_if_shown()
     datasource_page.should_see_table_row_with_values(
         name=datasource_name,
         status=DataSourceStatus.COMPLETED,
-        project=PROJECT,
+        project=personal_project_of(user),
         type_=DataSourceFilterType.CODE,
-        created_by=TEST_USER,
+        created_by=user.name,
     )
 
 
@@ -93,9 +106,11 @@ def test_create_public_git_datasource_without_integration_ui(
 @pytest.mark.datasource
 @pytest.mark.git
 @pytest.mark.ui
-@pytest.mark.not_for_parallel_run
 @pytest.mark.prod_regression
-def test_private_git_repo_without_integration_shows_error_notification(page):
+@pytest.mark.ui_login_as("platform_user")
+def test_private_git_repo_without_integration_shows_error_notification(
+    page, platform_user
+):
     """Submitting a private repo URL without integration shows an error notification.
 
     The frontend health check (useCreateIndex.ts) probes the repo before creation.
@@ -110,10 +125,10 @@ def test_private_git_repo_without_integration_shows_error_notification(page):
     create_page = CreateEditDatasourcePage(page)
 
     create_page.navigate_to()
+    create_page.dismiss_guided_tour_if_shown()
 
     # Attempt creation — the health check will fail for the private repo
     create_page.create_git_datasource(
-        project_name=PROJECT,
         repo_link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
         branch="main",
         # no integration — private repo, will be rejected by health check; the
