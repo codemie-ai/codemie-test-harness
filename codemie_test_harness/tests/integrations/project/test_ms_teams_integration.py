@@ -21,10 +21,11 @@ Covers the new ms_teams credential type:
   TC_006 — cross-project assistant ownership (HTTP 400)
 
 Each test that creates the per-project singleton does so in a project of its own (the
-`project` fixture), so tests on other xdist workers and rows left by an interrupted run
+`ms_teams_project` fixture), so tests on other xdist workers and rows left by an interrupted run
 cannot collide with it.
 """
 
+import logging
 from typing import Optional
 
 import pytest
@@ -39,6 +40,8 @@ from codemie_sdk.models.integration import (
 )
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +73,37 @@ def _ms_teams_request(
 
 
 # ---------------------------------------------------------------------------
+# Fixture: fresh project whose integrations are removed before it is deleted
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ms_teams_project(project, project_utils):
+    """Factory of fresh projects; on teardown removes each project's integrations first.
+
+    Deleting a project does not remove its integrations, so a row a failed test left
+    behind would leak. This fixture depends on `project`, so it is torn down before the
+    project is deleted. A failure is logged and the teardown goes on.
+    """
+    created = []
+
+    def _create(**kwargs):
+        created_project = project(**kwargs)
+        created.append(created_project.name)
+        return created_project
+
+    yield _create
+
+    for project_name in created:
+        try:
+            project_utils.remove_all_project_integrations(project_name)
+        except Exception as e:
+            logger.warning(
+                f"Could not remove the integrations of project {project_name}: {e}"
+            )
+
+
+# ---------------------------------------------------------------------------
 # TC_002 — create ms_teams integration returns HTTP 200
 # ---------------------------------------------------------------------------
 
@@ -77,9 +111,11 @@ def _ms_teams_request(
 @pytest.mark.integration
 @pytest.mark.project_integration
 @pytest.mark.api
-def test_create_ms_teams_integration_succeeds(project, assistant, integration_utils):
+def test_create_ms_teams_integration_succeeds(
+    ms_teams_project, assistant, integration_utils
+):
     """POST /v1/settings/project with credential_type='MSTeams' returns HTTP 200."""
-    target_project = project()
+    target_project = ms_teams_project()
     assistant_obj = assistant(project_name=target_project.name)
     alias = get_random_name()
     request = _ms_teams_request(
@@ -124,14 +160,14 @@ def test_create_ms_teams_integration_succeeds(project, assistant, integration_ut
     ids=[IntegrationType.PROJECT, IntegrationType.USER],
 )
 def test_update_ms_teams_integration_succeeds(
-    project, default_llm, assistant_factory, integration_utils, setting_type
+    ms_teams_project, default_llm, assistant_factory, integration_utils, setting_type
 ):
     """PUT /v1/settings/{project|user}/{setting_id} updates assistant_ids and returns HTTP 200.
 
     Parametrized over IntegrationType.PROJECT and IntegrationType.USER — ms_teams
     now supports creating and updating the integration at either scope.
     """
-    target_project = project()
+    target_project = ms_teams_project()
     assistant_1 = assistant_factory.create(
         llm_model_type=default_llm.base_name, project_name=target_project.name
     )
@@ -195,13 +231,13 @@ def test_update_ms_teams_integration_succeeds(
 @pytest.mark.project_integration
 @pytest.mark.api
 def test_create_ms_teams_integration_duplicate_returns_409(
-    project, assistant, integration_utils
+    ms_teams_project, assistant, integration_utils
 ):
     """Second ms_teams creation for same project returns HTTP 409.
 
     check_ms_teams_singleton enforces one ms_teams row per project.
     """
-    target_project = project()
+    target_project = ms_teams_project()
     assistant_obj = assistant(project_name=target_project.name)
     alias_1 = get_random_name()
     first_request = _ms_teams_request(
