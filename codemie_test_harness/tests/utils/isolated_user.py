@@ -72,6 +72,24 @@ class IsolatedUser:
     analytics_utils: AnalyticsUtils
 
 
+def _list_user_integrations(integration_utils: IntegrationUtils) -> list:
+    """Every user-scope integration the user can see, read page by page.
+
+    The list includes global integrations of other users, so on a busy stand this user's
+    own rows can be past the first page.
+    """
+    rows: list = []
+    page = 0
+    while True:
+        chunk = integration_utils.list_integrations(
+            IntegrationType.USER, page=page, per_page=INTEGRATIONS_PER_PAGE
+        )
+        rows.extend(chunk)
+        if len(chunk) < INTEGRATIONS_PER_PAGE:
+            return rows
+        page += 1
+
+
 def _remove_integrations(
     user_client: CodeMieClient, user_id: str, projects: list[str]
 ) -> None:
@@ -90,9 +108,7 @@ def _remove_integrations(
             logger.warning(f"{TEARDOWN}: integrations of project {project}: {e}")
     integration_utils = IntegrationUtils(user_client)
     try:
-        own_integrations = integration_utils.list_integrations(
-            IntegrationType.USER, per_page=INTEGRATIONS_PER_PAGE
-        )
+        own_integrations = _list_user_integrations(integration_utils)
     except Exception as e:
         logger.warning(f"{TEARDOWN}: listing user integrations: {e}")
         return
@@ -118,7 +134,7 @@ def isolated_user_session(
     the role is active on every backend replica. It creates its two projects itself, so it
     is their creator and a member of both.
 
-    Teardown order: the project integrations of each project, the user-scope and global
+    Teardown order: the user's conversations, the project integrations of each project, the user-scope and global
     integrations this user owns, each project with everything scoped to it (as the harness
     admin, admin_project_utils), and last the user. Tests get a client logged in after the
     projects exist, so its token carries both memberships.
@@ -148,6 +164,10 @@ def isolated_user_session(
                 analytics_utils=AnalyticsUtils(user_client),
             )
         finally:
+            try:
+                ConversationUtils(user_client).delete_all_conversations()
+            except Exception as e:
+                logger.warning(f"{TEARDOWN}: conversations: {e}")
             _remove_integrations(user_client, user.user_id, projects)
             for project in projects:
                 try:
