@@ -120,6 +120,7 @@ def test_clone_count_badge_updates_after_ui_clone(
     # The clone form may open with an empty name field; always fill a unique name
     # before saving so the Save button is not blocked by validation.
     create_page = CreateEditAssistantPage(page)
+    create_page.dismiss_guided_tour_if_shown()
     cloned_name = get_random_name()
     create_page.fill_name(cloned_name)
     cleanup_cloned_assistants.append(cloned_name)
@@ -192,7 +193,6 @@ def seeded_marketplace_assistant(
     FAVORITES_METRICS_SCENARIOS,
     indirect=True,
 )
-@pytest.mark.prod_regression
 def test_favorites_card_metrics_match_marketplace_card(
     page, seeded_marketplace_assistant
 ):
