@@ -98,15 +98,17 @@ class SimilarityThresholdRow:
 
 
 # Critical is inclusive (score >= critical fails), then Optional (score >= optional warns).
+# Adjacent rows expect different verdicts, so a read that still serves the previous row's
+# thresholds (config cache lag) cannot satisfy the next row's poll.
 SIMILARITY_THRESHOLD_ROWS = {
     "critical_at_score": SimilarityThresholdRow(at, just_below, VERDICT_FAILED),
     "critical_just_above_score": SimilarityThresholdRow(
         just_above, just_below, VERDICT_WARNING
     ),
-    "optional_at_score": SimilarityThresholdRow(just_above, at, VERDICT_WARNING),
     "optional_just_above_score": SimilarityThresholdRow(
         maximum, just_above, VERDICT_PASSED
     ),
+    "optional_at_score": SimilarityThresholdRow(just_above, at, VERDICT_WARNING),
     "critical_below_score": SimilarityThresholdRow(
         just_below, just_below, VERDICT_FAILED
     ),
