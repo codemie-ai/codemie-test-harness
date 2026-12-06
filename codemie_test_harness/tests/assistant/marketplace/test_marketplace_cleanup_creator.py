@@ -507,6 +507,11 @@ def similarity_match(cleanup_audit, marketplace_management_utils):
     list(SIMILARITY_THRESHOLD_ROWS.values()),
     ids=list(SIMILARITY_THRESHOLD_ROWS),
 )
+@pytest.mark.skipif(
+    not EnvironmentResolver.is_preview(),
+    reason="overrides the deployment-wide marketplaceSimilarity thresholds, which only the "
+    "preview environment permits (destructive testing is not allowed elsewhere)",
+)
 @pytest.mark.api
 def test_similarity_verdict_follows_score_against_effective_thresholds(
     row: SimilarityThresholdRow,
