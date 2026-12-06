@@ -65,7 +65,10 @@ from codemie_test_harness.tests.test_data.marketplace_cleanup_test_data import (
     SIMILARITY_THRESHOLD_ROWS,
     SYSTEM_CREATOR,
     VERDICT_FAILED,
+    VERDICT_PASSED,
     SimilarityThresholdRow,
+    just_below,
+    maximum,
     threshold_text,
 )
 from codemie_test_harness.tests.test_data.file_test_data import file_test_data
@@ -498,6 +501,78 @@ def similarity_match(cleanup_audit, marketplace_management_utils):
     return match
 
 
+# The customer-config cache keeps a read up to CUSTOMER_CONFIG_CACHE_TTL_SECONDS (60 s) behind a
+# write on another pod; the poll outlasts that window.
+SIMILARITY_POLL_TIMEOUT = 75
+SIMILARITY_POLL_INTERVAL = 2
+
+
+def _save_thresholds_and_poll_verdict(
+    critical: float,
+    optional: float,
+    verdict: str,
+    similarity_match,
+    similarity_setting,
+    customer_config_utils,
+    marketplace_management_utils,
+):
+    """Save the Critical and Optional thresholds, then read the detail until it shows ``verdict``.
+
+    Returns the last detail read, whether or not it showed ``verdict``.
+    """
+    customer_config_utils.save_setting(
+        SIMILARITY_COMPONENT_ID,
+        {
+            **similarity_setting,
+            "criticalThreshold": threshold_text(critical),
+            "optionalThreshold": threshold_text(optional),
+        },
+    )
+    return poll_until(
+        lambda: marketplace_management_utils.get_detail(similarity_match.assistant_id),
+        lambda read: read.similarity_verdict == verdict,
+        timeout=SIMILARITY_POLL_TIMEOUT,
+        interval=SIMILARITY_POLL_INTERVAL,
+    )
+
+
+def _observe_contrast_verdict(
+    row: SimilarityThresholdRow,
+    score: float,
+    similarity_match,
+    similarity_setting,
+    customer_config_utils,
+    marketplace_management_utils,
+):
+    """Make the detail show a verdict other than ``row.verdict`` before the row's thresholds are written.
+
+    The detail does not echo the thresholds it used, so a read that still serves older thresholds
+    could show the row's verdict by chance. After this contrast, a stale read can only show the
+    contrast verdict. A row expecting passed contrasts with failed (both thresholds just below the
+    score); any other row contrasts with passed (both thresholds at the maximum).
+    """
+    if row.verdict == VERDICT_PASSED:
+        contrast_threshold, contrast_verdict = just_below(score), VERDICT_FAILED
+    else:
+        contrast_threshold, contrast_verdict = maximum(score), VERDICT_PASSED
+    detail = _save_thresholds_and_poll_verdict(
+        contrast_threshold,
+        contrast_threshold,
+        contrast_verdict,
+        similarity_match,
+        similarity_setting,
+        customer_config_utils,
+        marketplace_management_utils,
+    )
+    assert_that(
+        detail.similarity_verdict,
+        equal_to(contrast_verdict),
+        f"the contrast verdict {contrast_verdict!r} (critical and optional {contrast_threshold!r} "
+        f"for score {score!r}) was never observed within {SIMILARITY_POLL_TIMEOUT} s, so the "
+        f"row's verdict {row.verdict!r} could not be told apart from a stale read",
+    )
+
+
 # @case marketplace-cleanup-queue-shows-similarity_TC_001
 @pytest.mark.xdist_group(name="marketplace_cleanup_audit")
 @pytest.mark.marketplace
@@ -521,21 +596,24 @@ def test_similarity_verdict_follows_score_against_effective_thresholds(
     marketplace_management_utils,
 ):
     score = similarity_match.score
-    critical, optional = row.critical(score), row.optional(score)
-    customer_config_utils.save_setting(
-        SIMILARITY_COMPONENT_ID,
-        {
-            **similarity_setting,
-            "criticalThreshold": threshold_text(critical),
-            "optionalThreshold": threshold_text(optional),
-        },
+    _observe_contrast_verdict(
+        row,
+        score,
+        similarity_match,
+        similarity_setting,
+        customer_config_utils,
+        marketplace_management_utils,
     )
 
-    detail = poll_until(
-        lambda: marketplace_management_utils.get_detail(similarity_match.assistant_id),
-        lambda read: read.similarity_verdict == row.verdict,
-        timeout=30,
-        interval=2,
+    critical, optional = row.critical(score), row.optional(score)
+    detail = _save_thresholds_and_poll_verdict(
+        critical,
+        optional,
+        row.verdict,
+        similarity_match,
+        similarity_setting,
+        customer_config_utils,
+        marketplace_management_utils,
     )
 
     for field in ("similarity_verdict", "similarity_failed"):
