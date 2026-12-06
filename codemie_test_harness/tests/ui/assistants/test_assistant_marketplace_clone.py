@@ -193,7 +193,6 @@ def seeded_marketplace_assistant(
     FAVORITES_METRICS_SCENARIOS,
     indirect=True,
 )
-@pytest.mark.prod_regression
 def test_favorites_card_metrics_match_marketplace_card(
     page, seeded_marketplace_assistant
 ):
