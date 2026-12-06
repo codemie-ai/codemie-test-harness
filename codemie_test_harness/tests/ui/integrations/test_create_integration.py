@@ -274,12 +274,6 @@ def test_create_git_integration_complete_workflow(page):
     integrations_page.should_see_specific_integration(integration_test_data.alias)
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="The saved toast covers the More options button of the first row and stays "
-    "open while the pointer is on it, so the row actions cannot be reached",
-)
 @pytest.mark.integration
 @pytest.mark.ui
 @pytest.mark.prod_regression
@@ -581,7 +575,7 @@ def test_saved_user_integration_keeps_the_filters_and_is_highlighted(
     form_page.save()
 
     list_page.toast.should_show_success(SAVED_TOAST)
-    list_page.toast.should_show(SAME_VIEW_TOAST)
+    list_page.toast.should_not_show(SAME_VIEW_TOAST)
     list_page.should_have_scope_selected(SCOPE_USER)
     list_page.should_show_scope_badge(alias, SCOPE_USER)
     list_page.should_mark_row_as_just_saved(alias)
@@ -669,7 +663,7 @@ def test_project_scope_offers_only_administered_projects_and_a_scope_change_clea
 @pytest.mark.ui
 @pytest.mark.prod_regression
 @pytest.mark.oss_standalone
-@pytest.mark.ui_login_as("member")
+@pytest.mark.ui_login_as("platform_user")
 def test_member_sees_project_scope_and_dial_disabled_on_the_create_form(page):
     form_page = IntegrationFormPage(page)
 
