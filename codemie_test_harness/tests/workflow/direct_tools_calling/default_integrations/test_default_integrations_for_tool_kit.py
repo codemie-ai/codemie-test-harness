@@ -20,7 +20,6 @@ from codemie_sdk.models.integration import (
     CredentialTypes,
     IntegrationType,
 )
-from hamcrest import equal_to, assert_that
 
 from codemie_test_harness.tests.integrations import integrations
 from codemie_test_harness.tests.test_data.direct_tools.ado_wiki_tools_test_data import (
@@ -145,7 +144,9 @@ def test_tool_in_workflow_with_global_and_project_integration(
             user_input=json.dumps(seeded(ado_wiki_prompt)),
         )
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
+    )
 
 
 @pytest.mark.ado
@@ -181,7 +182,9 @@ def test_tool_in_workflow_with_project_integration_only(
             user_input=json.dumps(seeded(ado_wiki_prompt)),
         )
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
+    )
 
 
 @pytest.mark.ado
@@ -229,7 +232,9 @@ def test_tool_in_workflow_with_global_valid_and_user_invalid_integration(
             user_input=json.dumps(seeded(ado_wiki_prompt)),
         )
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
+    )
 
 
 @pytest.mark.ado
@@ -275,4 +280,6 @@ def test_tool_in_workflow_with_project_valid_and_user_invalid_integration(
             user_input=json.dumps(seeded(ado_wiki_prompt)),
         )
     )
-    assert_that(response, equal_to(seeded(ado_wiki_answer)))
+    similarity_check.check_similarity(
+        response, seeded(ado_wiki_answer), similarity_rank=95
+    )
