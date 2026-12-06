@@ -26,7 +26,7 @@ Scenarios:
 """
 
 import pytest
-from hamcrest import assert_that, not_none
+from hamcrest import assert_that, equal_to, not_none
 
 from codemie_test_harness.tests.ui.pageobject.datasources.create_edit_datasource_page import (
     CreateEditDatasourcePage,
@@ -39,6 +39,7 @@ from codemie_test_harness.tests.ui.test_data.datasource_test_data import (
     DataSourceStatus,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.marketplace_management_utils import (
     personal_project_of,
 )
@@ -140,8 +141,16 @@ def test_private_git_repo_without_integration_shows_error_notification(
         # @case git-datasource-creation-integration-field_TC_001
         expect_empty_integration=True,
     )
-    # No datasource is expected; if one is created anyway, remove it after the test
+    # No datasource is expected; if one is created anyway, the test fails and teardown removes it
     cleanup_platform_user_datasources.append(datasource_name)
 
     # AC-6: Error notification visible; no datasource created
     create_page.should_see_public_access_error_notification()
+    personal_project = personal_project_of(platform_user.client.users.about_me())
+    assert_that(
+        DataSourceUtils(platform_user.client).count_datasources_by_name(
+            datasource_name, project_name=personal_project
+        ),
+        equal_to(0),
+        "a private repo without an integration must not create a datasource",
+    )
