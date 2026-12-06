@@ -35,6 +35,7 @@ import pytest
 from hamcrest import (
     all_of,
     assert_that,
+    empty,
     equal_to,
     greater_than_or_equal_to,
     has_item,
@@ -405,7 +406,10 @@ def _serve_catalog_with_disabled_global_default(
 
     The disabled model and next_base_name are both flagged default; every other entry
     is not. Nothing on the platform changes: only this page sees the rewritten catalog.
+    Returns the list of URLs the rewrite served, so the test can check the page really
+    loaded its catalog through the route and not by some other request.
     """
+    served: list[str] = []
 
     def _rewrite(route):
         response = route.fetch()
@@ -418,8 +422,10 @@ def _serve_catalog_with_disabled_global_default(
             if entry["base_name"] == disabled_base_name:
                 entry["status"] = ModelStatus.DISABLED.value
         route.fulfill(response=response, json=catalog)
+        served.append(route.request.url)
 
     page.route(CATALOG_URL_PATTERN, _rewrite)
+    return served
 
 
 # @case models-tab-hides-disabled-models_TC_007
@@ -448,11 +454,16 @@ def test_reset_to_global_settings_proposes_the_next_enabled_model_for_a_disabled
     disabled_default, *candidates = offered[:-1]
     next_default = candidates[1]
     admin_project_utils.set_default_model(project_name, project_default.base_name)
-    _serve_catalog_with_disabled_global_default(
+    served_catalogs = _serve_catalog_with_disabled_global_default(
         page, disabled_default.base_name, next_default.base_name
     )
 
     models = _open_models_tab(page, project_name)
+    assert_that(
+        served_catalogs,
+        is_not(empty()),
+        "the Models tab must load its model catalog through the rewritten route",
+    )
     models.should_have_default_model_selected(
         DEFAULT_SELECT_LABEL, project_default.label
     )
