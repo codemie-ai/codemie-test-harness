@@ -462,5 +462,5 @@ def test_reopened_global_catalog_stdio_server_shows_catalog_config_and_reaches_t
     )
 
     edit_page.mcp_servers.click_mcp_config_next()
-    edit_page.mcp_servers.should_have_mcp_tools_step_open()
     edit_page.mcp_servers.should_not_show_message(COMMAND_URL_XOR_ERROR)
+    edit_page.mcp_servers.should_have_mcp_tools_step_open()
