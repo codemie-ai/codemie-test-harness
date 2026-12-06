@@ -12,16 +12,27 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import ExitStack
+from dataclasses import dataclass
+
 import pytest
 
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
+)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.logger_util import setup_logger
 from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
     new_logged_in_user,
+    new_service_account,
     user_email,
 )
+
+logger = setup_logger(__name__)
 
 
 @pytest.fixture
@@ -110,3 +121,84 @@ ACTOR_FIXTURES = {
 def actor_utils(request):
     """UserUtils bound to the platform role named by the indirect parameter (see ACTOR_FIXTURES)."""
     return UserUtils(request.getfixturevalue(ACTOR_FIXTURES[request.param]))
+
+
+@dataclass
+class ServiceAccountScene:
+    """Two projects, their members and two service accounts, for the user listing tests."""
+
+    project: str  # administered by project_admin; also holds plain_member, regular_member, service_account
+    foreign_project: (
+        str  # holds only foreign_service_account; project_admin is not a member
+    )
+    project_admin: LoggedInUser
+    plain_member: LoggedInUser
+    regular_member: LoggedInUser
+    service_account: LoggedInUser
+    foreign_service_account: LoggedInUser
+
+
+def _delete_project_with_members(project_utils, project_name):
+    try:
+        project_utils.delete_project_with_all_members(project_name)
+    except Exception as e:
+        logger.warning(f"Failed to delete project {project_name}: {e}")
+
+
+@pytest.fixture(scope="module")
+def service_account_scene(keycloak_utils, user_utils, admin_utils, project_utils):
+    """Users and projects the tests of one module share; the listings do not change them.
+
+    Created once per module (and per xdist worker): a project administered by a platform
+    user, with a plain member, a regular member and a service account, and a second project
+    the project admin does not belong to, with another service account. The roles are
+    asserted active before the first test. Projects are deleted first, then the users.
+    """
+    names = [get_random_name() for _ in range(2)]
+    with ExitStack() as cleanup:
+        project_admin, plain_member, regular_member = (
+            cleanup.enter_context(
+                new_logged_in_user(keycloak_utils, user_email(label), admin=False)
+            )
+            for label in ("svcpa", "svcpm", "svcrm")
+        )
+        service_account, foreign_service_account = (
+            cleanup.enter_context(
+                new_service_account(keycloak_utils, user_email(label), user_utils)
+            )
+            for label in ("svc", "svcfo")
+        )
+        # Registered after the users, so it runs first: projects, then users.
+        for name in names:
+            cleanup.callback(_delete_project_with_members, project_utils, name)
+        for name in names:
+            admin_utils.create_project(name)
+        project, foreign_project = names
+        user_utils.assign_user_to_project(
+            project_admin.user_id, project, is_project_admin=True
+        )
+        for account in (plain_member, regular_member, service_account):
+            user_utils.assign_user_to_project(account.user_id, project)
+        user_utils.assign_user_to_project(
+            foreign_service_account.user_id, foreign_project
+        )
+        wait_until_profile(
+            project_admin.client,
+            lambda profile: project in profile["applications_admin"],
+            f"project admin role in {project}",
+        )
+        wait_until_profile(
+            plain_member.client,
+            lambda profile: project in profile["applications"]
+            and project not in profile["applications_admin"],
+            f"plain membership of {project}",
+        )
+        yield ServiceAccountScene(
+            project=project,
+            foreign_project=foreign_project,
+            project_admin=project_admin,
+            plain_member=plain_member,
+            regular_member=regular_member,
+            service_account=service_account,
+            foreign_service_account=foreign_service_account,
+        )

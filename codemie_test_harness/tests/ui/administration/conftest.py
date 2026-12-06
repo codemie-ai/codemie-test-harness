@@ -50,6 +50,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
+    new_service_account,
     user_email,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
@@ -103,6 +104,45 @@ def _project_member_credentials(request, is_project_admin):
             logger.warning(f"Failed to unassign {user.email} from {project.name}: {e}")
 
     return user.email, user.password
+
+
+def _unassign_quietly(project_utils, project_name, user):
+    try:
+        project_utils.remove_user_from_project(project_name, user.user_id)
+    except Exception as e:
+        logger.warning(f"Failed to unassign {user.email} from {project_name}: {e}")
+
+
+@pytest.fixture
+def project_service_account(
+    keycloak_utils, user_utils, project_utils, ownership_project
+):
+    """A fresh service account that is a plain member of `ownership_project`.
+
+    Unassigned and deleted before the project is torn down.
+    """
+    with new_service_account(keycloak_utils, user_email("svc"), user_utils) as account:
+        project_utils.assign_user_to_project(
+            ownership_project.name, account.user_id, is_project_admin=False
+        )
+        yield account
+        _unassign_quietly(project_utils, ownership_project.name, account)
+
+
+@pytest.fixture
+def project_regular_member(keycloak_utils, project_utils, ownership_project):
+    """A fresh regular user that is a plain member of `ownership_project`.
+
+    Unassigned and deleted before the project is torn down.
+    """
+    with new_logged_in_user(
+        keycloak_utils, user_email("regular"), admin=False
+    ) as member:
+        project_utils.assign_user_to_project(
+            ownership_project.name, member.user_id, is_project_admin=False
+        )
+        yield member
+        _unassign_quietly(project_utils, ownership_project.name, member)
 
 
 @pytest.fixture
