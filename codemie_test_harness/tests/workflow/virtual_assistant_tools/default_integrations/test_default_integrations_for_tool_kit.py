@@ -58,6 +58,7 @@ def test_assistant_in_workflow_should_use_user_integration_by_default(
     user_integration,
     is_global,
     project_integration,
+    seeded,
 ):
     """
     Test to verify that an assistant should use USER integration by default
@@ -89,7 +90,7 @@ def test_assistant_in_workflow_should_use_user_integration_by_default(
         assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI
     )
     response = isolated_user.workflow_utils.execute_workflow(
-        test_workflow.id, assistant_and_state_name, user_input=ado_wiki_prompt
+        test_workflow.id, assistant_and_state_name, user_input=seeded(ado_wiki_prompt)
     )
 
     triggered_tools = (
@@ -99,7 +100,7 @@ def test_assistant_in_workflow_should_use_user_integration_by_default(
     )
     assert_tool_triggered(AzureDevOpsWikiTool.GET_WIKI, triggered_tools)
 
-    similarity_check.check_similarity(response, ado_wiki_answer)
+    similarity_check.check_similarity(response, seeded(ado_wiki_answer))
 
 
 @pytest.mark.ado
@@ -113,6 +114,7 @@ def test_assistant_in_workflow_with_global_and_project_integration(
     isolated_integration,
     isolated_workflow_with_virtual_assistant,
     similarity_check,
+    seeded,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not available,
@@ -139,7 +141,7 @@ def test_assistant_in_workflow_with_global_and_project_integration(
         assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI
     )
     response = isolated_user.workflow_utils.execute_workflow(
-        test_workflow.id, assistant_and_state_name, user_input=ado_wiki_prompt
+        test_workflow.id, assistant_and_state_name, user_input=seeded(ado_wiki_prompt)
     )
 
     triggered_tools = (
@@ -149,7 +151,7 @@ def test_assistant_in_workflow_with_global_and_project_integration(
     )
     assert_tool_triggered(AzureDevOpsWikiTool.GET_WIKI, triggered_tools)
 
-    similarity_check.check_similarity(response, ado_wiki_answer)
+    similarity_check.check_similarity(response, seeded(ado_wiki_answer))
 
 
 @pytest.mark.ado
@@ -163,6 +165,7 @@ def test_assistant_in_workflow_with_project_integration_only(
     isolated_integration,
     isolated_workflow_with_virtual_assistant,
     similarity_check,
+    seeded,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if it is the only one available.
@@ -179,7 +182,7 @@ def test_assistant_in_workflow_with_project_integration_only(
         assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI
     )
     response = isolated_user.workflow_utils.execute_workflow(
-        test_workflow.id, assistant_and_state_name, user_input=ado_wiki_prompt
+        test_workflow.id, assistant_and_state_name, user_input=seeded(ado_wiki_prompt)
     )
 
     triggered_tools = (
@@ -189,7 +192,7 @@ def test_assistant_in_workflow_with_project_integration_only(
     )
     assert_tool_triggered(AzureDevOpsWikiTool.GET_WIKI, triggered_tools)
 
-    similarity_check.check_similarity(response, ado_wiki_answer)
+    similarity_check.check_similarity(response, seeded(ado_wiki_answer))
 
 
 @pytest.mark.ado
@@ -203,6 +206,7 @@ def test_assistant_in_workflow_with_global_valid_and_user_invalid_integration(
     isolated_integration,
     isolated_workflow_with_virtual_assistant,
     similarity_check,
+    seeded,
 ):
     """
     Test to verify that an assistant should use GLOBAL integration if USER integration is not valid,
@@ -231,7 +235,7 @@ def test_assistant_in_workflow_with_global_valid_and_user_invalid_integration(
         assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI
     )
     response = isolated_user.workflow_utils.execute_workflow(
-        test_workflow.id, assistant_and_state_name, user_input=ado_wiki_prompt
+        test_workflow.id, assistant_and_state_name, user_input=seeded(ado_wiki_prompt)
     )
 
     triggered_tools = (
@@ -241,7 +245,7 @@ def test_assistant_in_workflow_with_global_valid_and_user_invalid_integration(
     )
     assert_tool_triggered(AzureDevOpsWikiTool.GET_WIKI, triggered_tools)
 
-    similarity_check.check_similarity(response, ado_wiki_answer)
+    similarity_check.check_similarity(response, seeded(ado_wiki_answer))
 
 
 @pytest.mark.ado
@@ -255,6 +259,7 @@ def test_assistant_in_workflow_with_project_valid_and_user_invalid_integration(
     isolated_integration,
     isolated_workflow_with_virtual_assistant,
     similarity_check,
+    seeded,
 ):
     """
     Test to verify that an assistant should use PROJECT integration if USER integration is not valid,
@@ -281,7 +286,7 @@ def test_assistant_in_workflow_with_project_valid_and_user_invalid_integration(
         assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI
     )
     response = isolated_user.workflow_utils.execute_workflow(
-        test_workflow.id, assistant_and_state_name, user_input=ado_wiki_prompt
+        test_workflow.id, assistant_and_state_name, user_input=seeded(ado_wiki_prompt)
     )
 
     triggered_tools = (
@@ -291,4 +296,4 @@ def test_assistant_in_workflow_with_project_valid_and_user_invalid_integration(
     )
     assert_tool_triggered(AzureDevOpsWikiTool.GET_WIKI, triggered_tools)
 
-    similarity_check.check_similarity(response, ado_wiki_answer)
+    similarity_check.check_similarity(response, seeded(ado_wiki_answer))

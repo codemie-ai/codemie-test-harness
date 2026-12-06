@@ -276,6 +276,7 @@ def test_assistant_with_default_integration_jira(
     get_environment() in [Environment.LOCALHOST, Environment.GCP],
     reason="Skipping this test on local environment",
 )
+@pytest.mark.xfail(reason="EPAM blocks gmail smtp now", strict=False)
 def test_assistant_with_default_integration_email(
     isolated_user,
     isolated_integration,
