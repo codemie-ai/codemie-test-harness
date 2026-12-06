@@ -23,7 +23,6 @@ from codemie_sdk.models.integration import (
 from hamcrest import equal_to, assert_that
 
 from codemie_test_harness.tests.integrations import integrations
-from codemie_test_harness.tests.enums.tools import AzureDevOpsWikiTool
 from codemie_test_harness.tests.test_data.direct_tools.ado_wiki_tools_test_data import (
     ado_wiki_get_test_data,
 )
@@ -34,6 +33,7 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 # Each test sets up its own precedence on the module's isolated_user; one worker, one user.
 pytestmark = pytest.mark.xdist_group("default_integrations_direct_tool_kit")
 
+ado_wiki_tool = ado_wiki_get_test_data[0][1]
 ado_wiki_prompt = ado_wiki_get_test_data[0][2]
 ado_wiki_answer = ado_wiki_get_test_data[0][3]
 
@@ -88,9 +88,7 @@ def test_tool_in_workflow_should_use_user_integration_by_default(
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = isolated_workflow_with_tool(
-        assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI_PAGE_COMMENTS_BY_ID
-    )
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
 
     response = (
         isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
@@ -138,9 +136,7 @@ def test_tool_in_workflow_with_global_and_project_integration(
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = isolated_workflow_with_tool(
-        assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID
-    )
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
 
     response = (
         isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
@@ -176,9 +172,7 @@ def test_tool_in_workflow_with_project_integration_only(
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = isolated_workflow_with_tool(
-        assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID
-    )
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
 
     response = (
         isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
@@ -226,9 +220,7 @@ def test_tool_in_workflow_with_global_valid_and_user_invalid_integration(
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = isolated_workflow_with_tool(
-        assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID
-    )
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
 
     response = (
         isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
@@ -274,9 +266,7 @@ def test_tool_in_workflow_with_project_valid_and_user_invalid_integration(
 
     assistant_and_state_name = get_random_name()
 
-    test_workflow = isolated_workflow_with_tool(
-        assistant_and_state_name, AzureDevOpsWikiTool.GET_WIKI_PAGE_BY_ID
-    )
+    test_workflow = isolated_workflow_with_tool(assistant_and_state_name, ado_wiki_tool)
 
     response = (
         isolated_user.workflow_utils.execute_workflow_without_prompt_modification(
