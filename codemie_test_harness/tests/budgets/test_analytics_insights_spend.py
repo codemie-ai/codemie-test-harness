@@ -41,7 +41,6 @@ from hamcrest import (
     greater_than,
     greater_than_or_equal_to,
     has_entries,
-    has_entry,
     not_,
 )
 
@@ -74,6 +73,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
 )
 from codemie_test_harness.tests.utils.analytics_utils import (
     assert_figures_close_to,
+    assert_insights_figure,
     table_diagnostics,
     sum_costs,
     wait_for_values_close_to,
@@ -289,11 +289,14 @@ def test_cli_spend_shows_in_insights_equal_to_the_ledger(
             f"{analytics_utils.get_cli_spending_rows(user_id)}"
         ),
     )
-    # Step 4: Requests by Model for the CLI.
-    assert_that(
-        analytics_utils.get_model_requests(user_id, cli=True),
-        has_entry(default_llm.base_name, 1),
-        "CLI Requests by Model must count the one request sent for the model",
+    # Step 4: Requests by Model for the CLI; the counts can trail the money, so it is polled.
+    assert_insights_figure(
+        f"CLI Requests by Model, model {default_llm.base_name} (cli-llms)",
+        lambda: analytics_utils.get_model_requests(user_id, cli=True).get(
+            default_llm.base_name, 0
+        ),
+        1,
+        tolerance=0,
     )
 
 
@@ -595,53 +598,57 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         "router paths must not show $0.00",
     )
 
+    # Steps 5 to 8: the request counts can trail the cost, so each count is polled until it
+    # equals the number of messages sent.
     # Step 5: Routing Paths counts the messages on the router -> routed model paths.
-    assert_that(
-        sum(
+    assert_insights_figure(
+        f"Routing Paths request count of the {sent} messages sent",
+        lambda: sum(
             row["request_count"]
             for row in routing_path_rows()
             if row["router"] == router
         ),
-        equal_to(sent),
-        f"Routing Paths must count the {sent} messages sent on the router -> routed model "
-        "paths",
+        sent,
+        tolerance=0,
     )
 
     # Step 6: Routing Summary.
-    summary = {
-        metric.id: metric.value
-        for metric in analytics_utils.get_routing_summary(**filters).data.metrics
-    }
-    assert_that(
-        summary["request_count"],
-        equal_to(sent),
-        f"Routing Summary must count the {sent} messages sent",
+    assert_insights_figure(
+        f"Routing Summary request count of the {sent} messages sent",
+        lambda: sum(
+            metric.value
+            for metric in analytics_utils.get_routing_summary(**filters).data.metrics
+            if metric.id == "request_count"
+        ),
+        sent,
+        tolerance=0,
     )
 
     # Step 7: Routers (the requested model distribution).
-    routers = {
-        row["requested_model"]: row["request_count"]
-        for row in analytics_utils.get_routing_requested_model_distribution(
-            **filters, per_page=INSIGHTS_PAGE_SIZE
-        ).data.rows
-    }
-    assert_that(
-        routers,
-        has_entry(router, equal_to(sent)),
-        f"Routers must list the router model with the {sent} messages sent",
+    assert_insights_figure(
+        f"Routers request count of the router model {router}",
+        lambda: sum(
+            row["request_count"]
+            for row in analytics_utils.get_routing_requested_model_distribution(
+                **filters, per_page=INSIGHTS_PAGE_SIZE
+            ).data.rows
+            if row["requested_model"] == router
+        ),
+        sent,
+        tolerance=0,
     )
 
     # Step 8: Routing Activity, the requests of all buckets of the window.
-    activity = analytics_utils.get_routing_activity(**filters).data.rows
-    assert_that(
-        sum(
+    assert_insights_figure(
+        f"Routing Activity requests of the {sent} messages sent in the window",
+        lambda: sum(
             count
-            for row in activity
+            for row in analytics_utils.get_routing_activity(**filters).data.rows
             for column, count in row.items()
             if column.endswith("_requests")
         ),
-        equal_to(sent),
-        f"Routing Activity must count the {sent} messages sent in the buckets of the window",
+        sent,
+        tolerance=0,
     )
 
 
@@ -711,7 +718,7 @@ def test_requests_by_model_and_the_platform_premium_split_match_the_ledger(
     def read_insights():
         requests = analytics_utils.get_model_requests(user_id)
         members = analytics_utils.get_project_member_spending(
-            projects=project_name, per_page=INSIGHTS_PAGE_SIZE
+            project_name, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
         member = next((row for row in members if row["user_id"] == user_id), {})
         return {

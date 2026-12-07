@@ -28,6 +28,7 @@ Covers:
 from time import sleep
 
 import pytest
+from hamcrest import assert_that, greater_than
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_PAGE_SIZE,
@@ -73,6 +74,7 @@ from codemie_test_harness.tests.utils.analytics_utils import (
 from codemie_test_harness.tests.utils.budget_usage_utils import (
     run_workflow,
     send_cli_request,
+    wait_for_settled_member_spend,
     wait_for_visible_spend,
 )
 
@@ -112,7 +114,7 @@ def test_insights_page_renders_the_spend_of_a_user(
     #    project's platform ledger >= 0.005.
     # 3. User 2 sends one CLI proxy request naming the charged project; wait until its CLI
     #    ledger >= 0.005.
-    # 4. API: wait until the money cards equal the two ledgers, read tokens and request counts.
+    # 4. API: wait until the money cards equal the two ledgers, read the token cards.
     # 5. API: the money cards equal the ledgers.
     # 6. API: Total Spent by Project, Total Spent by User and Platform Spent by User equal the
     #    ledgers; the uncharged project shows nothing.
@@ -164,10 +166,6 @@ def test_insights_page_renders_the_spend_of_a_user(
     )
     summary = analytics_utils.get_summary_values(user2_id)
     tokens = {card: summary[card] for card in INSIGHTS_TOKEN_CARDS}
-    model_requests = analytics_utils.get_model_requests(user2_id).get(model, 0)
-    cli_model_requests = analytics_utils.get_model_requests(user2_id, cli=True).get(
-        model, 0
-    )
 
     # Step 5: the money cards, each compared with the ledger at 0.0001; a failure names the
     # figure and its source, so the first one that disagrees is reported.
@@ -220,16 +218,19 @@ def test_insights_page_renders_the_spend_of_a_user(
     )
 
     # Step 7: the request counts; Requests by Model counts both the chat and the CLI request.
+    # The page is compared with these verified counts, not with an early read.
+    cli_model_requests = 1
+    model_requests = 2
     assert_insights_figure(
         f"CLI Requests by Model, model {model} (cli-llms)",
         lambda: analytics_utils.get_model_requests(user2_id, cli=True).get(model, 0),
-        1,
+        cli_model_requests,
         tolerance=0,
     )
     assert_insights_figure(
         f"Requests by Model, model {model} (llms-usage): one chat and one CLI request",
         lambda: analytics_utils.get_model_requests(user2_id).get(model, 0),
-        2,
+        model_requests,
         tolerance=0,
     )
 
@@ -282,7 +283,8 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     # 2. User 1 publishes an assistant to the marketplace (then waits for the budget cache).
     # 3. User 1 chats once with the long prompt; wait until the personal platform ledger >= 0.005.
     # 4. User 1 runs a workflow once.
-    # 5. User 2 triggers a webhook of the assistant once.
+    # 5. User 2 triggers a webhook of the assistant once; wait until their personal ledger
+    #    shows the assistant run the webhook starts.
     # 6. API: wait until the figures of what the two users did equal the expected ones (lower
     #    bounds for the workflow and webhook counts, see the comments).
     # 7. API: read the activity tables until they are all filled and two reads agree.
@@ -312,8 +314,18 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
     workflow = user1_workflow(project_name)
     run_workflow(user1_workflow_utils, workflow)
 
-    # Step 5: one webhook trigger (the fixture deletes the webhook).
+    # Step 5: one webhook trigger (the fixture deletes the webhook). It returns before the
+    # assistant run it starts has finished; that run is charged to user 2's personal project,
+    # and its chat and cost reach the tables a while after the trigger.
     user2_trigger["webhook"](project_name, assistant)
+    webhook_cost = wait_for_settled_member_spend(
+        admin_project_utils, DEFAULT_PLATFORM_BUDGET_ID, "platform", user2_id
+    )
+    assert_that(
+        webhook_cost,
+        greater_than(0),
+        "The ledger must show the assistant run the webhook started",
+    )
 
     # Step 6: the analytics API first: the figures of what the two users did, the cost of
     # the assistant equal to the ledger.
@@ -328,6 +340,8 @@ def test_insights_activity_tables_match_the_analytics_api_and_the_page(
         "published_assistants": 1.0,
         "top_assistant_invocations": 1.0,
         "top_assistant_cost": assistant_cost,
+        "webhook_run_chats": 1.0,  # the run the webhook started, under user 2
+        "webhook_run_cost": webhook_cost,
         # Top Workflow Usage counts workflow_execution_total metric documents, written per LLM
         # run of an execution, so one run can count more than once; the Workflows table counts
         # unique executions (the exact check). Here: at least the runs, capped at the runs.

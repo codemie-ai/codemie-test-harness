@@ -324,12 +324,13 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     # Steps:
     # 1. Two projects with a platform budget; user 2 is a member of both; the first is the
     #    default project (waits for the budget cache).
-    # 2. User 2 sends one skill refinement (billed to no asset); wait until the first project's
-    #    ledger >= 0.005; API: only the first project shows spend.
-    # 3. The default project is changed to the second (waits for the cache); one more request;
-    #    wait until the second project's ledger >= 0.005; API: the first keeps its total.
-    # 4. User 1 removes user 2 from the second project (waits for the cache); one more request;
-    #    wait until the personal ledger >= 0.005; API: both projects are frozen and the
+    # 2. User 2 sends a skill refinement (billed to no asset), one more while the settled
+    #    ledger is below 0.005 (at most five); the first project's ledger is read; API: only
+    #    the first project shows spend.
+    # 3. The default project is changed to the second (waits for the cache); the same requests
+    #    until the second project's ledger >= 0.005; API: the first keeps its total.
+    # 4. User 1 removes user 2 from the second project (waits for the cache); the same
+    #    requests until the personal ledger >= 0.005; API: both projects are frozen and the
     #    personal row shows the spend.
 
     # Step 1: the projects (the factory deletes them) and the default project.
@@ -372,12 +373,13 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
 
     # Step 2: one request, only the first project is charged.
     logger.info("Phase 1: only the initial default project is charged")
-    send_generation()
-    first_ledger = wait_for_visible_spend(
+    first_ledger, _ = generate_visible_spend(
+        send_generation,
         lambda: admin_project_utils.get_project_budget_spending(
             first_project, "platform"
         ),
-        "One skill refinement on the initial default project",
+        "The skill refinement on the initial default project",
+        max_messages=INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
     )
     assert_project_rows(
         {first_project: first_ledger, second_project: 0.0, email: 0.0},
@@ -388,12 +390,13 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     logger.info("Phase 2: the default changes, the old total freezes")
     user_utils.set_default_project(user2_id, second_project)
     sleep(BUDGET_CACHE_DELAY)
-    send_generation()
-    second_ledger = wait_for_visible_spend(
+    second_ledger, _ = generate_visible_spend(
+        send_generation,
         lambda: admin_project_utils.get_project_budget_spending(
             second_project, "platform"
         ),
-        "One skill refinement on the new default project",
+        "The skill refinement on the new default project",
+        max_messages=INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
     )
     assert_project_rows(
         {first_project: first_ledger, second_project: second_ledger, email: 0.0},
@@ -404,12 +407,13 @@ def test_insights_follow_the_default_project_when_it_changes_and_is_removed(
     logger.info("Phase 3: the default membership is removed, spend turns personal")
     user1_project_utils.remove_user_from_project(second_project, user2_id)
     sleep(BUDGET_CACHE_DELAY)
-    send_generation()
-    personal_ledger = wait_for_visible_spend(
+    personal_ledger, _ = generate_visible_spend(
+        send_generation,
         lambda: admin_project_utils.get_member_budget_spending(
             DEFAULT_PLATFORM_BUDGET_ID, "platform", user2_id
         ),
-        "One skill refinement after the removal",
+        "The skill refinement after the removal",
+        max_messages=INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
     )
     assert_project_rows(
         {

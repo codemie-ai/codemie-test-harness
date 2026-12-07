@@ -923,15 +923,15 @@ class AnalyticsUtils(BaseUtils):
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_cli_spending_by_users(params)
 
-    def get_project_member_spending(self, **kwargs) -> TabularResponse:
-        """Get the spend of each member of one project (``projects`` is required).
+    def get_project_member_spending(self, project: str, **kwargs) -> TabularResponse:
+        """Get the spend of each member of the one project ``project``.
 
         Returns:
             TabularResponse with one row per member: user_id, then platform, cli and
             premium_models spend with their limits
         """
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
-        return self.client.analytics.get_project_member_spending(params)
+        return self.client.analytics.get_project_member_spending(project, params)
 
     def get_power_users(self, **kwargs) -> TabularResponse:
         """Get the Platform Activity (Power Users) table."""
@@ -1068,6 +1068,12 @@ class AnalyticsUtils(BaseUtils):
             "Webhooks Invocations (user 2)": lambda: self.get_webhooks_invocation(
                 **user2
             ).data.rows,
+            "Assistants Chats (user 2)": lambda: self.get_assistants_chats(
+                **user2
+            ).data.rows,
+            "Top Assistants Usage (user 2)": lambda: self.get_top_agents_usage(
+                **user2
+            ).data.rows,
         }
 
     def get_activity_figures(
@@ -1082,8 +1088,9 @@ class AnalyticsUtils(BaseUtils):
         """The activity tables of the Insights page for the two users, reduced to the figures
         of what they did: chats and invocations of the assistant, runs of the workflow,
         webhook invocations, publications, whether Platform Activity lists the creation, the
-        cost of the assistant, the Top Workflow Usage invocations capped at ``runs`` and the
-        Webhooks Invocation count capped at ``triggers``.
+        cost of the assistant, the chat and the cost of the assistant run the webhook started
+        (user 2), the Top Workflow Usage invocations capped at ``runs`` and the Webhooks
+        Invocation count capped at ``triggers``.
         """
 
         def filters(user_id: str) -> dict:
@@ -1109,6 +1116,12 @@ class AnalyticsUtils(BaseUtils):
             if row["workflow_name"] == workflow_name
         ]
         webhooks = self.get_webhooks_invocation(**filters(user2_id)).data.rows
+        webhook_chats = self.get_assistants_chats(**filters(user2_id)).data.rows
+        webhook_top_assistants = [
+            row
+            for row in self.get_top_agents_usage(**filters(user2_id)).data.rows
+            if row["assistant_name"] == assistant_name
+        ]
         return {
             "assistant_chats": float(
                 sum(
@@ -1140,6 +1153,16 @@ class AnalyticsUtils(BaseUtils):
                 sum(row["invocations"] for row in top_assistants)
             ),
             "top_assistant_cost": sum_costs(top_assistants, "money_spent"),
+            # The assistant run the webhook starts is counted under user 2, a while after the
+            # trigger: its chat and its cost.
+            "webhook_run_chats": float(
+                sum(
+                    row["total_chats"]
+                    for row in webhook_chats
+                    if row["assistant"] == assistant_name
+                )
+            ),
+            "webhook_run_cost": sum_costs(webhook_top_assistants, "money_spent"),
             # Top Workflow Usage counts metric documents, which one run can write more than
             # once, so only whether the runs are counted at all is a figure to compare: the
             # count capped at the runs (``workflow_runs`` of the activity) reaches it exactly
