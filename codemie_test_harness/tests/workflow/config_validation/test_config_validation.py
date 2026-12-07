@@ -296,16 +296,21 @@ def github_app_only_project(project, integration_utils):
     """Name of a fresh project whose only Git integration is a GitHub App one.
 
     The integration carries url, app_id and private_key and no token. The project and the
-    integration are deleted after the test.
+    integration are deleted after the test. The integration is cleaned up by its alias, so
+    it is removed even when creation succeeds but the lookup after it fails.
     """
     created_project = project()
-    integration = integration_utils.create_integration(
-        credential_type=CredentialTypes.GIT,
-        credential_values=CredentialsManager.github_app_credentials(),
-        project_name=created_project.name,
-    )
-    yield created_project.name
-    integration_utils.delete_integration_if_exists(integration)
+    alias = get_random_name()
+    try:
+        integration_utils.create_integration(
+            credential_type=CredentialTypes.GIT,
+            credential_values=CredentialsManager.github_app_credentials(),
+            project_name=created_project.name,
+            integration_alias=alias,
+        )
+        yield created_project.name
+    finally:
+        integration_utils.delete_integrations_by_alias(alias)
 
 
 # @case workflow-save-github-app-git_TC_001
