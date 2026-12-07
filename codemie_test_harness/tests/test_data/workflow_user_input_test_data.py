@@ -40,7 +40,8 @@ print("USER_INPUT=" + ("set" if os.environ.get("USER_INPUT") is not None else "u
 """
 USER_INPUT_UNSET_OUTPUT = "USER_INPUT=unset"
 
-# Prints {"output": "long"} for a prompt over the threshold, otherwise {"output": "short"}.
+# Prints {"output": "long"|"short", "length": <received characters>}. The length lets a test
+# tell a short prompt that arrived from one that was dropped (both route to "short").
 # A JSON object, because a condition binds a bare `output` only to a top-level key of a
 # JSON-object tool output; a plain-text output does not bind it.
 CLASSIFY_SCRIPT = f"""\
@@ -48,7 +49,8 @@ import json
 import os
 
 text = os.environ.get("USER_INPUT", "")
-print(json.dumps({{"output": "long" if len(text) > {LONG_PROMPT_THRESHOLD} else "short"}}))
+label = "long" if len(text) > {LONG_PROMPT_THRESHOLD} else "short"
+print(json.dumps({{"output": label, "length": len(text)}}))
 """
 CLASSIFY_STATE = "classify"
 LONG_BRANCH_STATE = "long_branch"
@@ -57,7 +59,7 @@ LONG_OUTPUT = "long"
 SHORT_OUTPUT = "short"
 LONG_BRANCH_SCRIPT = 'print("long branch ran")'
 SHORT_BRANCH_SCRIPT = 'print("short branch ran")'
-LONG_PROMPT = "word " * 60
+LONG_PROMPT = " ".join(["word"] * 60)
 SHORT_PROMPT = "a short prompt"
 
 # What a state fails with when the prompt is over the limit / the tool cannot take the prompt.

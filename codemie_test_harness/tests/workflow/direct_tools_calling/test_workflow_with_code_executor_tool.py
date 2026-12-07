@@ -25,6 +25,7 @@ from hamcrest import (
     greater_than,
     has_length,
     is_not,
+    matches_regexp,
 )
 
 from codemie_test_harness.tests.enums.environment import Environment
@@ -210,12 +211,18 @@ def test_workflow_code_executor_output_routes_by_condition(
         workflow.id, execution_id, CLASSIFY_STATE
     )
     assert_that(classify_rows, has_length(1))
+    classify_output = workflow_utils.get_state_row_output(
+        workflow.id, execution_id, classify_rows[0].id
+    )
     assert_that(
-        workflow_utils.get_state_row_output(
-            workflow.id, execution_id, classify_rows[0].id
-        ),
+        classify_output,
         contains_string(expected_output),
         f"The first state classifies a {len(prompt)}-character prompt",
+    )
+    assert_that(
+        classify_output,
+        matches_regexp(rf'"length":\s*{len(prompt)}\b'),
+        "The script received the whole submitted prompt, not an empty input",
     )
     assert_that(
         workflow_utils.get_state_rows(workflow.id, execution_id, taken_branch),
