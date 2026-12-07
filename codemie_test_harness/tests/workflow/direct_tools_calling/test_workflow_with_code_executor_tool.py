@@ -36,6 +36,7 @@ from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
     DERIVED_OUTPUT,
     JSON_FIELD,
     JSON_FIELD_VALUE,
+    LENGTH_FIELD,
     LONG_BRANCH_SCRIPT,
     LONG_BRANCH_STATE,
     LONG_OUTPUT,
