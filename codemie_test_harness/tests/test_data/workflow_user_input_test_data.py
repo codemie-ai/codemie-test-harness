@@ -52,7 +52,6 @@ text = os.environ.get("USER_INPUT", "")
 label = "long" if len(text) > {LONG_PROMPT_THRESHOLD} else "short"
 print(json.dumps({{"output": label, "length": len(text)}}))
 """
-LENGTH_FIELD = "length"
 CLASSIFY_STATE = "classify"
 LONG_BRANCH_STATE = "long_branch"
 SHORT_BRANCH_STATE = "short_branch"
