@@ -163,7 +163,7 @@ def test_selected_tool_without_datasource_stays_enabled_and_saved(
 
     edit_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
     edit_page.tools.open_toolkit(Toolkit.GIT.value)
-    edit_page.tools.should_have_tool_checked(tool_label)
+    edit_page.tools.should_have_tool_checked(tool_label, exact=True)
     edit_page.tools.should_have_tool_enabled(tool_label)
     edit_page.click_save()
     assistants_page.should_see_updating_popup(
@@ -173,3 +173,26 @@ def test_selected_tool_without_datasource_stays_enabled_and_saved(
     saved = assistant_utils.get_assistant_by_id(test_assistant.id)
     saved_tools = [tool.name for kit in saved.toolkits for tool in kit.tools]
     assert_that(saved_tools, has_item(enums_tools.GitTool.LIST_BRANCHES_IN_REPO))
+
+
+@pytest.mark.assistant
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_unselected_git_tool_is_disabled_without_datasource(page, assistant_factory):
+    """On a datasource-gating build, an unselected Git tool is disabled without a datasource.
+
+    Runs only where the gating build is deployed, so it is not part of the smoke,
+    sanity or prod_regression suites. It fails when gating regresses completely.
+    """
+    tool_label = GitTool.LIST_BRANCHES_IN_REPO.value
+    test_assistant = assistant_factory.create()
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    edit_page = assistants_page.click_assistant_edit(test_assistant.name)
+
+    edit_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
+    edit_page.tools.open_toolkit(Toolkit.GIT.value)
+    edit_page.tools.should_have_tool_unchecked(tool_label)
+    edit_page.tools.should_have_tool_disabled(tool_label)
