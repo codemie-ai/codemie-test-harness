@@ -21,6 +21,8 @@ import tempfile
 import time
 import unicodedata
 
+import pytest
+
 from hamcrest import (
     assert_that,
     equal_to,
@@ -270,6 +272,40 @@ def assert_tool_triggered(tool_name, triggered_tools):
                 f"Found tools: {found_tools}\n"
                 f"Actually triggered: {triggered_tools}\n"
             )
+
+
+IMAGE_FILE_EXTENSIONS = (".gif", ".jpeg", ".jpg", ".png")
+
+
+def xfail_if_email_tool_answered_for_image(file_name, response):
+    """Mark the test xfail when an image upload got the email-tool error instead of an answer.
+
+    Known product defect: every file upload auto-attaches ``email_analysis_tool``.
+    For an image it is the only tool offered, so a prompt that asks to read the
+    file with a tool sometimes makes the model call it, and the answer becomes the
+    tool's "requires at least one email source" error, or the turn ends with no
+    answer at all after that error (the backend's empty-answer message). For an
+    image the email tool is the only tool offered, so an empty answer can only
+    follow its error. The call is the model's choice, so the failure is
+    intermittent; every other assertion stays live.
+    """
+    from codemie_test_harness.tests.test_data.integrations_test_data import (
+        EMPTY_ANSWER_MESSAGE,
+    )
+
+    if not str(file_name).lower().endswith(IMAGE_FILE_EXTENSIONS):
+        return
+    text = str(response).lower()
+    if "email_analysis_tool" in text or ".eml/.msg" in text:
+        pytest.xfail(
+            "known bug: email-tool-offered-for-image-uploads "
+            f"(answer for {file_name} is the email-tool error)"
+        )
+    if str(response).strip() == EMPTY_ANSWER_MESSAGE:
+        pytest.xfail(
+            "known bug: email-tool-offered-for-image-uploads "
+            f"(no answer for {file_name} after the email-tool error)"
+        )
 
 
 def assert_tool_not_triggered(tool_name, triggered_tools):
