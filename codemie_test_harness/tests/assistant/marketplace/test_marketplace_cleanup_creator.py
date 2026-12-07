@@ -20,11 +20,12 @@ display name (the Review queue's ``submitted_by``), else the author's display na
 never the generic "System".
 
 The review detail of an assistant (``GET .../entities/assistants/{id}``) carries the Similarity
-check of the same audit: ``similarity_verdict`` follows the score of the top match against the
+check of the latest audit: ``similarity_verdict`` follows the score of the top match against the
 effective ``marketplaceSimilarity`` thresholds, read per request.
 
-One module-scoped fixture publishes the assistants and runs one audit after them, so the
-audit (minutes long, one active per deployment) is paid once for the module. The tests pin to
+A module-scoped fixture publishes the Creator checks' assistants and runs one audit after
+them; a second one publishes the similar pair and runs its own audit for the Similarity check
+only. Each audit (minutes long, one active per deployment) is paid once per module. The tests pin to
 one xdist worker for the same reason (``--dist=loadgroup``, see strategy.md).
 """
 
@@ -101,7 +102,6 @@ class CleanupAudit:
     queue_submitted_by: str
     admin_published_id: str
     admin_name: str | None
-    similar_pair_ids: list[str]
 
 
 @dataclass
@@ -113,23 +113,49 @@ class SimilarityMatch:
     score: float
 
 
+def _assert_audit_succeeded(audit) -> None:
+    """The audit run finished, without an error, SUCCEEDED and not degraded."""
+    assert_that(audit.is_running, equal_to(False), "the audit run must have finished")
+    assert_that(
+        audit.error,
+        equal_to(None),
+        f"the audit run must end without an error (status {audit.status})",
+    )
+    assert_that(
+        audit.status,
+        equal_to(MarketplaceAuditRunStatus.SUCCEEDED),
+        f"the audit run must complete (degraded_reason: {audit.degraded_reason})",
+    )
+    assert_that(
+        audit.degraded,
+        equal_to(False),
+        f"the audit run must not be degraded (degraded_reason: {audit.degraded_reason})",
+    )
+
+
+def _delete_admin_assistants(client, assistants: list) -> None:
+    """Delete assistants the admin created, logging each failure.
+
+    The admin client deletes them directly: the submitter would get a 401 for a non-owner
+    assistant.
+    """
+    for assistant in assistants:
+        try:
+            client.assistants.delete(assistant.id)
+        except Exception as e:
+            logger.error(f"Failed to delete assistant {assistant.id}: {e}")
+
+
 @pytest.fixture(scope="module")
 def cleanup_audit(
     client,
     default_llm,
     assistant_utils,
-    datasource_utils,
-    skill_utils,
-    default_embedding_llm,
     marketplace_submitter,
     marketplace_management_utils,
     marketplace_core_gates,
 ):
-    """Published assistants, then one audit run that started after all of them were published.
-
-    Besides the two below, the admin publishes a similar pair (same toolkit, datasource,
-    skill and categories, different names) for the Similarity check; see
-    ``_publish_similar_pair``.
+    """Two published assistants, then one audit run that started after both were published.
 
     The submitter's assistant is read in the Review queue, then approved by the admin (it
     has a submission record). The admin publishes the other one directly, which skips the
@@ -140,9 +166,6 @@ def cleanup_audit(
     )
     admin_submission = build_marketplace_submission(marketplace_core_gates)
     admin_assistant = None
-    similar_pair = []
-    shared_datasource = None
-    shared_skill = None
     try:
         marketplace_submitter.submit_for_review(submitted)
         queued = [
@@ -191,6 +214,40 @@ def cleanup_audit(
             "the admin-published assistant did not appear in the marketplace listing in time",
         )
 
+        _assert_audit_succeeded(marketplace_management_utils.run_audit())
+        yield CleanupAudit(
+            approved_id=submitted.id,
+            approved_name=submitted.name,
+            submitter_name=marketplace_submitter.display_name,
+            queue_submitted_by=queued[0].submitted_by,
+            admin_published_id=admin_assistant.id,
+            admin_name=client.users.about_me().name,
+        )
+    finally:
+        delete_submitter_assistant(marketplace_submitter, client, submitted.id)
+        _delete_admin_assistants(client, [admin_assistant] if admin_assistant else [])
+
+
+@pytest.fixture(scope="module")
+def similar_pair_audit(
+    client,
+    default_llm,
+    assistant_utils,
+    datasource_utils,
+    skill_utils,
+    default_embedding_llm,
+    marketplace_management_utils,
+    marketplace_core_gates,
+):
+    """A published similar pair, then one audit run that started after both were published.
+
+    The admin publishes two assistants with the same toolkit, datasource, skill and
+    categories and different names (see ``_publish_similar_pair``). Yields their ids.
+    """
+    similar_pair = []
+    shared_datasource = None
+    shared_skill = None
+    try:
         shared_datasource = datasource_utils.create_file_datasource(
             name=get_random_name(),
             description="[Autotest] shared by the similar marketplace assistants",
@@ -216,44 +273,10 @@ def cleanup_audit(
             "the similar assistants did not appear in the marketplace listing in time",
         )
 
-        audit = marketplace_management_utils.run_audit()
-        assert_that(
-            audit.is_running, equal_to(False), "the audit run must have finished"
-        )
-        assert_that(
-            audit.error,
-            equal_to(None),
-            f"the audit run must end without an error (status {audit.status})",
-        )
-        assert_that(
-            audit.status,
-            equal_to(MarketplaceAuditRunStatus.SUCCEEDED),
-            f"the audit run must complete (degraded_reason: {audit.degraded_reason})",
-        )
-        assert_that(
-            audit.degraded,
-            equal_to(False),
-            f"the audit run must not be degraded (degraded_reason: {audit.degraded_reason})",
-        )
-        yield CleanupAudit(
-            approved_id=submitted.id,
-            approved_name=submitted.name,
-            submitter_name=marketplace_submitter.display_name,
-            queue_submitted_by=queued[0].submitted_by,
-            admin_published_id=admin_assistant.id,
-            admin_name=client.users.about_me().name,
-            similar_pair_ids=[assistant.id for assistant in similar_pair],
-        )
+        _assert_audit_succeeded(marketplace_management_utils.run_audit())
+        yield [assistant.id for assistant in similar_pair]
     finally:
-        delete_submitter_assistant(marketplace_submitter, client, submitted.id)
-        # The admin created these, so the admin client deletes them directly: the submitter
-        # would get a 401 for a non-owner assistant.
-        admin_created = ([admin_assistant] if admin_assistant else []) + similar_pair
-        for assistant in admin_created:
-            try:
-                client.assistants.delete(assistant.id)
-            except Exception as e:
-                logger.error(f"Failed to delete assistant {assistant.id}: {e}")
+        _delete_admin_assistants(client, similar_pair)
         if shared_skill:
             try:
                 skill_utils.delete_skill(shared_skill)
@@ -462,14 +485,14 @@ def similarity_setting(customer_config_utils):
 
 
 @pytest.fixture(scope="module")
-def similarity_match(cleanup_audit, marketplace_management_utils):
+def similarity_match(similar_pair_audit, marketplace_management_utils):
     """An assistant of the similar pair that the audit gave a top match, with the raw score stored.
 
     The score is the ``top_similar.combined`` of its Cleanup row. The audit stored it, so no
     threshold change moves it.
     """
     matches = []
-    for assistant_id in cleanup_audit.similar_pair_ids:
+    for assistant_id in similar_pair_audit:
         name = marketplace_management_utils.get_detail(assistant_id).name
         rows = marketplace_management_utils.get_cleanup(
             bucket=MarketplaceCleanupBucket.ALL, q=name
