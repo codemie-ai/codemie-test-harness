@@ -29,6 +29,7 @@ only. Each audit (minutes long, one active per deployment) is paid once per modu
 one xdist worker for the same reason (``--dist=loadgroup``, see strategy.md).
 """
 
+import time
 from dataclasses import dataclass
 
 import pytest
@@ -528,6 +529,9 @@ def similarity_match(similar_pair_audit, marketplace_management_utils):
 # write on another pod; the poll outlasts that window.
 SIMILARITY_POLL_TIMEOUT = 75
 SIMILARITY_POLL_INTERVAL = 2
+# Wait this long after writing the row's thresholds before accepting any verdict, so that no pod
+# still serves an earlier row's cached thresholds.
+SIMILARITY_CACHE_WINDOW = 60
 
 
 def _save_thresholds_and_poll_verdict(
@@ -538,8 +542,12 @@ def _save_thresholds_and_poll_verdict(
     similarity_setting,
     customer_config_utils,
     marketplace_management_utils,
+    settle: float = 0,
 ):
     """Save the Critical and Optional thresholds, then read the detail until it shows ``verdict``.
+
+    ``settle`` seconds are waited after the write and before the first read, so a pod serving
+    thresholds cached from an earlier write cannot satisfy the poll.
 
     Returns the last detail read, whether or not it showed ``verdict``.
     """
@@ -551,6 +559,8 @@ def _save_thresholds_and_poll_verdict(
             "optionalThreshold": threshold_text(optional),
         },
     )
+    if settle:
+        time.sleep(settle)
     return poll_until(
         lambda: marketplace_management_utils.get_detail(similarity_match.assistant_id),
         lambda read: read.similarity_verdict == verdict,
@@ -637,6 +647,7 @@ def test_similarity_verdict_follows_score_against_effective_thresholds(
         similarity_setting,
         customer_config_utils,
         marketplace_management_utils,
+        settle=SIMILARITY_CACHE_WINDOW,
     )
 
     for field in ("similarity_verdict", "similarity_failed"):
