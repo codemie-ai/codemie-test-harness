@@ -14,7 +14,13 @@
 
 import time
 
-from hamcrest import assert_that, empty, greater_than_or_equal_to, has_length
+from hamcrest import (
+    assert_that,
+    empty,
+    equal_to,
+    greater_than_or_equal_to,
+    has_length,
+)
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
@@ -44,6 +50,15 @@ _START_RECORDING_JS = """() => {
     observer.observe(document.body, {childList: true, subtree: true});
     window.__toastRecorder = {seen, observer};
 }"""
+# True when the topmost element at the point is inside the given toast.
+_TOAST_IS_AT_POINT_JS = """(toast, [x, y]) => {
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && hit.closest('.codemie-toast') === toast;
+}"""
+POINT_AT_TIMEOUT_MS = 2_000  # for the toast's box to stop moving
+POINT_AT_POLL_MS = 100
+POINT_AT_SETTLE_MS = 300  # pause before the final under-the-pointer check
+BOX_STABLE_TOLERANCE_PX = 1
 _RECORDED_JS = """() => window.__toastRecorder
     ? [...window.__toastRecorder.seen].map((el) => ({
         classes: [...el.classList], text: el.textContent }))
@@ -155,6 +170,81 @@ class Toast:
         if move_cursor_away:
             self.page.mouse.move(0, 0)
         expect(self.all_toasts).to_have_count(0, timeout=timeout)
+        return self
+
+    def _visible_centre(self, box: dict):
+        """Centre of the part of the box inside the viewport, or None when no part is.
+
+        A top toast can sit partly above the viewport, so its own centre may be off screen.
+        """
+        viewport = self.page.viewport_size
+        if box is None or viewport is None:
+            return None
+        left = max(box["x"], 0)
+        top = max(box["y"], 0)
+        right = min(box["x"] + box["width"], viewport["width"])
+        bottom = min(box["y"] + box["height"], viewport["height"])
+        if right <= left or bottom <= top:
+            return None
+        return (left + right) / 2, (top + bottom) / 2
+
+    def _settled_box(self, toast: Locator, text: str) -> dict:
+        """The toast's box once it is the same on two polls in a row (the toast has stopped
+        sliding in). Fails when it keeps moving for `POINT_AT_TIMEOUT_MS`."""
+        deadline = time.monotonic() + POINT_AT_TIMEOUT_MS / 1000
+        previous = toast.bounding_box()
+        while True:
+            self.page.wait_for_timeout(POINT_AT_POLL_MS)
+            current = toast.bounding_box()
+            if (
+                previous is not None
+                and current is not None
+                and all(
+                    abs(current[key] - previous[key]) <= BOX_STABLE_TOLERANCE_PX
+                    for key in ("x", "y", "width", "height")
+                )
+            ):
+                return current
+            if time.monotonic() >= deadline:
+                break
+            previous = current
+        assert_that(
+            current,
+            equal_to(previous),
+            f"The toast showing '{text}' kept moving for {POINT_AT_TIMEOUT_MS} ms",
+        )
+        return current
+
+    def _should_be_at(self, toast: Locator, text: str, point, when: str):
+        under_pointer = point is not None and toast.evaluate(
+            _TOAST_IS_AT_POINT_JS, list(point)
+        )
+        assert_that(
+            under_pointer,
+            equal_to(True),
+            f"{when}, the pointer at {point} is not on the toast showing '{text}' "
+            "(no visible part of the toast, or another element is on top of it)",
+        )
+
+    @step
+    def point_at(self, text: str, variants=("success",)):
+        """Move the pointer onto the visible part of the toast showing the text, without
+        clicking, and check that the toast is the element under the pointer.
+
+        The pointer moves only once the toast has stopped sliding in, and the toast is checked
+        again under the still pointer `POINT_AT_SETTLE_MS` later, so a toast that settles
+        elsewhere fails the check.
+        """
+        toast = self._with_text(text, variants).first
+        expect(toast).to_be_visible(timeout=TOAST_TIMEOUT_MS)
+        point = self._visible_centre(self._settled_box(toast, text))
+        if point is not None:
+            self.page.mouse.move(*point)
+        self._should_be_at(toast, text, point, "After the move")
+        self.page.wait_for_timeout(POINT_AT_SETTLE_MS)
+        self._should_be_at(
+            toast, text, point, f"{POINT_AT_SETTLE_MS} ms after the move"
+        )
         return self
 
     @step

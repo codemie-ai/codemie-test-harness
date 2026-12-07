@@ -283,7 +283,7 @@ def test_create_git_integration_complete_workflow(page):
 @pytest.mark.ui
 @pytest.mark.prod_regression
 @pytest.mark.oss_standalone
-def test_saved_toast_goes_away_while_the_pointer_is_on_the_row_actions(
+def test_saved_toast_goes_away_while_the_pointer_is_on_it(
     page, integration_utils, scoped_integrations
 ):
     # Arrange
@@ -295,16 +295,18 @@ def test_saved_toast_goes_away_while_the_pointer_is_on_the_row_actions(
     create_integration_page.fill_git_integration_form(integration_test_data)
     create_integration_page.create_integration()
     integrations_page.toast.should_show_success(SAVED_TOAST)
-
-    # Act - the pointer goes to the row actions, which the toast covers
     row = integrations_page.get_integration_row_by_alias(integration_test_data.alias)
-    row.point_at_menu_button()
 
-    # Assert - the toast times out (about 3 s) although the pointer is still on it
+    # Act - the pointer goes onto the saved toast (checked to be the element under it) and
+    # stays there
+    integrations_page.toast.point_at(SAVED_TOAST)
+
+    # Assert - hovering the toast does not pause it: it still times out (about 3 s) with the
+    # pointer left on it
     integrations_page.toast.should_disappear(
         timeout=SAVED_TOAST_TIMEOUT_MS, move_cursor_away=False
     )
-    # Assert - with the pointer left where it was, the row actions open
+    # Assert - once the toast is gone, the row actions open
     row.click_menu()
 
 
