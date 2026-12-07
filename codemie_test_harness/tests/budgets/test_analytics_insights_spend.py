@@ -47,11 +47,12 @@ from hamcrest import (
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES,
     INSIGHTS_MIN_VISIBLE_SPEND,
+    INSIGHTS_MONEY_TOLERANCE,
     INSIGHTS_TABLES_WAIT_TIMEOUT,
     INSIGHTS_PAGE_SIZE,
     INSIGHTS_PERIOD,
     INSIGHTS_ROUTING_MIN_SHOWN_COST,
-    INSIGHTS_ROUTING_MONEY_TOLERANCE,
+    INSIGHTS_ROUTING_ROUNDING_PER_PATH,
     MONEY_CARD_CLI,
     MONEY_CARD_EMBEDDING,
     MONEY_CARD_PLATFORM,
@@ -517,8 +518,9 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     # 2. The user creates an assistant on the router model in that project.
     # 3. The user chats with the biggest prompt, one more message while the settled ledger is
     #    below 0.005 (at most five); the ledger is the user's platform spend in the project.
-    # 4. API: wait until the router paths' actual cost equals the ledger (two decimals).
-    # 5. API: Routing Paths counts the messages sent.
+    # 4. API: Routing Paths counts the messages sent (so every path row is there).
+    # 5. API: the router paths' actual cost equals the ledger, within the two-decimal rounding
+    #    of each path; a single path must not show $0.00.
     # 6. API: Routing Summary counts the messages sent.
     # 7. API: Routers lists the router model with the messages sent.
     # 8. API: Routing Activity counts the messages sent.
@@ -567,8 +569,30 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
         diagnostics=routing_paths_text,
     )
 
-    # Step 4: the routing endpoints return money rounded to two decimals, so the actual cost is
-    # compared with the ledger within half a cent (plus the usual 0.0001), not at 0.0001.
+    # Steps 4 to 8: the request counts can trail the cost, so each count is polled until it
+    # equals the number of messages sent.
+    # Step 4: Routing Paths counts the messages on the router -> routed model paths.
+    assert_insights_figure(
+        f"Routing Paths request count of the {sent} messages sent",
+        lambda: sum(
+            row["request_count"]
+            for row in routing_path_rows()
+            if row["router"] == router
+        ),
+        sent,
+        tolerance=0,
+    )
+
+    # Step 5: the cost of the paths. The routing endpoints return the cost of each path
+    # rounded to two decimals, while the ledger is one total, so the sum of the paths is within
+    # half a cent per path (plus the usual 0.0001) of the ledger, not within 0.0001. The router
+    # can send the messages to different models; each path may then show less than one cent.
+    # With one path, the ledger of at least the minimum spend must show as at least $0.01.
+    paths = [row for row in routing_path_rows() if row["router"] == router]
+    tolerance = (
+        INSIGHTS_ROUTING_ROUNDING_PER_PATH * len(paths) + INSIGHTS_MONEY_TOLERANCE
+    )
+
     def read_paths():
         return {
             "actual_cost": sum_costs(
@@ -580,37 +604,25 @@ def test_routing_analytics_count_a_router_model_request_and_show_its_cost(
     paths_cost = wait_for_values_close_to(
         read_paths,
         {"actual_cost": ledger},
-        tolerance=INSIGHTS_ROUTING_MONEY_TOLERANCE,
+        tolerance=tolerance,
         timeout=INSIGHTS_TABLES_WAIT_TIMEOUT,
     )
     assert_figures_close_to(
         paths_cost,
         {"actual_cost": ledger},
-        f"The actual cost of the router paths must equal the ledger of the {sent} "
-        "messages sent at the two-decimal precision of the routing endpoint",
-        tolerance=INSIGHTS_ROUTING_MONEY_TOLERANCE,
+        f"The actual cost of the {len(paths)} router path(s) must equal the ledger of the "
+        f"{sent} messages sent at the two-decimal precision of each path of the routing "
+        "endpoint",
+        tolerance=tolerance,
         diagnostics=routing_paths_text,
     )
-    assert_that(
-        paths_cost["actual_cost"],
-        greater_than_or_equal_to(INSIGHTS_ROUTING_MIN_SHOWN_COST),
-        f"The ledger of the {sent} messages is at least {INSIGHTS_MIN_VISIBLE_SPEND}, so the "
-        "router paths must not show $0.00",
-    )
-
-    # Steps 5 to 8: the request counts can trail the cost, so each count is polled until it
-    # equals the number of messages sent.
-    # Step 5: Routing Paths counts the messages on the router -> routed model paths.
-    assert_insights_figure(
-        f"Routing Paths request count of the {sent} messages sent",
-        lambda: sum(
-            row["request_count"]
-            for row in routing_path_rows()
-            if row["router"] == router
-        ),
-        sent,
-        tolerance=0,
-    )
+    if len(paths) == 1:
+        assert_that(
+            paths_cost["actual_cost"],
+            greater_than_or_equal_to(INSIGHTS_ROUTING_MIN_SHOWN_COST),
+            f"The ledger of the {sent} messages is at least {INSIGHTS_MIN_VISIBLE_SPEND} and "
+            "went through one path, so that path must not show $0.00",
+        )
 
     # Step 6: Routing Summary.
     assert_insights_figure(

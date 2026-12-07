@@ -50,11 +50,12 @@ INSIGHTS_MIN_VISIBLE_SPEND = 0.005
 # request whose cost varies a lot (the complexity router, a generation request) gets more
 # messages while the settled ledger is under the minimum, and never more than this.
 INSIGHTS_MAX_VISIBLE_SPEND_MESSAGES = 5
-# The routing endpoints return money rounded to two decimals, so their figures are compared
-# with the ledger within half a cent plus the 0.0001 the other figures agree within.
-INSIGHTS_ROUTING_MONEY_TOLERANCE = 0.0051
-# That tolerance reaches zero when the spend is just above the minimum, so the routing cost
-# must also show at least the smallest non-zero amount of two decimals: the minimum spend
+# The routing endpoints return the cost of each path rounded to two decimals, so the sum of the
+# paths is compared with the ledger within half a cent per path plus the 0.0001 the other
+# figures agree within.
+INSIGHTS_ROUTING_ROUNDING_PER_PATH = 0.005
+# With one path that tolerance reaches zero when the spend is just above the minimum, so the
+# path must also show at least the smallest non-zero amount of two decimals: the minimum spend
 # rounds up to it.
 INSIGHTS_ROUTING_MIN_SHOWN_COST = 0.01
 # The header the real CLI sends next to X-CodeMie-Client, and the value the analytics tests
