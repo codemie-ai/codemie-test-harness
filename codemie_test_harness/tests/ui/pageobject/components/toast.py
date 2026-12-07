@@ -20,6 +20,7 @@ from hamcrest import (
     equal_to,
     greater_than_or_equal_to,
     has_length,
+    not_none,
 )
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
@@ -66,8 +67,31 @@ _TOAST_STAYS_AT_POINT_JS = """(toast, [x, y, ms]) => new Promise((resolve) => {
     };
     check();
 })"""
+# Resolves with the toast's box once it has stayed the same (within the tolerance) for `stableMs`,
+# sampled on animation frames; resolves null when it keeps moving for `timeoutMs`.
+_TOAST_SETTLED_BOX_JS = """(toast, [stableMs, timeoutMs, tolerance]) => new Promise((resolve) => \u007b
+    const read = () => \u007b
+        const r = toast.getBoundingClientRect();
+        return \u007bx: r.x, y: r.y, width: r.width, height: r.height\u007d;
+    \u007d;
+    const start = performance.now();
+    let last = read();
+    let since = start;
+    const check = () => \u007b
+        const now = performance.now();
+        const current = read();
+        if (Object.keys(current).some((k) => Math.abs(current[k] - last[k]) > tolerance)) \u007b
+            last = current;
+            since = now;
+        \u007d
+        if (now - since >= stableMs) return resolve(current);
+        if (now - start >= timeoutMs) return resolve(null);
+        requestAnimationFrame(check);
+    \u007d;
+    requestAnimationFrame(check);
+\u007d)"""
 POINT_AT_TIMEOUT_MS = 2_000  # for the toast's box to stop moving
-POINT_AT_POLL_MS = 100
+POINT_AT_STABLE_MS = 100  # the box must stay the same this long
 POINT_AT_SETTLE_MS = 300  # pause before the final under-the-pointer check
 BOX_STABLE_TOLERANCE_PX = 1
 _RECORDED_JS = """() => window.__toastRecorder
@@ -200,31 +224,19 @@ class Toast:
         return (left + right) / 2, (top + bottom) / 2
 
     def _settled_box(self, toast: Locator, text: str) -> dict:
-        """The toast's box once it is the same on two polls in a row (the toast has stopped
-        sliding in). Fails when it keeps moving for `POINT_AT_TIMEOUT_MS`."""
-        deadline = time.monotonic() + POINT_AT_TIMEOUT_MS / 1000
-        previous = toast.bounding_box()
-        while True:
-            self.page.wait_for_timeout(POINT_AT_POLL_MS)
-            current = toast.bounding_box()
-            if (
-                previous is not None
-                and current is not None
-                and all(
-                    abs(current[key] - previous[key]) <= BOX_STABLE_TOLERANCE_PX
-                    for key in ("x", "y", "width", "height")
-                )
-            ):
-                return current
-            if time.monotonic() >= deadline:
-                break
-            previous = current
+        """The toast's box once it has stayed the same for `POINT_AT_STABLE_MS` (the toast has
+        stopped sliding in), sampled on animation frames. Fails when it keeps moving for
+        `POINT_AT_TIMEOUT_MS`."""
+        box = toast.evaluate(
+            _TOAST_SETTLED_BOX_JS,
+            [POINT_AT_STABLE_MS, POINT_AT_TIMEOUT_MS, BOX_STABLE_TOLERANCE_PX],
+        )
         assert_that(
-            current,
-            equal_to(previous),
+            box,
+            not_none(),
             f"The toast showing '{text}' kept moving for {POINT_AT_TIMEOUT_MS} ms",
         )
-        return current
+        return box
 
     def _should_be_at(self, toast: Locator, text: str, point, when: str):
         under_pointer = point is not None and toast.evaluate(
