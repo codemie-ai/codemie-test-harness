@@ -132,10 +132,11 @@ def new_service_account(
     stored type, so a test never runs against an account of another kind. The account is
     deleted even when the sign-in or the check fails.
     """
-    password = user_lifecycle.create_platform_user_of_type(
-        email, "service_account", personal_project=False
-    )
     try:
+        # Inside the try: a failure after the account is created must still reach delete_user.
+        password = user_lifecycle.create_platform_user_of_type(
+            email, "service_account", personal_project=False
+        )
         user_client = get_client(username=email, password=password)
         user_id = user_client.users.about_me().user_id
         assert_that(
