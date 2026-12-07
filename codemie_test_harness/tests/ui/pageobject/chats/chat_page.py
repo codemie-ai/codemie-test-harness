@@ -966,8 +966,11 @@ class ChatPage(BasePage):
             message: The message text to send
             assistant_name: assistant_name to @-mention, if any
         """
+        # POST only: ``/conversations/{id}/messages`` is a collection path, so a GET
+        # that loads the history would match the URL pattern too.
         with self.page.expect_request(
-            CHAT_SEND_REQUEST_URL, timeout=30000
+            lambda r: r.method == "POST" and bool(CHAT_SEND_REQUEST_URL.search(r.url)),
+            timeout=30000,
         ) as request_info:
             self.send_message(message, assistant_name=assistant_name)
         return request_info.value
@@ -1055,10 +1058,34 @@ class ChatPage(BasePage):
         ).to_be_visible(timeout=30000)
         return self
 
+    @staticmethod
+    def _send_request_body(request: Request) -> dict:
+        """Body of the captured chat send request; fails loudly if it is not one.
+
+        The datasource selection travels as ``context_override`` in the body of both
+        send endpoints (the assistant ``/model`` one and the conversation ``/messages``
+        one). Checking the request first keeps the ``context_override`` assertions from
+        passing without checking anything when the capture is not a send POST with a
+        JSON object body.
+        """
+        assert_that(
+            request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
+            equal_to(True),
+            f"captured request is not a chat send POST: {request.method} {request.url}",
+        )
+        body = request.post_data_json
+        assert_that(
+            isinstance(body, dict),
+            equal_to(True),
+            f"chat send request has no JSON object body: {request.url}",
+        )
+        return body
+
     @step
     def should_carry_context_override(self, request: Request, datasource_ids: list):
         """The captured model request carries `context_override` with exactly these ids."""
-        sent = request.post_data_json.get("context_override") or []
+        sent = self._send_request_body(request).get("context_override") or []
         # The app sends a flat list of ids; an object entry is read by its id
         sent_ids = [item["id"] if isinstance(item, dict) else item for item in sent]
         assert_that(
@@ -1071,10 +1098,11 @@ class ChatPage(BasePage):
     @step
     def should_not_carry_context_override(self, request: Request):
         """The captured model request has no `context_override` field."""
+        body = self._send_request_body(request)
         assert_that(
-            "context_override" in request.post_data_json,
+            "context_override" in body,
             equal_to(False),
-            f"model request body has context_override: {request.post_data_json}",
+            f"model request body has context_override: {body}",
         )
         return self
 

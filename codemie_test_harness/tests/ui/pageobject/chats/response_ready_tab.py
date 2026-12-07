@@ -39,10 +39,6 @@ from codemie_test_harness.tests.ui.test_data.response_ready_test_data import (
     RESPONSE_READY_TITLE_PREFIX,
 )
 
-# Request the chat UI sends to start a generation (the pattern ChatPage uses to
-# capture it).
-_MODEL_REQUEST_URL = CHAT_SEND_REQUEST_URL
-
 _VISIBILITY_CONTROL_SCRIPT = """
 (() => {
   let hidden = false;
@@ -175,10 +171,20 @@ class ResponseReadyTab(BasePage):
     @step
     def abort_model_request_during(self, action: Callable[[], object]):
         """Abort the request that starts the generation, then run ``action`` and wait for the failure."""
-        self.page.route(_MODEL_REQUEST_URL, lambda route: route.abort())
+        # Abort the send POST only: on the conversation endpoint a GET on the same
+        # path loads the history and must pass through.
+        self.page.route(
+            CHAT_SEND_REQUEST_URL,
+            lambda route: (
+                route.abort() if route.request.method == "POST" else route.fallback()
+            ),
+        )
         with self.page.expect_event(
             "requestfailed",
-            predicate=lambda request: bool(_MODEL_REQUEST_URL.search(request.url)),
+            predicate=lambda request: (
+                request.method == "POST"
+                and bool(CHAT_SEND_REQUEST_URL.search(request.url))
+            ),
             timeout=30000,
         ):
             action()
