@@ -148,6 +148,11 @@ def test_private_git_repo_without_integration_shows_error_notification(
     create_page.should_see_public_access_error_notification()
     personal_project = personal_project_of(platform_user.client.users.about_me())
     assert_that(
+        personal_project,
+        not_none(),
+        "the fresh user must have a personal project to count datasources in",
+    )
+    assert_that(
         DataSourceUtils(platform_user.client).count_datasources_by_name(
             datasource_name, project_name=personal_project
         ),
