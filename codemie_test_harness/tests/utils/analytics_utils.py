@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from codemie_sdk.models.analytics import (
+    AnalyticsDetailResponse,
     AnalyticsQueryParams,
     CliAnalyticsCostResponse,
     CliAnalyticsQueryParams,
@@ -30,6 +31,7 @@ from codemie_sdk.models.analytics import (
     CliAnalyticsSessionsQueryParams,
     CliAnalyticsSessionsResponse,
     CliAnalyticsUsersResponse,
+    CliInsightsUserDetailQueryParams,
     PaginatedAnalyticsQueryParams,
     RunAttributesQueryParams,
     SummariesResponse,
@@ -37,6 +39,7 @@ from codemie_sdk.models.analytics import (
     UsersListResponse,
 )
 
+from hamcrest import assert_that, equal_to
 from requests import HTTPError
 
 from codemie_test_harness.otlp_builder import build_hook_events
@@ -53,6 +56,8 @@ from codemie_test_harness.tests.test_data.assistants_requests_analytics_test_dat
 from .base_utils import BaseUtils, poll_until
 from .cli_analytics_api_utils import (
     CT_JSON,
+    CT_NDJSON,
+    CliAnalyticsApi,
     IngestClient,
     assert_accepted,
     assert_not_discarded,
@@ -112,6 +117,44 @@ class AnalyticsUtils(BaseUtils):
         """
         params = AnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_summaries(params)
+
+    def get_headroom_summary(self, **kwargs) -> SummariesResponse:
+        """Get Headroom (context compression) summary metrics.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects);
+                ``users`` takes platform user ids, comma-separated
+
+        Returns:
+            SummariesResponse with the Headroom savings metrics
+        """
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_summary(params)
+
+    def get_headroom_timeseries(self, **kwargs) -> TabularResponse:
+        """Get Headroom savings per time bucket.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects)
+
+        Returns:
+            TabularResponse with one row per time bucket
+        """
+        params = AnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_timeseries(params)
+
+    def get_headroom_by_strategy(self, **kwargs) -> TabularResponse:
+        """Get Headroom savings broken down by compression strategy.
+
+        Args:
+            **kwargs: Query parameters (time_period, start_date, end_date, users, projects,
+                page, per_page)
+
+        Returns:
+            TabularResponse with one row per strategy
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_headroom_by_strategy(params)
 
     def get_cli_summary(self, **kwargs) -> SummariesResponse:
         """Get CLI-specific summary metrics.
@@ -416,6 +459,98 @@ class AnalyticsUtils(BaseUtils):
         params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_llms_usage(params)
 
+    def get_llms_expenses(self, **kwargs) -> TabularResponse:
+        """Get LLM expenses per model.
+
+        Args:
+            **kwargs: Query parameters including pagination and client_source
+
+        Returns:
+            TabularResponse with one row per model (model_name, total_cost_usd)
+            ordered by cost; with client_source set every total_cost_usd is None
+        """
+        params = PaginatedAnalyticsQueryParams(**kwargs) if kwargs else None
+        return self.client.analytics.get_llms_expenses(params)
+
+    def wait_for_llms_with_cost(
+        self, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> TabularResponse:
+        """Poll llms-expenses until at least one model row carries a positive cost.
+
+        The ledger settles a request's cost after the chat reply, so a page opened just after
+        a chat can show no cost yet. Returns the last response whether or not the condition
+        held; the caller asserts.
+        """
+
+        def has_cost(response: TabularResponse) -> bool:
+            return any((row["total_cost_usd"] or 0) > 0 for row in response.data.rows)
+
+        return poll_until(
+            lambda: self.get_llms_expenses(**filters),
+            has_cost,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
+    def workflow_llm_calls(self, **filters) -> int:
+        """LLM calls of the workflow runs in scope, as listed by workflows-executions.
+
+        A run writes one usage document per LLM call, and the row of an execution counts
+        them (``usage_records``). Meant for a scope with few runs: reads one page.
+        """
+        rows = self.get_workflows_executions(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(row.get("usage_records") or 0 for row in rows)
+
+    def wait_for_workflow_llm_calls(
+        self, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``workflow_llm_calls`` until it is above zero; returns the last value."""
+        return poll_until(
+            lambda: self.workflow_llm_calls(**filters),
+            lambda calls: calls > 0,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
+    def assistant_llm_requests(self, **filters) -> int:
+        """Assistant requests that name their LLM model, as listed by assistants-requests.
+
+        Each row is one conversation_assistant_usage document; the LLM Model Distribution
+        counts such a document under its model. Meant for a scope with few rows: reads
+        one page.
+        """
+        rows = self.get_assistants_requests(
+            per_page=MAX_PER_PAGE, **_period_filters(filters)
+        ).data.rows
+        return sum(1 for row in rows if row.get("llm_model"))
+
+    def llms_usage_total_requests(self, **filters) -> int:
+        """Sum of ``total_requests`` over every model row of the LLM Model Distribution."""
+        filters = _period_filters(filters)
+        total = 0
+        page = 0
+        while True:
+            rows = self.get_llms_usage(
+                page=page, per_page=MAX_PER_PAGE, **filters
+            ).data.rows
+            total += sum(row.get("total_requests") or 0 for row in rows)
+            if len(rows) < MAX_PER_PAGE:
+                return total
+            page += 1
+
+    def wait_for_llms_usage_total_requests(
+        self, at_least: int, timeout: float = REQUESTS_INDEX_TIMEOUT_S, **filters
+    ) -> int:
+        """Poll ``llms_usage_total_requests`` until it reaches ``at_least``; returns the last value."""
+        return poll_until(
+            lambda: self.llms_usage_total_requests(**filters),
+            lambda total: total >= at_least,
+            timeout=timeout,
+            interval=REQUESTS_POLL_INTERVAL_S,
+        )
+
     def get_users_spending(self, **kwargs) -> TabularResponse:
         """Get money spent by users.
 
@@ -560,6 +695,20 @@ class AnalyticsUtils(BaseUtils):
         params = AnalyticsQueryParams(**kwargs) if kwargs else None
         return self.client.analytics.get_users(params)
 
+    def get_cli_insights_user_detail(self, **kwargs) -> AnalyticsDetailResponse:
+        """Get the CLI Insights drilldown of one user.
+
+        Args:
+            **kwargs: user_name (required), user_id, time_period, start_date,
+                end_date, users, projects
+
+        Returns:
+            AnalyticsDetailResponse with the user's detail payload
+        """
+        return self.client.analytics.get_cli_insights_user_detail(
+            CliInsightsUserDetailQueryParams(**kwargs)
+        )
+
     def get_leaderboard_summary(self, **kwargs) -> dict:
         return self.client.analytics.get_leaderboard_summary(**kwargs)
 
@@ -658,6 +807,45 @@ class AnalyticsUtils(BaseUtils):
         )
         assert_not_discarded(result, f"CLI analytics batch for project {project!r}")
 
+    def ingest_cli_evidence_hooks(
+        self, events: list[dict], project: str, evidence_headers: dict
+    ) -> None:
+        """Send CLI hook events as the client's own user with the classification headers
+        the CLI adds to a session it holds evidence for (see ingest_cli_event_hooks).
+
+        Posted raw, because the SDK sends no headers but X-CodeMie-Project. Like the
+        other ingest helpers, ``project_context_required`` is retried for the cache
+        propagation window (the BE drops replayed events); any other discard fails at
+        once.
+        """
+        body = "".join(json.dumps(event) + "\n" for event in events).encode()
+
+        def _send():
+            """The reply and its parsed discard; no discard for a non-200 reply,
+            which assert_accepted then fails on its status."""
+            response = IngestClient(self.client).post_signal(
+                "event-hooks",
+                body,
+                CT_NDJSON,
+                project=project,
+                extra_headers=evidence_headers,
+            )
+            if response.status_code != 200:
+                return response, None
+            return response, parse_discard_response(response, "event-hooks", CT_NDJSON)
+
+        response, discard = poll_until(
+            _send,
+            lambda reply: reply[1] is None
+            or reply[1].reason != "project_context_required",
+            timeout=CLI_PROJECT_CONTEXT_TIMEOUT,
+            interval=2,
+        )
+        if discard is None:
+            assert_accepted(response, "event-hooks", CT_NDJSON)
+        else:
+            assert_nothing_discarded(response, "event-hooks", discard)
+
     def ingest_cli_otlp_logs(self, payload: dict, project: str | None = None) -> None:
         """Send OTLP logs (JSON form) as the client's own user (see ingest_cli_event_hooks).
 
@@ -688,6 +876,117 @@ class AnalyticsUtils(BaseUtils):
             assert_accepted(response, "logs", CT_JSON)
         else:
             assert_nothing_discarded(response, "logs", discard)
+
+    def ingest_cli_otlp_traces(self, payload: dict, project: str | None = None) -> None:
+        """Send OTLP traces (JSON form) as the client's own user (see ingest_cli_otlp_logs)."""
+        body = json.dumps(payload).encode()
+
+        def _send():
+            response = IngestClient(self.client).post_signal(
+                "traces", body, CT_JSON, project=project
+            )
+            if response.status_code != 200:
+                return response, None
+            return response, parse_discard_response(response, "traces", CT_JSON)
+
+        response, discard = poll_until(
+            _send,
+            lambda reply: reply[1] is None
+            or reply[1].reason != "project_context_required",
+            timeout=CLI_PROJECT_CONTEXT_TIMEOUT,
+            interval=2,
+        )
+        if discard is None:
+            assert_accepted(response, "traces", CT_JSON)
+        else:
+            assert_nothing_discarded(response, "traces", discard)
+
+    def get_cli_session_detail(self, trace_id: str) -> dict | None:
+        """The raw session detail body (``data`` and ``metadata``), or None while the
+        session is not rolled up (404). The SDK model lacks several of its fields (the
+        Timeline rows, turns, unpriced models), so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read(f"/sessions/{trace_id}")
+        if response.status_code == 404:
+            return None
+        assert_that(
+            response.status_code,
+            equal_to(200),
+            f"session detail of {trace_id}: {response.text[:200]}",
+        )
+        return response.json()
+
+    def wait_for_cli_session_detail(
+        self,
+        trace_id: str,
+        ready: Callable[[dict], bool],
+        timeout: float = CLI_SESSION_ROLLUP_TIMEOUT,
+    ) -> dict | None:
+        """Poll the raw session detail until `ready(detail)` holds. Returns the last
+        detail whether or not it held (None if the session never rolled up); the caller
+        asserts."""
+        return poll_until(
+            lambda: self.get_cli_session_detail(trace_id),
+            lambda detail: detail is not None and ready(detail),
+            timeout=timeout,
+            interval=5,
+        )
+
+    def get_cli_session_turns(self, trace_id: str) -> int | None:
+        """Turns of a session from the raw session detail, or None while the session is
+        not rolled up or the detail has no `turns`."""
+        detail = self.get_cli_session_detail(trace_id)
+        return None if detail is None else detail.get("data", {}).get("turns")
+
+    def get_cli_session_unpriced_models(self, trace_id: str) -> list[str] | None:
+        """Models of a session the platform catalog has no price for
+        (``metadata.unpriced_models`` of the raw session detail), or None while the
+        session is not rolled up or the detail has no such field."""
+        detail = self.get_cli_session_detail(trace_id)
+        if detail is None:
+            return None
+        return detail.get("metadata", {}).get("unpriced_models")
+
+    def get_cli_skills_invoked(
+        self, project: str, start_date: str, end_date: str
+    ) -> dict[str, int]:
+        """Tools & Models > Skills invoked of a project between two ISO dates (the
+        endpoint refuses an end in the future), as {skill name: count}. The SDK has no
+        model for the tools endpoint, so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read(
+            "/tools", projects=project, start_date=start_date, end_date=end_date
+        )
+        assert_that(response.status_code, equal_to(200), response.text[:200])
+        return {
+            row["name"]: row["count"]
+            for row in response.json()["data"]["skills_invoked"]
+        }
+
+    def get_cli_overview(self, project: str) -> dict:
+        """The Overview of a project (``data`` of ``GET /overview``). The SDK model drops
+        the funding buckets and the split of cost into API spend and subscription usage,
+        so the raw JSON is read."""
+        response = CliAnalyticsApi(self.client).read("/overview", projects=project)
+        assert_that(
+            response.status_code,
+            equal_to(200),
+            f"overview of project {project}: {response.text[:200]}",
+        )
+        return response.json()["data"]
+
+    def wait_for_cli_session_turns(
+        self,
+        trace_id: str,
+        reached: Callable[[int], bool],
+        timeout: float = CLI_SESSION_ROLLUP_TIMEOUT,
+    ) -> int | None:
+        """Poll the turns of a session until `reached(turns)` holds. Returns the last
+        value whether or not it held; the caller asserts."""
+        return poll_until(
+            lambda: self.get_cli_session_turns(trace_id),
+            lambda turns: turns is not None and reached(turns),
+            timeout=timeout,
+            interval=5,
+        )
 
     def get_cli_analytics_cost(self, **filters) -> CliAnalyticsCostResponse:
         """Totals. filters: start_date, end_date, time_period, users, projects."""

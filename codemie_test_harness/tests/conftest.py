@@ -60,6 +60,9 @@ from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
 )
 from codemie_test_harness.tests.test_data.file_test_data import file_test_data
+from codemie_test_harness.tests.test_data.marketplace_test_data import (
+    COMPLETE_CATEGORIES,
+)
 from codemie_test_harness.tests.test_data.marketplace_thresholds_test_data import (
     MARKETPLACE_THRESHOLDS_COMPONENT_ID,
 )
@@ -70,6 +73,7 @@ from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
 )
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
+from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
 from codemie_test_harness.tests.utils.admin_project_budget_utils import (
     AdminProjectBudgetUtils,
 )
@@ -85,6 +89,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
+    ADO_FIELD_REFERENCE_SKILL_NAME,
     FILES_PATH,
 )
 from codemie_test_harness.tests.utils.ado_seed import AdoSeed, SeedTestPlan
@@ -98,7 +103,9 @@ from codemie_test_harness.tests.utils.env_resolver import (
 from codemie_test_harness.tests.utils import cleanup_utils
 from codemie_test_harness.tests.utils.gitbud_utils import GitBudUtils
 from codemie_test_harness.tests.utils.mcp_config_utils import McpConfigUtils
+from codemie_test_harness.tests.utils.mcp_linked_assets_utils import McpLinkedAssets
 from codemie_test_harness.tests.test_data.mcp_link_test_data import (
+    CATALOG_TEST_SERVER_URL,
     catalog_entry_create_request,
 )
 from codemie_test_harness.tests.utils.gitlab_seed import (
@@ -118,6 +125,9 @@ from codemie_test_harness.tests.utils.github_seed import (
 from codemie_test_harness.tests.utils.github_utils import GitHubUtils
 from codemie_test_harness.tests.utils.azure_devops_seed import SeedPullRequest
 from codemie_test_harness.tests.utils.azure_devops_utils import AzureDevOpsUtils
+from codemie_test_harness.tests.utils.hosted_application_utils import (
+    HostedApplicationUtils,
+)
 from codemie_test_harness.tests.utils.hosted_sharing_utils import HostedPeople
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
@@ -130,6 +140,9 @@ from codemie_test_harness.tests.utils.jira_seed import (
     resolve_shared,
 )
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
+from codemie_test_harness.tests.utils.llm_model_status_utils import (
+    LlmModelStatusUtils,
+)
 from codemie_test_harness.tests.utils.cloud_seed import (
     SeedAwsBucket,
     SeedAzureResourceGroup,
@@ -182,6 +195,7 @@ from codemie_test_harness.tests.utils.marketplace_management_utils import (
     personal_project_of,
     MarketplaceManagementUtils,
     MarketplaceSubmitter,
+    delete_submitter_assistant,
     poll_marketplace_listing,
 )
 from codemie_test_harness.tests.utils.notification_utils import (
@@ -405,6 +419,12 @@ def client():
 
 
 @pytest.fixture(scope="session")
+def current_user_id(client):
+    """Platform user id of the user the default ``client`` is logged in as."""
+    return client.users.about_me().user_id
+
+
+@pytest.fixture(scope="session")
 def resolver_runtime_capabilities(request):
     """Runtime feature-flag components ({id: enabled}) read once from GET /v1/config."""
     return request.config.pluginmanager.get_plugin("capability-gate").capabilities
@@ -529,7 +549,10 @@ def similarity_check(client, similarity_workflow_yaml, workflow_utils):
     )
     yield SimilarityCheck(client, similarity_workflow.id)
     if similarity_workflow:
-        workflow_utils.delete_workflow(similarity_workflow)
+        try:
+            workflow_utils.delete_workflow(similarity_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {similarity_workflow.id}: {e}")
 
 
 @pytest.fixture(scope="session")
@@ -540,6 +563,15 @@ def integration_utils(client):
 @pytest.fixture(scope="session")
 def datasource_utils(client):
     return DataSourceUtils(client)
+
+
+@pytest.fixture
+def created_datasources(datasource_utils):
+    """List collecting datasources a test creates in its body; deleted after the test, also when it fails."""
+    datasources = []
+    yield datasources
+    for datasource in reversed(datasources):
+        datasource_utils.safe_delete_datasource(datasource)
 
 
 @pytest.fixture(scope="session")
@@ -557,6 +589,92 @@ def workflow_utils(client):
     return WorkflowUtils(client)
 
 
+@pytest.fixture(scope="module")
+def create_script_workflow(workflow_utils):
+    """Factory ``(tools, states, assistants=None) -> workflow``; every workflow is deleted at module end."""
+    created = []
+
+    def _create(tools, states, assistants=None):
+        workflow_yaml = WorkflowYamlModel(
+            enable_summarization_node=False,
+            tools=tools,
+            assistants=assistants or [],
+            states=states,
+        )
+        workflow = workflow_utils.create_workflow(
+            workflow_name=get_random_name(),
+            workflow_type=WorkflowMode.SEQUENTIAL,
+            shared=True,
+            workflow_yaml=prepare_yaml_content(
+                workflow_yaml.model_dump(exclude_none=True)
+            ),
+        )
+        created.append(workflow)
+        return workflow
+
+    yield _create
+    for workflow in created:
+        try:
+            workflow_utils.delete_workflow(workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {workflow.id}: {e}")
+
+
+@pytest.fixture
+def workflow_cleanup(workflow_utils):
+    """Yield a list for registering created Workflow objects; deletes all on teardown.
+
+    For tests that call ``workflow_utils.create_workflow()`` directly instead of using the
+    ``workflow`` factory: append the result right after creating it.
+    """
+    created = []
+    yield created
+    for wf in created:
+        try:
+            workflow_utils.delete_workflow(wf)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {wf.id}: {e}")
+
+
+@pytest.fixture(scope="session")
+def jira_user_integration(client):
+    """One USER-type Jira integration of the running user, shared by all tests of the run.
+
+    A single integration for the whole run keeps tests that run side by side from deleting the
+    integration another test is calling through."""
+    integration_utils = IntegrationUtils(client)
+    integration = integration_utils.create_user_integration(
+        CredentialTypes.JIRA, CredentialsManager.jira_credentials()
+    )
+    yield integration
+    integration_utils.delete_integration(integration)
+
+
+@pytest.fixture
+def publish_workflow_as_global(workflow_utils):
+    """Factory ``(workflow_id, categories=None) -> dict``; publishes a workflow to the
+    marketplace, which is the only way the public API sets ``is_global=True``.
+
+    Unpublishes every workflow it published at teardown, so ``is_global`` reverts even
+    when the test fails.
+    """
+    published_ids: list[str] = []
+
+    def _publish(workflow_id: str, categories: Optional[list[str]] = None) -> dict:
+        response = workflow_utils.publish_workflow_to_marketplace(
+            workflow_id, categories or [COMPLETE_CATEGORIES]
+        )
+        published_ids.append(workflow_id)
+        return response
+
+    yield _publish
+    for workflow_id in published_ids:
+        try:
+            workflow_utils.unpublish_workflow_from_marketplace(workflow_id)
+        except Exception as e:
+            logger.warning(f"Failed to unpublish workflow {workflow_id}: {e}")
+
+
 @pytest.fixture(scope="session")
 def mcp_config_utils(client):
     return McpConfigUtils(client)
@@ -567,28 +685,69 @@ def catalog_mcp_config(client):
     """Factory: a public, active catalog MCP config used as an mcp_servers link target.
 
     Deletes every config it created on teardown, unless the test already deleted it
-    (e.g. to simulate a dead ``mcp_config_id``); a repeat delete is swallowed.
+    (e.g. to simulate a dead ``mcp_config_id``; that 404 is ignored). Any other failed
+    delete fails the teardown, so an orphaned config is reported.
     """
     created = []
 
-    def _create(name=None, is_public=True, is_active=True):
+    def _create(
+        name=None,
+        is_public=True,
+        is_active=True,
+        url=CATALOG_TEST_SERVER_URL,
+        server_config=None,
+    ):
+        # server_config (an MCPServerConfigData) replaces the url-only config, e.g. a
+        # stdio server from catalog_stdio_config().
         config = client.mcp_configs.create(
-            catalog_entry_create_request(name=name, is_public=is_public)
-        )
-        if not is_active:
-            config = client.mcp_configs.update(
-                config.id, MCPConfigUpdateRequest(is_active=False)
+            catalog_entry_create_request(
+                name=name, is_public=is_public, url=url, config=server_config
             )
+        )
         created.append(config)
+        # Create stores is_public=True whatever the request says; update applies it.
+        flags = {}
+        if not is_public:
+            flags["is_public"] = False
+        if not is_active:
+            flags["is_active"] = False
+        if flags:
+            config = client.mcp_configs.update(
+                config.id, MCPConfigUpdateRequest(**flags)
+            )
+            created[-1] = config
         return config
 
     yield _create
 
+    failures = []
     for config in created:
         try:
             client.mcp_configs.delete(config.id)
-        except Exception:
-            pass
+        except HTTPError as e:
+            # Already deleted by the test; anything else (a 409 from an asset still
+            # linking it) leaves an orphaned config behind and must be seen.
+            if e.response is None or e.response.status_code != 404:
+                failures.append(f"{config.id}: {e}")
+    if failures:
+        raise AssertionError(
+            "Catalogue MCP configs left behind: " + "; ".join(failures)
+        )
+
+
+@pytest.fixture
+def mcp_linked_assets(catalog_mcp_config, client, default_llm):
+    """Factory for assistants, skills and workflows carrying MCP server entries.
+
+    Depends on ``catalog_mcp_config`` so its teardown (deleting every asset it created)
+    runs before the configs are deleted: a config an enabled entry still uses cannot be
+    deleted. Assets created with another user's client are deleted by that client, or by
+    the default client once the user is gone, so fixture order does not matter; an asset
+    neither can delete fails the teardown.
+    """
+    assets = McpLinkedAssets(client, default_llm.base_name)
+    yield assets
+    assets.cleanup()
 
 
 @pytest.fixture(scope="session")
@@ -668,6 +827,18 @@ def raw_skill(skill_utils):
     yield _create
 
     for skill_id in created_ids:
+        try:
+            skill_utils.delete_skill_by_id(skill_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete skill {skill_id}: {e}")
+
+
+@pytest.fixture
+def created_skill_ids(skill_utils):
+    """List collecting ids of skills a test created outside the `skill` factory; deleted after."""
+    ids = []
+    yield ids
+    for skill_id in ids:
         try:
             skill_utils.delete_skill_by_id(skill_id)
         except Exception as e:
@@ -840,6 +1011,45 @@ def hosted_people(keycloak_utils, admin_utils, user_utils, project_utils):
         yield HostedPeople(
             cleanup, keycloak_utils, admin_utils, user_utils, project_utils
         )
+
+
+HOSTED_CATEGORY_COUNT = 3
+
+
+@pytest.fixture
+def hosted_categories(client):
+    """Three categories the platform already has, with plain names; the tests never change them.
+
+    Skips the test when the platform holds fewer than three such categories.
+    """
+    categories = HostedApplicationUtils(client).plain_categories(HOSTED_CATEGORY_COUNT)
+    if len(categories) < HOSTED_CATEGORY_COUNT:
+        pytest.skip(
+            f"the platform has fewer than {HOSTED_CATEGORY_COUNT} categories with plain names"
+        )
+    return categories
+
+
+@pytest.fixture
+def hosted_temp_category(categories_utils):
+    """Factory: create a category for the test; it is deleted after the test.
+
+    Category creation and deletion need an administrator, which the session client is. A category
+    an application still carries cannot be deleted, so the test removes those applications first.
+    """
+    created = []
+
+    def create():
+        category = categories_utils.create_category()
+        created.append(category.id)
+        return category
+
+    yield create
+    for category_id in created:
+        try:
+            categories_utils.delete_category(category_id)
+        except Exception as error:
+            logger.warning(f"Failed to delete category {category_id}: {error}")
 
 
 # Role fixtures. Each yields a LoggedInUser (email, password, user_id, client) of a fresh
@@ -1063,8 +1273,10 @@ def maintainer_client(maintainer_user):
 
 
 @pytest.fixture
-def orphaned_creator_budget(keycloak_utils, user_utils, client):
+def orphaned_creator_budget(keycloak_utils, user_utils, client, manual_budgets):
     """Platform budget whose creator's backend record is deleted right after creation.
+    The budget is deleted after the test (as the maintainer behind ``manual_budgets``, since
+    its creator is gone).
 
     AC-7/AC-13: ``created_by`` keeps the (now unresolvable) id, so every endpoint that
     returns ``created_by_name`` must come back falsy with no error. Deleting only the
@@ -1084,6 +1296,7 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
             UserUtils(user.client).wait_until_user_management_effective()
             budget_id = f"autotest-orphan-{uid}"
             AdminBudgetUtils(user.client).create_budget(budget_id, "platform")
+            manual_budgets.track(budget_id)
         finally:
             # The backend row goes first; leaving the block then removes the auth-server user.
             LocalUserUtils(client).delete_user_by_id(user.user_id)
@@ -1091,41 +1304,50 @@ def orphaned_creator_budget(keycloak_utils, user_utils, client):
 
 
 @pytest.fixture
-def manual_budget(maintainer_client, lite_llm_budget_utils):
-    """A manually created platform budget with no assigned users, owned by the maintainer.
+def manual_budgets(maintainer_client, lite_llm_budget_utils):
+    """The test's `ManualBudgets`: manual platform budgets created as the maintainer (only a
+    maintainer creates and deletes budgets) and the users assigned to them.
 
-    Yields the created budget (``budget_id``, ``name``, ...). Only a maintainer creates,
-    updates and deletes budgets, so the teardown deletes it as that maintainer when the
-    test has not (a 404 or 409 is expected then) and removes any LiteLLM leftover.
+    `manual_budget`, `assign_budget_user` and `manual_budget_factory` share it. The teardown
+    unassigns the users, deletes each budget in CodeMie when the test has not (a 404 or 409
+    is expected then) and removes any LiteLLM leftover, every step even when one fails.
     """
-    budget_utils = AdminBudgetUtils(maintainer_client)
-    budget = budget_utils.create_budget(
-        f"autotest-del-{secrets.token_hex(4)}", "platform"
-    )
-    yield budget
-    with contextlib.suppress(HTTPError):
-        budget_utils.delete_budget(budget["budget_id"])
-    lite_llm_budget_utils.delete_budget(budget["budget_id"])
+    budgets = ManualBudgets(AdminBudgetUtils(maintainer_client), lite_llm_budget_utils)
+    yield budgets
+    budgets.cleanup()
 
 
 @pytest.fixture
-def assign_budget_user(manual_budget, maintainer_client):
+def manual_budget(manual_budgets):
+    """A manually created platform budget with no assigned users, owned by the maintainer.
+
+    Returns the created budget (``budget_id``, ``name``, ...); ``manual_budgets`` removes it.
+    """
+    return manual_budgets.create()
+
+
+@pytest.fixture
+def assign_budget_user(manual_budget, manual_budgets):
     """Factory ``(user_id)``: assigns the user to ``manual_budget`` as their platform budget.
 
     The assignments are removed before the budget is, whether or not the user still exists.
     """
-    budget_utils = AdminBudgetUtils(maintainer_client)
-    assigned = []
 
     def _assign(user_id: str):
-        budget_utils.assign_user_budget(user_id, "platform", manual_budget["budget_id"])
-        assigned.append(user_id)
+        manual_budgets.assign(manual_budget["budget_id"], user_id)
 
-    yield _assign
+    return _assign
 
-    for user_id in assigned:
-        with contextlib.suppress(HTTPError):
-            budget_utils.unassign_user_budget(user_id, "platform")
+
+@pytest.fixture
+def manual_budget_factory(manual_budgets):
+    """Factory ``(*user_ids)``: one more manual platform budget owned by the maintainer, with
+    the given users assigned to it as their platform budget; returns the created budget.
+
+    For tests that need budgets besides ``manual_budget`` (an empty one next to an assigned
+    one, a second budget to switch a filter to). ``manual_budgets`` removes them.
+    """
+    return manual_budgets.create
 
 
 @pytest.fixture
@@ -1311,6 +1533,44 @@ def llm_utils(client):
 
 
 @pytest.fixture(scope="session")
+def llm_model_status_utils(client):
+    return LlmModelStatusUtils(client)
+
+
+@pytest.fixture
+def status_test_model(llm_model_status_utils, regular_client):
+    """An Enabled "(Autotest)" chat model whose status the test may change.
+
+    Only the dedicated test models are ever changed, never a regular model. The status
+    is platform-wide, so the model is put back to the status it had before the test on
+    teardown and tests using it must carry ``xdist_group(name="model_status")``.
+    """
+    models = llm_model_status_utils.pick_autotest_models(1, regular_client)
+    if not models:
+        pytest.skip('No Enabled "(Autotest)" chat model on this stand')
+    yield models[0]
+    llm_model_status_utils.restore_statuses([(models[0].base_name, models[0].status)])
+
+
+@pytest.fixture
+def status_test_models(llm_model_status_utils, regular_client):
+    """Two Enabled "(Autotest)" chat models whose status the test may change (see ``status_test_model``)."""
+    models = llm_model_status_utils.pick_autotest_models(2, regular_client)
+    if len(models) < 2:
+        pytest.skip('Fewer than two Enabled "(Autotest)" chat models on this stand')
+    yield models
+    llm_model_status_utils.restore_statuses([(m.base_name, m.status) for m in models])
+
+
+@pytest.fixture
+def saved_global_default(llm_model_status_utils):
+    """The saved global default model (None when there is none); put back on teardown."""
+    saved = llm_model_status_utils.get_default().saved_base_name
+    yield saved
+    llm_model_status_utils.restore_default(saved)
+
+
+@pytest.fixture(scope="session")
 def conversation_utils(client):
     return ConversationUtils(client)
 
@@ -1321,6 +1581,19 @@ def skill_utils(client):
     from codemie_test_harness.tests.utils.skill_utils import SkillsUtils
 
     return SkillsUtils(client)
+
+
+@pytest.fixture(scope="session")
+def ado_field_reference_skill(skill_utils):
+    """The preconfigured azure-devops-work-item-fields Skill, seeded at
+    startup — fetched (never created or deleted) so ADO field-reference
+    tests exercise the real shipped Skill content."""
+    found = skill_utils.get_skill_by_name(ADO_FIELD_REFERENCE_SKILL_NAME)
+    assert found is not None, (
+        f"Preconfigured skill '{ADO_FIELD_REFERENCE_SKILL_NAME}' not found; "
+        "expected to be seeded at startup"
+    )
+    return skill_utils.get_skill_by_id(found.id)
 
 
 @pytest.fixture(scope="session")
@@ -1984,6 +2257,7 @@ def scheduler_integration(integration_utils):
         schedule: str = None,
         is_enabled: bool = True,
         timezone: str = None,
+        project_name: str = None,
     ):
         # If schedule is not provided, calculate cron for every hour starting at current time + 1 minute
         if schedule is None:
@@ -2001,7 +2275,10 @@ def scheduler_integration(integration_utils):
         if timezone is not None:
             credential_values.append(CredentialValues(key="timezone", value=timezone))
         integration = integration_utils.create_integration(
-            CredentialTypes.SCHEDULER, credential_values, integration_alias=alias
+            CredentialTypes.SCHEDULER,
+            credential_values,
+            integration_alias=alias,
+            project_name=project_name,
         )
         created_integrations.append(integration)
         return integration
@@ -2103,6 +2380,7 @@ def invalid_gitlab_datasource(
             name=datasource_name,
             setting_id=invalid_gitlab_integration.id,
             embeddings_model=default_embedding_llm.base_name,
+            keep_on_failure=True,
         )
     except Exception as e:
         logger.warning(f"Datasource creation failed as expected: {e}")
@@ -2262,7 +2540,7 @@ def skill(skill_utils):
     All parameters are optional. Defaults are provided by skill_utils.create_skill()
     using constants from test_data.skill_test_data.
     """
-    created_skill = None
+    created_skills = []
 
     def _create_skill(
         skill_name=None,
@@ -2272,7 +2550,6 @@ def skill(skill_utils):
         categories=None,
         mcp_servers=None,
     ):
-        nonlocal created_skill
         from codemie_sdk.models.skill import SkillVisibility
 
         created_skill = skill_utils.create_skill(
@@ -2283,16 +2560,16 @@ def skill(skill_utils):
             categories=categories,
             mcp_servers=mcp_servers,
         )
+        created_skills.append(created_skill)
         return created_skill
 
     yield _create_skill
 
-    # Cleanup
-    if created_skill:
+    for created_skill in created_skills:
         try:
             skill_utils.delete_skill(created_skill)
         except Exception as e:
-            logger.error(f"Failed to delete skill: {e}")
+            logger.error(f"Failed to delete skill {created_skill.id}: {e}")
 
 
 @pytest.fixture(scope="function")
@@ -2340,6 +2617,17 @@ def project(project_utils):
             logger.error(f"Failed to delete project {proj.name}: {e}")
 
 
+@pytest.fixture
+def disposable_project_name(project_utils):
+    """A fresh project name for a test that creates the project itself.
+
+    The project is removed after the test when it still exists; a test may delete it itself.
+    """
+    name = get_random_name()
+    yield name
+    project_utils.delete_project_cascade_quietly(name)
+
+
 @pytest.fixture(scope="function")
 def ownership_project(project, project_utils):
     """Shared project owned by the admin client, safe to hand over to another user.
@@ -2359,7 +2647,7 @@ def ownership_project(project, project_utils):
 
 @pytest.fixture(scope="function")
 def workflow(workflow_utils):
-    created_workflow: Optional[Workflow] = None
+    created_workflows: list[Workflow] = []
 
     def _create_workflow(
         workflow_name=None,
@@ -2368,6 +2656,7 @@ def workflow(workflow_utils):
         state_model=None,
         project_name=None,
         description=None,
+        headroom=None,
     ):
         workflow_name = workflow_name if workflow_name else get_random_name()
 
@@ -2377,9 +2666,13 @@ def workflow(workflow_utils):
             states=[state_model],
         )
 
-        yaml_content = prepare_yaml_content(workflow_yaml.model_dump(exclude_none=True))
+        yaml_dict = workflow_yaml.model_dump(exclude_none=True)
+        # Top-level Headroom block of the workflow YAML (``headroom:``); the YAML model
+        # has no field for it.
+        if headroom is not None:
+            yaml_dict["headroom"] = headroom
+        yaml_content = prepare_yaml_content(yaml_dict)
 
-        nonlocal created_workflow
         created_workflow = workflow_utils.create_workflow(
             workflow_name=workflow_name,
             workflow_type=WorkflowMode.SEQUENTIAL,
@@ -2388,11 +2681,17 @@ def workflow(workflow_utils):
             workflow_yaml=yaml_content,
             project_name=project_name,
         )
+        created_workflows.append(created_workflow)
         return created_workflow
 
     yield _create_workflow
-    if created_workflow:
-        workflow_utils.delete_workflow(created_workflow)
+    # A test may create several workflows and every one is deleted; a failure (a test may
+    # have deleted one itself) is logged so it cannot skip the cleanup of the others.
+    for created_workflow in created_workflows:
+        try:
+            workflow_utils.delete_workflow(created_workflow)
+        except Exception as e:
+            logger.warning(f"Failed to delete workflow {created_workflow.id}: {e}")
 
 
 @pytest.fixture(scope="function")
@@ -2409,6 +2708,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
         datasource_ids=None,
         project_name=None,
         skill_ids=None,
+        headroom=None,
     ):
         # Normalize tool_names to a tuple; allow None or single or tuple
         if tool_names is None:
@@ -2443,7 +2743,10 @@ def workflow_with_virtual_assistant(workflow, default_llm):
         )
 
         return workflow(
-            assistant_model=assistant, state_model=state, project_name=project_name
+            assistant_model=assistant,
+            state_model=state,
+            project_name=project_name,
+            headroom=headroom,
         )
 
     return _create_workflow
@@ -2453,7 +2756,7 @@ def workflow_with_virtual_assistant(workflow, default_llm):
 def workflow_with_assistant(workflow, default_llm):
     """Create workflow with specific assistant id"""
 
-    def _create_workflow(assistant, prompt):
+    def _create_workflow(assistant, prompt, project_name=None):
         assistant_model = AssistantModel(
             id=assistant.name,
             model=default_llm.base_name,
@@ -2465,7 +2768,11 @@ def workflow_with_assistant(workflow, default_llm):
             task=prompt,
         )
 
-        return workflow(assistant_model=assistant_model, state_model=state_model)
+        return workflow(
+            assistant_model=assistant_model,
+            state_model=state_model,
+            project_name=project_name,
+        )
 
     return _create_workflow
 
@@ -2786,10 +3093,11 @@ def pytest_sessionfinish(session):
     predicate still requires the session prefix too, not "autotest-"
     alone. Skills are only scoped by created_by (matches every skill this
     TEST_USER created, across sessions — same as before this refactor,
-    not narrowed further here). Providers and cost centers match a
-    structural name pattern, also session-agnostic — except that a cost
-    center still pinned to a project (409 on delete) gets one prefix-scoped
-    retry: see delete_cost_centers' own docstring. Jira/Confluence/ADO
+    not narrowed further here). Providers are scoped to this session's own
+    prefix as well (see delete_providers). Cost centers are scoped to this session's own
+    name letters (see get_random_cost_center_name), and one still pinned to
+    a project (409 on delete) gets one prefix-scoped retry: see
+    delete_cost_centers' own docstring. Jira/Confluence/ADO
     cleanup is intentionally NOT done here — see test_clean_all_entities
     for that.
 
@@ -2875,7 +3183,7 @@ def pytest_sessionfinish(session):
 
     if has_full_platform:
         try:
-            cleanup_utils.delete_providers(client)
+            cleanup_utils.delete_providers(client, prefix=prefix)
         except Exception as e:
             logger.error(f"Failed to cleanup providers: {e}")
 
@@ -3112,28 +3420,13 @@ def marketplace_submitter(request, default_llm, marketplace_core_gates):
         )
 
 
-def _delete_submitter_assistant(submitter, admin_client, assistant_id) -> None:
-    """Delete an assistant of the submitter in any review state (pending, rejected, approved).
-
-    The owner deletes it; the admin client is the fallback. A failure of both is logged as
-    an error, because the assistant is then left behind.
-    """
-    try:
-        submitter.assistant_utils.delete_assistant_by_id(assistant_id)
-    except Exception:
-        try:
-            admin_client.assistants.delete(assistant_id)
-        except Exception as e:
-            logger.error(f"Failed to delete assistant {assistant_id}: {e}")
-
-
 @pytest.fixture
 def marketplace_assistants_to_delete(marketplace_submitter, client):
     """Collects the assistants a test creates for the submitter and deletes them on teardown."""
     created = []
     yield created
     for assistant in created:
-        _delete_submitter_assistant(marketplace_submitter, client, assistant.id)
+        delete_submitter_assistant(marketplace_submitter, client, assistant.id)
 
 
 @pytest.fixture
@@ -3143,7 +3436,7 @@ def delete_marketplace_assistant(
     """Deletes an assistant right away (for one that is public) and drops it from the teardown list."""
 
     def _delete(assistant) -> None:
-        _delete_submitter_assistant(marketplace_submitter, client, assistant.id)
+        delete_submitter_assistant(marketplace_submitter, client, assistant.id)
         marketplace_assistants_to_delete.remove(assistant)
 
     return _delete
@@ -3155,13 +3448,14 @@ def draft_assistant(
 ):
     """Factory: an assistant of the submitter that was never published."""
 
-    def _create(name=None, categories=None, mcp_servers=None):
+    def _create(name=None, categories=None, mcp_servers=None, assistant_ids=None):
         assistant = marketplace_submitter.create_assistant(
             build_marketplace_submission(
                 marketplace_core_gates,
                 name=name,
                 categories=categories,
                 mcp_servers=mcp_servers,
+                assistant_ids=assistant_ids,
             )
         )
         marketplace_assistants_to_delete.append(assistant)
@@ -3229,8 +3523,10 @@ def approved_assistant(
     background after the approval, and the UI tests look for the card straight away.
     """
 
-    def _create(name=None, categories=None):
-        assistant = pending_assistant(name=name, categories=categories)
+    def _create(name=None, categories=None, mcp_servers=None):
+        assistant = pending_assistant(
+            name=name, categories=categories, mcp_servers=mcp_servers
+        )
         version = marketplace_management_utils.get_detail(
             assistant.id
         ).marketplace_version

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import logging
 import uuid
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Optional
 from pydantic import Field
 
 from codemie_sdk.models.assistant import (
+    Assistant,
     AssistantChatRequest,
     AssistantCreateRequest,
     AssistantUpdateRequest,
@@ -28,7 +30,9 @@ from codemie_sdk.models.assistant import (
     ExportAssistantPayload,
     ReactionRequest,
     ToolPermissionsConfig,
+    VirtualAssistantChatRequest,
 )
+from codemie_sdk.models.conversation import ConversationMetrics
 from codemie_test_harness.tests import (
     API_DOMAIN,
     LANGFUSE_TRACES_ENABLED,
@@ -80,6 +84,8 @@ class AssistantUtils(BaseUtils):
         tool_permissions: ToolPermissionsConfig | None = None,
         prompt_variables=None,
         effort=None,
+        disabled_context_tools=None,
+        headroom_config=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -111,6 +117,10 @@ class AssistantUtils(BaseUtils):
             enabled_builtin_subagents=enabled_builtin_subagents,
             tool_permissions=tool_permissions,
             prompt_variables=list(prompt_variables) if prompt_variables else [],
+            disabled_context_tools=list(disabled_context_tools)
+            if disabled_context_tools
+            else None,
+            headroom_config=headroom_config,
         )
 
         response = self.client.assistants.create(request)
@@ -138,6 +148,8 @@ class AssistantUtils(BaseUtils):
         tool_permissions: ToolPermissionsConfig | None = None,
         prompt_variables=None,
         effort=None,
+        disabled_context_tools=None,
+        headroom_config=None,
     ):
         # Generate a random name if assistant_name is not provided
         assistant_name = assistant_name if assistant_name else get_random_name()
@@ -168,6 +180,8 @@ class AssistantUtils(BaseUtils):
             tool_permissions=tool_permissions,
             prompt_variables=prompt_variables,
             effort=effort,
+            disabled_context_tools=disabled_context_tools,
+            headroom_config=headroom_config,
         )
 
         return wait_for_entity(
@@ -190,8 +204,12 @@ class AssistantUtils(BaseUtils):
         return_stream_metadata=False,
         attributes=None,
         save_history=None,
+        add_request_uuid=True,
     ):
-        user_prompt = f"{user_prompt}; REQUEST_UUID: {uuid.uuid4()};"
+        # The unique suffix busts prompt caching. Pass add_request_uuid=False when the
+        # message must reach the model exactly as given (e.g. a message that is only JSON).
+        if add_request_uuid:
+            user_prompt = f"{user_prompt}; REQUEST_UUID: {uuid.uuid4()};"
         chat_request = AssistantChatRequest(
             content_raw=f"<p>{user_prompt}</p>",
             text=user_prompt,
@@ -350,6 +368,10 @@ class AssistantUtils(BaseUtils):
             return generated_text, thoughts, chunk_count
         return generated_text, thoughts
 
+    def get_triggered_tools(self, response, extract_failed_tools=False):
+        """Names (lowercase) of the tools a non-streaming chat response shows as triggered."""
+        return self._extract_triggered_tools(response, extract_failed_tools)
+
     def _extract_triggered_tools(self, response, extract_failed_tools):
         """
         Extract triggered tools from response thoughts.
@@ -392,14 +414,27 @@ class AssistantUtils(BaseUtils):
     ):
         return self.client.assistants.chat(assistant_id=assistant.id, request=request)
 
+    def ask_virtual_assistant(self, llm_model_type: str, mcp_servers, text: str):
+        """Ask an inline (virtual) assistant defined by its model and MCP servers only."""
+        request = VirtualAssistantChatRequest(
+            system_prompt="Act as a helpful assistant",
+            llm_model_type=llm_model_type,
+            mcp_servers=list(mcp_servers),
+            text=text,
+            content_raw=f"<p>{text}</p>",
+        )
+        return self.client.assistants.ask_virtual(request)
+
     def upload_file_to_chat(self, file_path: Path):
         return self.client.assistants.upload_file_to_chat(file_path)
 
     def get_prebuilt_assistant(self):
         return self.client.assistants.get_prebuilt()
 
-    def get_assistant_context(self, project_name: str):
-        return self.client.assistants.get_context(project_name)
+    def get_assistant_context(self, project_name: str, completed_only: bool = False):
+        return self.client.assistants.get_context(
+            project_name, completed_only=completed_only
+        )
 
     def get_assistant_tools(self):
         return self.client.assistants.get_tools()
@@ -498,6 +533,21 @@ class AssistantUtils(BaseUtils):
         params = {"project": project} if project else None
         return self._raw_api().get(f"/v1/assistants/slug/{slug}", params=params)
 
+    def list_assistants_response(self, minimal_response: bool, filters: dict):
+        """Raw ``GET /v1/assistants`` response for the filters, visible-to-user scope.
+
+        A minimal-response entry parses into a model without ``mcp_servers``, so a test that
+        checks what such an entry carries reads the body itself.
+        """
+        params = {
+            "minimal_response": minimal_response,
+            "filters": json.dumps(filters),
+            "scope": "visible_to_user",
+            "page": 0,
+            "per_page": 10,
+        }
+        return self._raw_api().get("/v1/assistants", params=params)
+
     def _raw_api(self) -> RequestHandler:
         return RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL)
 
@@ -510,6 +560,60 @@ class AssistantUtils(BaseUtils):
         return self.client.assistants.update(
             assistant_id=assistant_id, request=update_request
         )
+
+    def resave_assistant(self, assistant: Assistant, **changes):
+        """PUT an assistant back as a detail read returned it, with ``changes`` applied.
+
+        Every field the update request takes is sent as read, so the request changes
+        nothing but ``changes``. A read masks inline MCP secrets and the defaults of
+        sensitive prompt variables; the backend keeps the stored value of a masked prompt
+        variable, and ``mcp_servers`` carries the masks unless ``changes`` replaces it.
+        """
+        fields = {
+            name: value
+            for name, value in assistant.model_dump(
+                include=set(AssistantUpdateRequest.model_fields) - {"id", "created_by"}
+            ).items()
+            if value is not None
+        }
+        fields["categories"] = [
+            category if isinstance(category, str) else category.id
+            for category in assistant.categories or []
+        ]
+        fields.update(changes)
+        return self.update_assistant(assistant.id, AssistantUpdateRequest(**fields))
+
+    def move_assistant_to_project(self, assistant_id: str, project_name: str):
+        """Move an assistant to another project, keeping every other field as stored.
+
+        The update is a PUT, so the request carries every field of
+        ``AssistantUpdateRequest`` that the stored assistant also has (toolkits,
+        context, MCP servers, sub-assistants, categories, sampling parameters, ...),
+        read from the installed SDK models rather than a hand-kept list; only
+        ``project`` changes. ``id`` and ``created_by`` are not part of an update, and
+        ``skip_integration_validation`` is a request flag with no stored value.
+
+        Returns the assistant as stored after the update, so a caller can confirm
+        the move took effect.
+        """
+        current = self.get_assistant_by_id(assistant_id)
+        fields = {
+            name: getattr(current, name)
+            for name in AssistantUpdateRequest.model_fields
+            if name in type(current).model_fields and name not in ("id", "created_by")
+        }
+        fields["project"] = project_name
+        # The stored description may be empty and the request requires a string.
+        fields["description"] = current.description or ""
+        # Stored categories may be objects; the request takes their ids.
+        fields["categories"] = [
+            category if isinstance(category, str) else category.id
+            for category in (current.categories or [])
+        ]
+        if fields.get("prompt_variables") is None:
+            fields["prompt_variables"] = []
+        self.update_assistant(assistant_id, AssistantUpdateRequest(**fields))
+        return self.get_assistant_by_id(assistant_id)
 
     def update_assistant_effort(self, assistant_id: str, effort: Optional[str]):
         """Set (or clear, with ``None``) the effort of an existing assistant.
@@ -529,6 +633,65 @@ class AssistantUtils(BaseUtils):
                 effort=effort,
             ),
         )
+
+    def update_assistant_headroom(self, assistant_id: str, headroom_config):
+        """Replace the Headroom config of an existing assistant.
+
+        The backend fills its defaults into every field a config leaves out (a
+        strategy-only update resets the strategy of a stored config), so pass a full
+        ``HeadroomConfig`` with all four fields set. The stored required fields are
+        sent unchanged.
+        """
+        assistant = self.get_assistant_by_id(assistant_id)
+        return self.update_assistant(
+            assistant_id,
+            AssistantUpdateRequest(
+                name=assistant.name,
+                description=assistant.description,
+                system_prompt=assistant.system_prompt,
+                project=assistant.project,
+                llm_model_type=assistant.llm_model_type,
+                headroom_config=headroom_config,
+            ),
+        )
+
+    def get_conversation_metrics(self, conversation_id: str) -> ConversationMetrics:
+        """Token and cost totals of a conversation (``GET /v1/assistants/metrics/{id}``).
+
+        The Headroom fields (``headroom_tokens_saved``, ``headroom_tokens_original``)
+        are set only when Headroom saved tokens in the conversation.
+        """
+        return self.client.assistants.get_conversation_metrics(conversation_id)
+
+    def update_assistant_disabled_context_tools(
+        self, assistant_id: str, disabled_context_tools: list[str]
+    ):
+        """Replace the deselected default tools of an existing assistant.
+
+        Sends the stored required fields unchanged. An empty list is sent as is
+        (the SDK drops only ``None``), so it clears the stored list.
+        """
+        assistant = self.get_assistant_by_id(assistant_id)
+        return self.update_assistant(
+            assistant_id,
+            AssistantUpdateRequest(
+                name=assistant.name,
+                description=assistant.description,
+                system_prompt=assistant.system_prompt,
+                project=assistant.project,
+                llm_model_type=assistant.llm_model_type,
+                disabled_context_tools=disabled_context_tools,
+            ),
+        )
+
+    def list_assistant_versions(self, assistant_id: str):
+        return self.client.assistants.list_versions(assistant_id)
+
+    def get_assistant_version(self, assistant_id: str, version_number: int):
+        return self.client.assistants.get_version(assistant_id, version_number)
+
+    def compare_assistant_versions(self, assistant_id: str, v1: int, v2: int):
+        return self.client.assistants.compare_versions(assistant_id, v1, v2)
 
     def rollback_to_version(
         self, assistant_id: str, version_number: int, change_notes: Optional[str] = None
@@ -614,7 +777,9 @@ class AssistantUtils(BaseUtils):
     def remove_reactions_from_assistant(self, assistant_id: str):
         return self.client.assistants.remove_reactions(assistant_id)
 
-    def clone_assistant_api(self, source_assistant_id: str):
+    def clone_assistant_api(
+        self, source_assistant_id: str, mcp_servers=None, name: Optional[str] = None
+    ):
         """Clone an assistant by POSTing to /v1/assistants with source_assistant_id set.
 
         This triggers backend clone tracking: a clone event is logged against the source
@@ -622,6 +787,8 @@ class AssistantUtils(BaseUtils):
 
         Args:
             source_assistant_id: ID of the assistant to clone.
+            mcp_servers: MCP servers of the clone, e.g. the source's as a read returned them.
+            name: Name of the clone; a random one when not given.
 
         Returns:
             The newly created (cloned) assistant object (AssistantCreateResponse).
@@ -629,7 +796,7 @@ class AssistantUtils(BaseUtils):
         llm_model_type = [row for row in self.client.llms.list() if row.default][
             0
         ].base_name
-        name = get_random_name()
+        name = name or get_random_name()
         request = _CloneAssistantRequest(
             name=name,
             slug=name,
@@ -638,5 +805,6 @@ class AssistantUtils(BaseUtils):
             project=PROJECT,
             llm_model_type=llm_model_type,
             source_assistant_id=source_assistant_id,
+            mcp_servers=list(mcp_servers or []),
         )
         return self.client.assistants.create(request)

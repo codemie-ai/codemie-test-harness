@@ -16,6 +16,7 @@
 remove everything afterwards."""
 
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -26,7 +27,7 @@ from codemie_sdk.models.hosted_application import (
     HostedApplicationVersion,
     HostedApplicationVersionStart,
 )
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, empty, equal_to, is_not
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
@@ -54,6 +55,9 @@ VERSION_WAIT_SECONDS = 240
 PURGE_WAIT_SECONDS = 180
 BULK_WORKERS = 8
 CATALOG_PAGE_SIZE = 100
+# A category name made of plain words: a browser picks it by its text, and no other
+# category on the stand has the same text.
+PLAIN_CATEGORY_NAME = re.compile(r"[A-Za-z][A-Za-z ]{2,38}[A-Za-z]")
 
 
 def error_code(error: HTTPError) -> Optional[str]:
@@ -76,6 +80,28 @@ def error_message(error: HTTPError) -> str:
         return ""
 
 
+def error_text(error: HTTPError) -> str:
+    """Everything a failed call says in words: its message and the message of each refused field."""
+    try:
+        details = error.response.json()["error"]["details"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        details = {}
+    fields = details.get("fields") or []
+    return " | ".join(
+        [error_message(error), *(str(field.get("message", "")) for field in fields)]
+    )
+
+
+def category_pairs(app: HostedApplication) -> list[tuple[str, str]]:
+    """The ``(id, name)`` of each category of an application, in the order the platform lists them."""
+    return [(category.id, category.name) for category in app.categories]
+
+
+def category_ids(app: HostedApplication) -> list[str]:
+    """The ids of the categories of an application, in the order the platform lists them."""
+    return [category.id for category in app.categories]
+
+
 class HostedApplicationUtils(BaseUtils):
     """Hosted-application calls of one user, and the applications that user created."""
 
@@ -83,6 +109,7 @@ class HostedApplicationUtils(BaseUtils):
         super().__init__(client)
         self.service = client.hosted_applications
         self._app_ids: list[str] = []
+        self._category_id: Optional[str] = None
 
     def create_app(
         self,
@@ -90,15 +117,34 @@ class HostedApplicationUtils(BaseUtils):
         shared: bool = False,
         name: Optional[str] = None,
         description: Optional[str] = None,
+        categories: Optional[list[str]] = None,
+        idempotency_key: Optional[str] = None,
     ) -> HostedApplication:
         app = self.service.create_application(
             name or get_random_name(),
             description or "Application created by an automated test",
             project,
             shared=shared,
+            idempotency_key=idempotency_key,
+            categories=categories,
         )
         self._app_ids.append(app.id)
         return app
+
+    def update_categories(
+        self, app_id: str, categories: list[str]
+    ) -> HostedApplication:
+        """Replace the categories of an application; an empty list clears them."""
+        return self.service.update_application(
+            app_id, self.get_app(app_id).etag, categories=categories
+        )
+
+    def adopt(self, name: str) -> list[HostedApplication]:
+        """Applications of this user with this name that were created outside the helper, such as
+        through the browser; ``cleanup`` deletes them too."""
+        found = self.service.list_applications(scope="mine", q=name).items
+        self._app_ids.extend(app.id for app in found if app.id not in self._app_ids)
+        return found
 
     def get_app(self, app_id: str) -> HostedApplication:
         return self.service.get_application(app_id)
@@ -178,6 +224,24 @@ class HostedApplicationUtils(BaseUtils):
     def activate(self, app_id: str, version_id: str) -> HostedApplication:
         return self.service.activate(app_id, version_id, self.get_app(app_id).etag)
 
+    def select_version(self, app_id: str, version_id: str) -> HostedApplication:
+        """Make an accepted version the working version; the live version is untouched."""
+        return self.service.select_version(
+            app_id, version_id, self.get_app(app_id).etag
+        )
+
+    def upload_cover(
+        self, app_id: str, image: bytes, media_type: str
+    ) -> HostedApplication:
+        """Set the uploaded cover of an application, replacing the current one."""
+        return self.service.upload_cover(
+            app_id, image, media_type, self.get_app(app_id).etag
+        )
+
+    def remove_cover(self, app_id: str) -> HostedApplication:
+        """Remove the uploaded cover of an application."""
+        return self.service.remove_cover(app_id, self.get_app(app_id).etag)
+
     def go_live(
         self, app_id: str, artifact: HostedArtifact, routing_mode: str = "static"
     ) -> HostedApplicationVersion:
@@ -187,8 +251,43 @@ class HostedApplicationUtils(BaseUtils):
         assert_that(live.active_version_id, equal_to(version.id), "the version is live")
         return version
 
-    def publish(self, app_id: str) -> HostedApplication:
-        return self.service.marketplace_publish(app_id, self.get_app(app_id).etag)
+    def existing_category_id(self) -> str:
+        """The id of a category the platform already has; the tests never delete it."""
+        if self._category_id is None:
+            categories = self.client.categories.get_categories()
+            assert_that(categories, is_not(empty()), "the platform has a category")
+            self._category_id = categories[0].id
+        return self._category_id
+
+    def plain_categories(self, count: int) -> list[Any]:
+        """Up to ``count`` categories the platform already has, with distinct plain-word names.
+
+        The tests only read them; fewer are returned when the platform holds fewer.
+        """
+        picked: list[Any] = []
+        names: set[str] = set()
+        for category in self.client.categories.get_categories():
+            if len(picked) == count:
+                break
+            if PLAIN_CATEGORY_NAME.fullmatch(category.name) and (
+                category.name.lower() not in names
+            ):
+                names.add(category.name.lower())
+                picked.append(category)
+        return picked
+
+    def publish(
+        self, app_id: str, categories: Optional[list[str]] = None
+    ) -> HostedApplication:
+        """Publish an application to the marketplace under ``categories``.
+
+        Publishing needs a category, so without ``categories`` it sends one the platform has.
+        """
+        return self.service.marketplace_publish(
+            app_id,
+            self.get_app(app_id).etag,
+            categories=categories or [self.existing_category_id()],
+        )
 
     def unpublish(self, app_id: str) -> HostedApplication:
         return self.service.marketplace_unpublish(app_id, self.get_app(app_id).etag)
@@ -210,18 +309,36 @@ class HostedApplicationUtils(BaseUtils):
         with ThreadPoolExecutor(max_workers=BULK_WORKERS) as pool:
             return list(pool.map(lambda _: self.create_app(project), range(count)))
 
-    def all_app_ids(self, scope: str = "mine", q: str = "") -> list[str]:
-        """Ids of every application the user lists in a scope, over all pages."""
+    def all_app_ids(
+        self, scope: str = "mine", q: str = "", **filters: Any
+    ) -> list[str]:
+        """Ids of every application the user lists in a scope, over all pages.
+
+        ``filters`` are the catalog filters of ``list_applications``, such as ``category=[...]``.
+        """
         ids: list[str] = []
         cursor = None
         while True:
             page = self.service.list_applications(
-                scope=scope, q=q, limit=CATALOG_PAGE_SIZE, cursor=cursor
+                scope=scope, q=q, limit=CATALOG_PAGE_SIZE, cursor=cursor, **filters
             )
             ids.extend(item.id for item in page.items)
             cursor = page.next_cursor
             if cursor is None:
                 return ids
+
+    def pages(self, limit: int, scope: str = "mine", **filters: Any) -> list[list[str]]:
+        """The application ids of each page a list returns at this page size, in order."""
+        pages: list[list[str]] = []
+        cursor = None
+        while True:
+            page = self.service.list_applications(
+                scope=scope, limit=limit, cursor=cursor, **filters
+            )
+            pages.append([item.id for item in page.items])
+            cursor = page.next_cursor
+            if cursor is None:
+                return pages
 
     def reach_application_limit(self, project: str) -> Callable[[], Any]:
         """Create applications up to the per-person limit; return the call that asks for one more."""

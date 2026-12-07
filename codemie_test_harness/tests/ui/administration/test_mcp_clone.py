@@ -76,9 +76,12 @@ def mcp_page(page, mcp_source):
 
 @pytest.mark.mcp
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_clone_mcp_server_from_list_validates_name_and_creates_clone(
     mcp_page, mcp_source, clone_name
 ):
+    # The list is in name order, so a new server can sit on a later page.
+    mcp_page.go_to_page_with_server(mcp_source.name)
     mcp_page.should_see_server_in_list(mcp_source.name)
 
     mcp_page.open_clone_dialog(mcp_source.name)
@@ -102,11 +105,14 @@ def test_clone_mcp_server_from_list_validates_name_and_creates_clone(
     mcp_page.fill_clone_name(clone_name)
     mcp_page.submit_clone()
     mcp_page.should_not_see_clone_dialog()
+    mcp_page.reload_catalog()
+    mcp_page.go_to_page_with_server(clone_name)
     mcp_page.should_see_server_in_list(clone_name)
 
 
 @pytest.mark.mcp
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.parametrize("acting_credentials", ["plain_user"], indirect=True)
 def test_mcp_management_page_is_not_available_for_user_without_permission(
     page, mcp_source

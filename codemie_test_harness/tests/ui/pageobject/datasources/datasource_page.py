@@ -18,6 +18,7 @@ from hamcrest import has_length, assert_that, greater_than_or_equal_to
 from playwright.sync_api import Error as PlaywrightError, expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIANTS
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.datasources.datasource_sidebar import (
     DataSourceSidebar,
@@ -99,10 +100,6 @@ class DataSourcePage(BasePage):
         )
 
     @property
-    def pop_up_message(self):
-        return self.page.locator(".codemie-toast-header")
-
-    @property
     def search_input(self):
         """Search input in the sidebar filters."""
         return self.page.locator('input[placeholder="Search"]')
@@ -169,6 +166,22 @@ class DataSourcePage(BasePage):
 
     def get_created_by_in_row(self, row_locator):
         return self.get_cell_in_row(row_locator, 4).locator("span")
+
+    def get_created_in_row(self, row_locator):
+        """'Created' cell of a row (Name, Project, Type, Created By, Created, ...)."""
+        return self.get_cell_in_row(row_locator, 5)
+
+    def get_updated_in_row(self, row_locator):
+        """'Updated' cell of a row."""
+        return self.get_cell_in_row(row_locator, 6)
+
+    @step
+    def should_see_row_dates(self, name: str, created: str, updated: str):
+        """The row of the datasource shows Created and Updated as the exact texts, on one line."""
+        row = self.get_table_row_by_name(name)
+        expect(self.get_created_in_row(row)).to_have_text(created)
+        expect(self.get_updated_in_row(row)).to_have_text(updated)
+        return self
 
     @step
     def click_datasource_row_by_name(self, name: str):
@@ -298,7 +311,12 @@ class DataSourcePage(BasePage):
 
     @step
     def should_see_datasource_with_name(self, name: str):
-        expect(self.get_table_row_by_name(name)).to_be_visible()
+        """Verify the table lists a datasource row with this name.
+
+        The list can stay in its loading state for several seconds on a busy
+        environment, so the default 5 s expect timeout is too short.
+        """
+        expect(self.get_table_row_by_name(name)).to_be_visible(timeout=30000)
         return self
 
     @step
@@ -383,8 +401,7 @@ class DataSourcePage(BasePage):
 
     @step
     def should_see_pop_up_message(self, message):
-        expect(self.pop_up_message).to_be_visible()
-        expect(self.pop_up_message).to_have_text(message)
+        self.toast.should_show(message, ALL_VARIANTS, exact=True)
         return self
 
     # -----------------

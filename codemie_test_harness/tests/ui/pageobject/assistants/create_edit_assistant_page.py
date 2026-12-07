@@ -19,10 +19,14 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect, Locator
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIANTS
 from codemie_test_harness.tests.ui.pageobject.assistants.generate_with_ai_modal import (
     AIAssistantGeneratorPage,
 )
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.components.headroom_settings import (
+    HeadroomSettings,
+)
 from codemie_test_harness.tests.ui.pageobject.assistants.assistant_mcp_server import (
     AssistantMCPIntegrationModal,
 )
@@ -288,6 +292,11 @@ class CreateEditAssistantPage(BasePage):
         return self.page.locator('input[name="icon_url"]')
 
     @property
+    def logo_hint(self) -> Locator:
+        """Hint under the logo input (LogoUrlInputField), carrying the upload limits."""
+        return self.page.get_by_text("Must be JPEG, PNG, SVG and max size 500kb")
+
+    @property
     def description_textarea(self) -> Locator:
         """Assistant description textarea"""
         return self.page.locator(
@@ -517,10 +526,14 @@ class CreateEditAssistantPage(BasePage):
 
     @property
     def effort_select(self) -> Locator:
-        """Effort select trigger. Rendered only when the selected model has effort levels.
+        """Effort select - PrimeReact dropdown root. Rendered only when the selected model has effort levels.
+        The aria-label 'Effort' sits on the chevron trigger inside the root, while the selected
+        level is rendered in a sibling label, so the root is located by its trigger.
         Note: Requires 'Extra configuration' accordion to be expanded first.
         """
-        return self.page.get_by_role("button", name="Effort", exact=True)
+        return self.page.locator("div.p-dropdown").filter(
+            has=self.page.locator('[aria-label="Effort"]')
+        )
 
     @property
     def effort_options(self) -> Locator:
@@ -1225,6 +1238,29 @@ class CreateEditAssistantPage(BasePage):
 
     # ==================== EFFORT ====================
 
+    # ==================== HEADROOM (CONTEXT COMPRESSION) ====================
+
+    @property
+    def headroom_section_title(self) -> Locator:
+        """'Context compression (Headroom)' section title (Context & Data Sources accordion).
+
+        Rendered only while the features:headroom flag is on.
+        """
+        return self.page.get_by_text("Context compression (Headroom)", exact=True)
+
+    @property
+    def headroom(self) -> HeadroomSettings:
+        """Headroom controls of the form (the form holds one set)."""
+        return HeadroomSettings(self.page, self.page)
+
+    @step
+    def open_headroom_settings(self) -> HeadroomSettings:
+        """Expand 'Context & Data Sources' and return the Headroom controls once shown."""
+        self.expand_context_data_sources()
+        expect(self.headroom_section_title).to_be_visible()
+        self.headroom.should_be_visible()
+        return self.headroom
+
     @step
     def select_effort(self, level: str):
         """Open the Effort select and choose a level; returns once the options closed."""
@@ -1418,7 +1454,9 @@ class CreateEditAssistantPage(BasePage):
 
         # Find the specific option role element for this skill in the dropdown
         # After filtering/typing, the skill should be visible in the dropdown
-        skill_option = self.page.get_by_role("option").filter(has_text=skill_name)
+        skill_option = self.page.get_by_role("option").filter(
+            has=self.page.get_by_text(skill_name, exact=True)
+        )
 
         if skill_option.count() > 0:
             skill_option.first.click()
@@ -1462,7 +1500,9 @@ class CreateEditAssistantPage(BasePage):
 
         # Find the skill option (which should be selected) and click it to deselect
         # Use role="option" to target the actual dropdown options
-        skill_option = self.page.get_by_role("option").filter(has_text=skill_name)
+        skill_option = self.page.get_by_role("option").filter(
+            has=self.page.get_by_text(skill_name, exact=True)
+        )
 
         if skill_option.count() > 0:
             skill_option.first.click()
@@ -1623,6 +1663,12 @@ class CreateEditAssistantPage(BasePage):
     def should_have_categories_visible(self):
         """Verify categories dropdown is visible.."""
         expect(self.categories_dropdown).to_be_visible()
+        return self
+
+    @step
+    def should_have_logo_upload_hint(self):
+        """Verify the logo input shows the assistant upload limits hint."""
+        expect(self.logo_hint).to_be_visible()
         return self
 
     @step
@@ -1826,8 +1872,8 @@ class CreateEditAssistantPage(BasePage):
         filter_input.fill(datasource_name)
         self.page.wait_for_timeout(300)
 
-        datasource_option = (
-            self.page.get_by_role("option").filter(has_text=datasource_name).first
+        datasource_option = self.page.get_by_role("option").filter(
+            has=self.page.get_by_text(datasource_name, exact=True)
         )
         datasource_option.wait_for(state="visible", timeout=10000)
         if datasource_option.get_attribute("aria-selected") != "true":
@@ -1847,8 +1893,8 @@ class CreateEditAssistantPage(BasePage):
             self.datasource_context_dropdown.click()
 
         # Wait for options to load, then click if currently selected
-        datasource_option = (
-            self.page.get_by_role("option").filter(has_text=datasource_name).first
+        datasource_option = self.page.get_by_role("option").filter(
+            has=self.page.get_by_text(datasource_name, exact=True)
         )
         datasource_option.wait_for(state="visible", timeout=10000)
         if datasource_option.get_attribute("aria-selected") == "true":
@@ -1876,7 +1922,7 @@ class CreateEditAssistantPage(BasePage):
         Returns:
             self: Returns the page object for method chaining
         """
-        expect(self.page.locator(".codemie-toast")).not_to_be_visible(timeout=3000)
+        self.toast.should_not_show()
         return self
 
     # ==================== HIDE TOOL OUTPUTS ====================
@@ -1908,9 +1954,7 @@ class CreateEditAssistantPage(BasePage):
     @step
     def should_see_toast_message(self, text: str):
         """Verify a toast notification with the given header text is shown."""
-        toast_header = self.page.locator(".codemie-toast .codemie-toast-header")
-        expect(toast_header).to_be_visible()
-        expect(toast_header).to_have_text(text)
+        self.toast.should_show(text, ALL_VARIANTS, exact=True)
         return self
 
     @step

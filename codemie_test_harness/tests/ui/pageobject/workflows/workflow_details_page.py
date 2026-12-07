@@ -18,8 +18,14 @@ from playwright.sync_api import expect, Locator
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.ui.pageobject.components.uploaded_icon import (
+    uploaded_icon_avatar,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.assistant_node_panel_page import (
     AssistantNodePanelPage,
+)
+from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
+    expect_no_findings_badge,
 )
 
 
@@ -152,11 +158,35 @@ class WorkflowDetailsPage(BasePage):
 
     # ==================== VERIFICATION METHODS ====================
 
+    @property
+    def canvas_nodes(self) -> Locator:
+        """Nodes of the read-only workflow graph (React Flow)."""
+        return self.page.locator(".react-flow__node")
+
+    @step
+    def should_have_no_node_findings_badge(self, node_count: int):
+        """The read-only graph renders ``node_count`` nodes (Start and End included)
+        without a runtime findings badge or summary."""
+        expect(self.canvas_nodes).to_have_count(node_count)
+        expect_no_findings_badge(self.page)
+        return self
+
     @step
     def should_be_on_workflow_details_page(self):
         """Verify that we are on the Workflow Details page."""
         expect(self.back_button).to_be_visible()
         expect(self.workflow_name).to_be_visible()
+
+    @step
+    def should_show_workflow_icon_in_configuration_sidebar(self, icon_url: str):
+        """Verify the open configuration sidebar shows the avatar of the uploaded icon file.
+
+        The workflow page header avatar of ViewWorkflowHeader.tsx is not mounted by the
+        workflow route, so it is not asserted.
+        """
+        icon = uploaded_icon_avatar(self.configuration_sidebar, icon_url)
+        expect(icon.first).to_be_visible()
+        return self
 
     @step
     def should_have_workflow_name(self, expected_name: str):

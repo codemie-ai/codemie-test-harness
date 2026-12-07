@@ -36,6 +36,7 @@ class ModelTypes(str, Enum):
     GPT_6_SOL = "gpt-6-sol"
     GPT_6_1_SOL = "gpt-6.1-sol"
     GPT_6_1_TERRA = "gpt-6.1-terra-2026-10-26"
+    GPT_6_2_SOL = "gpt-6.2-sol"
 
     # GCP
     CLAUDE_SONNET_4_5_VERTEX = "claude-4-5-sonnet-vertex"
@@ -46,6 +47,7 @@ class ModelTypes(str, Enum):
     GEMINI_4_ARGON = "gemini-4-argon"
     GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
     GEMINI_4_CARBON = "gemini-4-carbon"
+    GEMINI_4_NEON = "gemini-4-neon"
     GEMINI_31_PRO = "gemini-3.1-pro"
     CLAUDE_SONNET_4_6_VERTEX = "claude-sonnet-4-6-vertex"
     CLAUDE_OPUS_4_6_VERTEX = "claude-opus-4-6-vertex"

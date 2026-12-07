@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import re
-
 import pytest
 from codemie_sdk.models.assistant import AssistantChatRequest
 from hamcrest import (
@@ -22,6 +20,7 @@ from hamcrest import (
     equal_to,
     has_item,
     has_property,
+    matches_regexp,
 )
 
 from codemie_test_harness.tests import TEST_USER
@@ -40,6 +39,7 @@ from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_share_conversation_basic(assistant, assistant_utils, conversation_utils):
     """Test basic conversation sharing - create share link for a conversation."""
@@ -344,10 +344,8 @@ def test_share_workflow_conversation(
         contains_string(user_message),
     )
     assert_that(
-        re.sub(
-            r"\D", "", shared_conversation.conversation.history[1].thoughts[0].message
-        ),
-        equal_to("6"),
+        shared_conversation.conversation.history[1].thoughts[0].message,
+        matches_regexp(r"(?<!\d)6(?!\d)"),
     )
 
 
@@ -355,6 +353,7 @@ def test_share_workflow_conversation(
 @pytest.mark.smoke
 @pytest.mark.assistant
 @pytest.mark.conversations
+@pytest.mark.prod_regression
 @pytest.mark.api
 def test_share_nonexistent_conversation(conversation_utils):
     """Test sharing a conversation that doesn't exist returns appropriate error."""

@@ -125,10 +125,18 @@ def project_with_ordered_members(ordered_users, project, project_utils):
 def acting_credentials(request):
     """(username, password) the browser logs in with. Override via indirect parametrization.
 
-    Roles: admin (default), maintainer, auditor, plain_user, plus two project-scoped roles
-    that create a fresh user in `ownership_project`: project_admin_member, plain_member.
+    Roles: admin (default), admin_user (a fresh platform admin that is not a maintainer),
+    maintainer, auditor, plain_user (the configured AUTH_USERNAME_DEFAULT account),
+    platform_user (a fresh user with no platform role), plus two project-scoped roles that
+    create a fresh user in `ownership_project`: project_admin_member, plain_member.
     """
     role = getattr(request, "param", "admin")
+    if role == "admin_user":
+        admin = request.getfixturevalue("admin_user")
+        return admin.email, admin.password, admin.user_id
+    if role == "platform_user":
+        user = request.getfixturevalue("platform_user")
+        return user.email, user.password, user.user_id
     if role == "cli_auditor":
         request.getfixturevalue("verified_auditor_client")  # asserts the role is real
         auditor = request.getfixturevalue("auditor_user")
@@ -305,10 +313,7 @@ def project_with_distributed_budget(
         )
         group_id = group["group_id"]
     except Exception:
-        try:
-            project_utils.delete_project(project.name)
-        except Exception:
-            pass
+        project_utils.delete_project_cascade_quietly(project.name)
         raise
 
     yield project.name, group_id
@@ -327,10 +332,7 @@ def project_with_distributed_budget(
         admin_project_budget_utils.delete_budget_group(group_id)
     except Exception:
         pass
-    try:
-        project_utils.delete_project(project.name)
-    except Exception:
-        pass
+    project_utils.delete_project_cascade_quietly(project.name)
 
 
 @pytest.fixture(scope="function")
@@ -355,10 +357,7 @@ def disposable_project(project_utils):
     yield _make
 
     for project_name in created:
-        try:
-            project_utils.delete_project(project_name)
-        except Exception as e:
-            logger.warning(f"Failed to delete project {project_name}: {e}")
+        project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.fixture

@@ -45,6 +45,9 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_management_
 from codemie_test_harness.tests.ui.pageobject.administration.project_modal_page import (
     ProjectModal,
 )
+from codemie_test_harness.tests.ui.pageobject.assistants.assistant_view_page import (
+    AssistantViewPage,
+)
 from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import (
     AssistantsPage,
 )
@@ -79,10 +82,7 @@ def project_with_display_name(project_utils):
         display_name=_DISPLAY_NAME,
     )
     yield created
-    try:
-        project_utils.delete_project(created.name)
-    except Exception:
-        pass
+    project_utils.delete_project_cascade_quietly(created.name)
 
 
 @pytest.fixture(scope="function")
@@ -152,6 +152,7 @@ def created_datasource(project_with_display_name, datasource_utils):
 
 @pytest.mark.project
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_project_creation_modal_display_name_field(page):
     """TC-021/TC-024/TC-025: Create modal has display_name input, independent Name * field, and validates 150-char limit."""
@@ -177,6 +178,7 @@ def test_project_creation_modal_display_name_field(page):
 
 @pytest.mark.project
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_project_management_page_and_edit_modal(page, project):
     """TC-020/TC-022/TC-023: Management page shows display_name or technical name; edit modal prefills display_name."""
@@ -213,6 +215,7 @@ def test_project_management_page_and_edit_modal(page, project):
 @pytest.mark.project
 @pytest.mark.assistant
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_assistant_detail_shows_project_display_name(
     page, project_with_display_name, created_assistant
 ):
@@ -223,9 +226,27 @@ def test_assistant_detail_shows_project_display_name(
     view_page.should_show_project_display_name(_DISPLAY_NAME)
 
 
+# @case remove-user-management-feature-flag_TC_011
+@pytest.mark.project
+@pytest.mark.assistant
+@pytest.mark.parametrize("acting_credentials", ["admin_user"], indirect=True)
+@pytest.mark.ui
+def test_admin_outside_project_sees_project_display_name_on_assistant_details(
+    page, project_with_display_name, created_assistant
+):
+    """A platform admin who is not a member of the project (a fresh admin_user; the project
+    and the assistant are created by the harness account) opens the assistant's details and
+    the Project field resolves the project's display name from the backend: hovering it
+    shows the display name."""
+    view_page = AssistantViewPage(page).open_by_id(created_assistant.id)
+
+    view_page.should_show_project_display_name(_DISPLAY_NAME)
+
+
 @pytest.mark.project
 @pytest.mark.skill
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_skill_detail_shows_project_display_name(
     page, project_with_display_name, created_skill
 ):
@@ -241,6 +262,7 @@ def test_skill_detail_shows_project_display_name(
 @pytest.mark.project
 @pytest.mark.datasource
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_datasource_detail_shows_project_display_name(
     page, project_with_display_name, created_datasource
@@ -257,6 +279,7 @@ def test_datasource_detail_shows_project_display_name(
 @pytest.mark.project
 @pytest.mark.integration
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_integrations_table_shows_project_display_name(
     page, project_with_display_name, created_integration
@@ -273,6 +296,7 @@ def test_integrations_table_shows_project_display_name(
 @pytest.mark.project
 @pytest.mark.datasource
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_datasources_table_shows_project_display_name(
     page, project_with_display_name, created_datasource

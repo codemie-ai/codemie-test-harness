@@ -39,6 +39,9 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applica
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_share_dialog import (
     HostedShareDialog,
 )
+from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_usage_tab import (
+    HostedUsageTab,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
     CLIPBOARD_PERMISSIONS,
@@ -56,6 +59,23 @@ from codemie_test_harness.tests.utils.credentials_manager import CredentialsMana
 from codemie_test_harness.tests.utils.hosted_sharing_utils import SharingWorld
 
 CAPABILITY = "features:hostedApplications"
+
+# Signing in as a platform admin needs PUT /v1/admin/users, which the PROD account may not call.
+PROD_UNSAFE_ROLES = {"platform_admin"}
+
+
+def prod_safe_params(views):
+    """Parametrize ``views``, marking only those that can run on PROD as ``prod_regression``."""
+    return [
+        pytest.param(
+            view,
+            id=view.id,
+            marks=[]
+            if view.role in PROD_UNSAFE_ROLES
+            else [pytest.mark.prod_regression],
+        )
+        for view in views
+    ]
 
 
 @pytest.fixture
@@ -88,9 +108,7 @@ def clipboard_permissions(context):
 
 
 @pytest.mark.requires_capability(CAPABILITY)
-@pytest.mark.parametrize(
-    "view", SHARE_MANAGER_VIEWS, ids=[item.id for item in SHARE_MANAGER_VIEWS]
-)
+@pytest.mark.parametrize("view", prod_safe_params(SHARE_MANAGER_VIEWS))
 @pytest.mark.hosted_applications
 @pytest.mark.ui
 def test_manager_who_is_not_the_creator_is_offered_share_and_sees_who_has_access(
@@ -153,6 +171,7 @@ def test_platform_admin_menus_offer_suspend_and_no_revoke_share_link(
 )
 @pytest.mark.hosted_applications
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_manager_who_is_not_the_creator_manages_people_and_the_link_in_the_share_dialog(
     page, clipboard_permissions, ui_sharing_world, view
 ):
@@ -203,6 +222,7 @@ def test_manager_who_is_not_the_creator_manages_people_and_the_link_in_the_share
 )
 @pytest.mark.hosted_applications
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_non_manager_is_offered_no_share_and_sees_the_signed_in_members_hint(
     page, ui_sharing_world, view
 ):
@@ -226,6 +246,7 @@ def test_non_manager_is_offered_no_share_and_sees_the_signed_in_members_hint(
 )
 @pytest.mark.hosted_applications
 @pytest.mark.ui
+@pytest.mark.prod_regression
 def test_access_hint_of_a_private_unshared_application_follows_the_readers_role(
     page, ui_sharing_world, view
 ):
@@ -233,3 +254,19 @@ def test_access_hint_of_a_private_unshared_application_follows_the_readers_role(
     HostedApplicationDetailsPage(page).open(
         ui_sharing_world.app_id
     ).should_show_access_hint(view.hint)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "view", NON_MANAGER_VIEWS, ids=[item.id for item in NON_MANAGER_VIEWS]
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_non_manager_sees_no_usage_tab_on_the_details_page(
+    page, ui_sharing_world, view
+):
+    # @case hosted-app-usage-analytics_TC_015
+    HostedApplicationDetailsPage(page).open(ui_sharing_world.app_id)
+
+    HostedUsageTab(page).should_show_no_usage_tab(ui_sharing_world.app_name)

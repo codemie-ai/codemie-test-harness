@@ -120,6 +120,7 @@ def test_user_management_shows_backend_error_when_status_change_fails(
 
 @pytest.mark.user
 @pytest.mark.ui
+@pytest.mark.prod_regression
 @pytest.mark.oss_standalone
 def test_user_management_hides_deactivate_on_own_row(page, user_utils):
     # @case platform-admins-deactivate-reactivate-users_TC_017

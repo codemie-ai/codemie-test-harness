@@ -246,7 +246,7 @@ class ProjectMembersBudgetSection(BasePage):
     @step
     def should_not_show_error_notification(self):
         """Verify no error toast is displayed."""
-        expect(self.error_toast).not_to_be_visible()
+        self.toast.should_not_show(variants=("error",))
         return self
 
     @step
@@ -259,6 +259,12 @@ class ProjectMembersBudgetSection(BasePage):
     def should_not_show_override_controls(self):
         """Verify no member allocation / override buttons are rendered."""
         expect(self.allocation_buttons).to_have_count(0)
+        return self
+
+    @step
+    def should_not_show_bulk_selection(self):
+        """Verify no member row offers a selection checkbox, so 'Bulk Actions' cannot be opened."""
+        expect(self.page.locator("[data-selection-checkbox]")).to_have_count(0)
         return self
 
     @step

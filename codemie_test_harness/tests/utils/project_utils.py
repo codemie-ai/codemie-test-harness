@@ -29,6 +29,7 @@ from codemie_sdk.models.project import (
     BulkAssignmentUserItem,
     CsvImportValidationResponse,
     PaginatedProjectListResponse,
+    ProjectAllowedModelsResponse,
     ProjectAssignmentResponse,
     ProjectBudgetItem,
     ProjectCreateResponse,
@@ -432,6 +433,30 @@ class ProjectUtils(BaseUtils):
             f"CLI analytics setting did not become writable in time, last status: {status}"
         )
 
+    def set_default_model(
+        self, project_name: str, default_model: str
+    ) -> ProjectAllowedModelsResponse:
+        """Set the model a project starts on, keeping its model restriction."""
+        return self.client.projects.update_allowed_models(
+            project_name, default_model=default_model
+        )
+
+    def restrict_models(
+        self, project_name: str, allowed_models: list[str], default_model: str
+    ) -> ProjectAllowedModelsResponse:
+        """Limit the project to an explicit list of models, starting on the default one."""
+        return self.client.projects.update_allowed_models(
+            project_name, allowed_models=allowed_models, default_model=default_model
+        )
+
+    def save_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
+        """Save the model settings with no field, which keeps the stored ones."""
+        return self.client.projects.update_allowed_models(project_name)
+
+    def reset_model_settings(self, project_name: str) -> ProjectAllowedModelsResponse:
+        """Remove the project's model restriction and default model."""
+        return self.client.projects.reset_allowed_models(project_name)
+
     def delete_project_with_all_members(self, project_name: str) -> None:
         """Remove every member, then delete the project.
 
@@ -708,6 +733,14 @@ class ProjectUtils(BaseUtils):
         self.delete_project_budgets(project_name)
         self.delete_project_scoped_entities(project_name)
         self.delete_project(project_name)
+
+    def delete_project_cascade_quietly(self, project_name: str) -> None:
+        """``delete_project_cascade`` for a finalizer: a project the test already deleted,
+        or any other failure, is logged and never masks the test's own result."""
+        try:
+            self.delete_project_cascade(project_name)
+        except Exception as e:
+            logger.warning(f"Failed to delete project {project_name}: {e}")
 
     def delete_matching_projects(
         self, name_predicate: Callable[[str], bool], search: Optional[str] = None

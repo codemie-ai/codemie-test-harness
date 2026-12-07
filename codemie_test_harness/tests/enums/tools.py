@@ -37,6 +37,8 @@ class Toolkit(str, Enum):
     REPORT_PORTAL = "Report Portal"
     AGENT_WORKSPACE = "AgentWorkspace"
     XWIKI = "XWiki"
+    PLATFORM_TOOLS = "Platform Tools"
+    SHAREPOINT = "SharePoint"
 
 
 class GitTool(str, Enum):
@@ -189,6 +191,12 @@ class ProjectManagementTool(str, Enum):
 
     JIRA = "generic_jira_tool"
     CONFLUENCE = "generic_confluence_tool"
+
+
+class SharePointTool(str, Enum):
+    """Enum for SharePoint tool names."""
+
+    SHAREPOINT = "sharepoint_site"
 
 
 class FileManagementTool(str, Enum):
@@ -368,6 +376,12 @@ class McpServerPuppeteer(str, Enum):
     PUPPETEER_SELECT = "puppeteer_select"
     PUPPETEER_HOVER = "puppeteer_hover"
     PUPPETEER_EVALUATE = "puppeteer_evaluate"
+
+
+class PlatformTool(str, Enum):
+    """Enum for Platform Tools tool names."""
+
+    GET_ASSISTANTS = "get_assistants"
 
 
 class BuiltinSubagentTool(str, Enum):

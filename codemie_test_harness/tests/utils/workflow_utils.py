@@ -15,6 +15,7 @@
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,10 +25,16 @@ import time
 
 from codemie_sdk.exceptions import ApiError
 from codemie_sdk.models.workflow import (
+    ExecutionStatus,
     WorkflowCreateRequest,
     WorkflowUpdateRequest,
     WorkflowMode,
     WorkflowExecution,
+)
+from codemie_sdk.models.workflow_validation import (
+    WorkflowDryRunResult,
+    WorkflowFinding,
+    WorkflowSaveResult,
 )
 from codemie_sdk.models.workflow_state import (
     WorkflowExecutionState,
@@ -115,6 +122,7 @@ class WorkflowUtils(BaseUtils):
         shared=False,
         project=None,
         categories=None,
+        icon_url=None,
     ):
         workflow_name = get_random_name() if not workflow_name else workflow_name
 
@@ -126,6 +134,7 @@ class WorkflowUtils(BaseUtils):
             yaml_config=workflow_yaml,
             shared=shared,
             categories=categories or [],
+            icon_url=icon_url,
         )
 
         response = self.client.workflows.create_workflow(request)
@@ -141,6 +150,7 @@ class WorkflowUtils(BaseUtils):
         shared=False,
         project_name=None,
         categories=None,
+        icon_url=None,
     ):
         """
         Sends request to workflow creation endpoint and waits for workflow created.
@@ -153,6 +163,7 @@ class WorkflowUtils(BaseUtils):
             shared,
             project_name,
             categories,
+            icon_url,
         )
 
         return wait_for_entity(
@@ -459,6 +470,26 @@ class WorkflowUtils(BaseUtils):
     def get_workflow(self, workflow_id):
         return self.client.workflows.get(workflow_id)
 
+    def find_workflows_by_name(self, name: str, per_page: int = 200) -> list:
+        """Every workflow of the running user named exactly ``name``, across all list pages."""
+        matches = []
+        page_num = 0
+        while True:
+            workflows = self.client.workflows.list(
+                page=page_num, per_page=per_page, filter_by_user=True
+            )
+            matches.extend(workflow for workflow in workflows if workflow.name == name)
+            if len(workflows) < per_page:
+                return matches
+            page_num += 1
+
+    def upload_workflow_icon(self, file_path: Path, content_type: Optional[str] = None):
+        """Upload an icon image and return the ``file_url`` to use as a workflow ``icon_url``.
+
+        Raises requests.HTTPError when the server rejects the file (400).
+        """
+        return self.client.workflows.upload_icon(file_path, content_type)["file_url"]
+
     def get_workflow_execution(self, test_workflow_id, execution_id):
         return self.client.workflows.executions(test_workflow_id).get(execution_id)
 
@@ -492,8 +523,12 @@ class WorkflowUtils(BaseUtils):
         shared=None,
         categories=None,
         wait=True,
+        icon_url=None,
     ):
         """Update a workflow; ``categories=None`` leaves the stored categories untouched.
+
+        ``icon_url=None`` omits the field from the request and ``icon_url=""`` clears the
+        icon; a test that keeps an icon passes the stored ``icon_url`` again.
 
         With ``wait=False`` it returns the update response at once, without waiting for
         the workflow list to show the change.
@@ -507,6 +542,7 @@ class WorkflowUtils(BaseUtils):
             mode=mode if mode else workflow.mode,
             shared=shared if shared else workflow.shared,
             categories=categories,
+            icon_url=icon_url,
         )
         response = self.send_update_workflow_request(workflow.id, request=request)
         if not wait:
@@ -517,8 +553,101 @@ class WorkflowUtils(BaseUtils):
             entity_name=name,
         )
 
+    def move_workflow_to_project(self, workflow_id: str, project_name: str):
+        """Move a workflow to another project, keeping every other field as stored.
+
+        The update request is built from the stored workflow, so every field that
+        ``WorkflowUpdateRequest`` accepts is copied from it and only ``project``
+        changes. Returns the workflow as stored after the update, so a caller can
+        confirm the move took effect.
+        """
+        current = self.get_workflow(workflow_id)
+        self.send_update_workflow_request(
+            workflow_id,
+            WorkflowUpdateRequest(
+                project=project_name,
+                name=current.name,
+                description=current.description,
+                start_hint=current.start_hint,
+                yaml_config=current.yaml_config,
+                mode=current.mode,
+                shared=current.shared,
+                icon_url=current.icon_url,
+                categories=current.categories,
+            ),
+        )
+        return self.get_workflow(workflow_id)
+
     def get_prebuilt_workflows(self):
         return self.client.workflows.get_prebuilt()
+
+    def dry_run_workflow(
+        self, yaml_config: str, mode: Optional[WorkflowMode] = None
+    ) -> WorkflowDryRunResult:
+        """Pre-save dry-run (``POST /v1/workflows/validate``) in the test project; nothing is saved.
+
+        Raises ``ContractValidationError`` on a contract rejection, ``requests.HTTPError`` on any other.
+        """
+        return self.client.workflows.dry_run_workflow(
+            yaml_config=yaml_config, project=PROJECT, mode=mode
+        )
+
+    def _update_request(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowUpdateRequest:
+        stored = self.get_workflow(workflow_id)
+        return WorkflowUpdateRequest(
+            name=stored.name,
+            project=stored.project,
+            description=stored.description or "Test Workflow",
+            yaml_config=yaml_config,
+            mode=stored.mode,
+        )
+
+    def dry_run_saved_workflow(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowDryRunResult:
+        """Dry-run of an update of a saved workflow (``POST /v1/workflows/{id}/validate``); nothing is saved."""
+        return self.client.workflows.dry_run_saved_workflow(
+            workflow_id, self._update_request(workflow_id, yaml_config)
+        )
+
+    def create_workflow_with_report(
+        self, yaml_config: str, workflow_name: Optional[str] = None
+    ) -> WorkflowSaveResult:
+        """Create a workflow in the test project and return the whole save response.
+
+        The result is the saved workflow (``result["id"]``) with ``warnings``, ``coverage`` and
+        ``warnings_truncated``. A contract rejection raises ``ContractValidationError``.
+        """
+        request = WorkflowCreateRequest(
+            name=workflow_name or get_random_name(),
+            description="Test Workflow",
+            project=PROJECT,
+            yaml_config=yaml_config,
+        )
+        return self.client.workflows.create_workflow(request, typed_errors=True)
+
+    def update_workflow_with_report(
+        self, workflow_id: str, yaml_config: str
+    ) -> WorkflowSaveResult:
+        """Update the YAML of a saved workflow and return the whole save response (see ``create_workflow_with_report``)."""
+        return self.client.workflows.update(
+            workflow_id,
+            self._update_request(workflow_id, yaml_config),
+            typed_errors=True,
+        )
+
+    def find_prebuilt_workflow(self, name: str):
+        """The built-in template named ``name``; ``None`` when the stand has none."""
+        return next(
+            (
+                template
+                for template in self.get_prebuilt_workflows()
+                if template.name == name
+            ),
+            None,
+        )
 
     def publish_workflow_to_marketplace(
         self, workflow_id: str, categories: List[str]
@@ -547,7 +676,14 @@ class WorkflowUtils(BaseUtils):
         return template.format(**values) if values else template
 
     def delete_workflow(self, workflow):
-        for conversation in self.client.conversations.list():
+        try:
+            conversations = self.client.conversations.list()
+        except Exception as e:
+            logger.warning(
+                f"Failed to list conversations of workflow {workflow.id}: {e}"
+            )
+            conversations = []
+        for conversation in conversations:
             if conversation.initial_assistant_id == workflow.id:
                 try:
                     self.client.conversations.delete(conversation.id)
@@ -977,3 +1113,104 @@ class WorkflowUtils(BaseUtils):
             tags=tags,
             modify_prompt=False,
         )
+
+    # Statuses after which a run no longer moves on by itself.
+    FINISHED_EXECUTION_STATUSES = frozenset(
+        {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.ABORTED}
+    )
+    STOPPED_EXECUTION_STATUSES = FINISHED_EXECUTION_STATUSES | {
+        ExecutionStatus.INTERRUPTED
+    }
+
+    def start_execution(self, workflow_id: str, user_input: str) -> str:
+        """Start a run with ``user_input`` sent unchanged and return its execution id.
+
+        Unlike ``start_run`` it adds no nonce, so a JSON input reaches the context store
+        exactly as given. It does not wait for the run.
+        """
+        response = self.client.workflows.executions(workflow_id).create(
+            user_input=user_input
+        )
+        return response["execution_id"]
+
+    def wait_for_execution_to_stop(
+        self,
+        workflow_id: str,
+        execution_id: str,
+        timeout: int = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120")),
+        stop_statuses: Optional[set] = None,
+    ) -> WorkflowExecution:
+        """Wait until the run succeeds, fails, is aborted or is interrupted; return it as GET shows it.
+
+        Unlike ``wait_for_completion`` a failed run is returned, not raised, so a test can
+        check a failure path. The GET response carries the run's findings. Pass
+        ``stop_statuses`` to wait for a narrower set, e.g. to wait past an interrupt
+        after a resume.
+        """
+        execution = self.poll_execution_until_status(
+            self.client.workflows.executions(workflow_id),
+            execution_id,
+            stop_statuses or self.STOPPED_EXECUTION_STATUSES,
+            timeout=timeout,
+            poll_interval=2,
+        )
+        assert execution is not None, (
+            f"Execution {execution_id} of workflow {workflow_id} did not stop within {timeout}s"
+        )
+        return execution
+
+    def get_state_rows(
+        self, workflow_id: str, execution_id: str, state_name: str
+    ) -> list:
+        """Every execution-state row of the run for the YAML state ``state_name``, one per attempt or item.
+
+        An agent node run per item names its rows ``"<state> <i> of <n>"`` (``"<state> <outer>-<i>/<n>"``
+        when nested), per the backend's ``AgentNode.get_node_name``; those rows belong to the state too.
+        """
+        row_name = re.compile(rf"{re.escape(state_name)}(?: \d+ of \d+| \d+-\d+/\d+)?")
+        states_service = self.client.workflows.executions(workflow_id).states(
+            execution_id
+        )
+        return [
+            state
+            for state in self._list_all_states(states_service)
+            if state.name and row_name.fullmatch(state.name)
+        ]
+
+    def get_state_row_output(
+        self, workflow_id: str, execution_id: str, state_row_id: str
+    ) -> str:
+        """The output recorded for one execution-state row."""
+        states_service = self.client.workflows.executions(workflow_id).states(
+            execution_id
+        )
+        return states_service.get_output(state_row_id).output or ""
+
+    def find_execution_in_list(
+        self, workflow_id: str, execution_id: str, per_page: int = 50
+    ) -> WorkflowExecution:
+        """The run as the execution list endpoint shows it."""
+        executions = self.client.workflows.executions(workflow_id).list(
+            per_page=per_page
+        )
+        listed = next(
+            (item for item in executions if item.execution_id == execution_id), None
+        )
+        assert listed is not None, (
+            f"Execution {execution_id} is not on the first {per_page} items of the list"
+        )
+        return listed
+
+    @staticmethod
+    def get_findings(
+        execution: WorkflowExecution,
+        state_id: Optional[str] = None,
+        check: Optional[str] = None,
+    ) -> List[WorkflowFinding]:
+        """The runtime contract findings of ``execution``, narrowed to one state and check when given."""
+        return [
+            finding
+            for finding in execution.findings or []
+            if (state_id is None or finding.state_id == state_id)
+            and (check is None or finding.check == check)
+        ]

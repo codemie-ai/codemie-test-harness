@@ -27,6 +27,7 @@ Following the same architecture as other page objects in the framework:
 - Robust error handling and graceful degradation
 """
 
+import json
 import re
 from typing import List
 
@@ -40,8 +41,14 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.export_conversation_dialog import (
     ExportConversationDialog,
 )
+from codemie_test_harness.tests.ui.pageobject.components.generated_files import (
+    GeneratedFiles,
+)
 from codemie_test_harness.tests.ui.pageobject.components.tool_output_preview import (
     ToolOutputPreview,
+)
+from codemie_test_harness.tests.ui.pageobject.chats.chat_datasource_selector import (
+    ChatDatasourceSelector,
 )
 from codemie_test_harness.tests.ui.pageobject.chats.configuration_panel import (
     ConfigurationPanel,
@@ -244,6 +251,11 @@ class ChatPage(BasePage):
     @property
     def search_assistant_list(self) -> Locator:
         return self.page.locator("#quill-mention-list")
+
+    @property
+    def mention_file_rows(self) -> Locator:
+        """File rows of the `@` mention list (assistant rows are `data-type="assistant"`)."""
+        return self.search_assistant_list.locator('li[data-type="file"]')
 
     # ==================== ACTION BUTTONS ====================
 
@@ -478,6 +490,11 @@ class ChatPage(BasePage):
         """Chat configuration component."""
         return ConfigurationPanel(self.page)
 
+    @property
+    def datasources(self) -> ChatDatasourceSelector:
+        """Datasource selector of the chat: the Configuration panel field and the toolbar button."""
+        return ChatDatasourceSelector(self.page)
+
     # ==================== NAVIGATION METHODS ====================
 
     @step
@@ -486,6 +503,14 @@ class ChatPage(BasePage):
         self.page.goto(f"{self.page_url}/{chat_id}")
         self.wait_for_page_load()
         self.chat_id = chat_id
+        return self
+
+    @step
+    def open_conversation(self, chat_id: str):
+        """Open an existing conversation and wait until its message input is shown."""
+        self.page.set_viewport_size({"width": 1920, "height": 980})
+        self.navigate_to(chat_id)
+        self.chat_input.wait_for(state="visible", timeout=15000)
         return self
 
     @step
@@ -524,6 +549,38 @@ class ChatPage(BasePage):
     def click_execution_info(self):
         """Click the execution info button."""
         self.execution_info_button.click()
+        return self
+
+    @property
+    def headroom_tokens_saved_label(self) -> Locator:
+        """'Tokens saved (Headroom):' row label of the Usage details overlay.
+
+        The row is rendered only when the conversation metrics carry
+        headroom_tokens_saved > 0 (codemie-ui ChatHeader.tsx).
+        """
+        return self.page.get_by_text("Tokens saved (Headroom):", exact=True)
+
+    @property
+    def headroom_tokens_saved_value(self) -> Locator:
+        """Value box next to the 'Tokens saved (Headroom):' label, e.g. '10,239 (99%)'."""
+        return self.headroom_tokens_saved_label.locator("xpath=following-sibling::*[1]")
+
+    @step
+    def open_usage_details(self):
+        """Open the chat header 'Usage details' overlay."""
+        self._dismiss_release_notification_if_present()
+        self.should_have_execution_info_button_visible()
+        self.execution_info_button.click()
+        expect(self.page.get_by_text("Chat totals, auto-updated")).to_be_visible()
+        return self
+
+    @step
+    def should_show_headroom_tokens_saved(self):
+        """Verify Usage details shows a positive 'Tokens saved (Headroom)' figure."""
+        expect(self.headroom_tokens_saved_label).to_be_visible(timeout=30000)
+        expect(self.headroom_tokens_saved_value).to_have_text(
+            re.compile(r"^\s*[1-9][\d,]*( \(\d+%\))?\s*$")
+        )
         return self
 
     @step
@@ -947,6 +1004,74 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def tag_assistant_without_sending(self, assistant_name: str):
+        """Type `@` and pick the assistant from the mention list; nothing is sent."""
+        self.chat_input.fill(f"@{assistant_name}")
+        self._dismiss_release_notification_if_present()
+        self.get_assistant_item_in_list(assistant_name).click()
+        return self
+
+    @step
+    def remove_assistant_tag(self):
+        """Delete the tag from the prompt: the prompt held only the tag, so emptying it removes it."""
+        self.chat_input.fill("")
+        return self
+
+    @step
+    def should_have_empty_prompt(self):
+        """The prompt holds no text, so no tag is left in it."""
+        expect(self.chat_input).to_have_text("")
+        return self
+
+    @step
+    def seed_local_storage(self, key: str, value):
+        """Write `value`, serialized as JSON, under `key` in the local storage of the current page."""
+        self.page.evaluate(
+            "([key, value]) => localStorage.setItem(key, value)",
+            [key, json.dumps(value)],
+        )
+        return self
+
+    @step
+    def should_show_shared_conversation_view(self):
+        """The read-only shared conversation page is open (so an absent control is not an empty page)."""
+        expect(
+            self.page.get_by_role("heading", name="Shared Conversation")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_show_workflow_details_button(self):
+        """The header shows the workflow variant (Workflow Details instead of Configuration)."""
+        expect(
+            self.page.get_by_role("button", name="View workflow details")
+        ).to_be_visible(timeout=30000)
+        return self
+
+    @step
+    def should_carry_context_override(self, request: Request, datasource_ids: list):
+        """The captured model request carries `context_override` with exactly these ids."""
+        sent = request.post_data_json.get("context_override") or []
+        # The app sends a flat list of ids; an object entry is read by its id
+        sent_ids = [item["id"] if isinstance(item, dict) else item for item in sent]
+        assert_that(
+            sorted(sent_ids),
+            equal_to(sorted(datasource_ids)),
+            "context_override of the model request",
+        )
+        return self
+
+    @step
+    def should_not_carry_context_override(self, request: Request):
+        """The captured model request has no `context_override` field."""
+        assert_that(
+            "context_override" in request.post_data_json,
+            equal_to(False),
+            f"model request body has context_override: {request.post_data_json}",
+        )
+        return self
+
+    @step
     def send_test_message(self, message: str = "Test message"):
         """Send a test message for verification purposes."""
         self.send_message(message)
@@ -1297,7 +1422,7 @@ class ChatPage(BasePage):
     def should_not_have_error_toast(self):
         """Assert no error toast visible — regression guard.
         Must be called during the action (inside capture_requests_during lambda) to catch transient toasts."""
-        expect(self.error_toast).to_be_hidden()
+        self.toast.should_not_show(variants=("error",))
         return self
 
     @step
@@ -1372,6 +1497,73 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_show_assistant_text(self, text: str, timeout: int = 30000):
+        """An assistant message shows `text` as visible text."""
+        expect(self.assistant_message.filter(has_text=text).first).to_be_visible(
+            timeout=timeout
+        )
+        return self
+
+    @step
+    def should_not_show_text_in_chat(self, text: str):
+        """No element in the chat history shows `text`. Check it only after the message
+        has rendered, or it passes on an empty page."""
+        expect(self.chat_history_container.get_by_text(text)).to_have_count(0)
+        return self
+
+    @property
+    def inline_file_download_buttons(self) -> Locator:
+        """'Download file' buttons anywhere in the chat: a markdown link to a decodable
+        sandbox file renders as an inline chip carrying one."""
+        return self.chat_history_container.get_by_role("button", name="Download file")
+
+    @property
+    def file_download_anchors(self) -> Locator:
+        """Anchors that point at the files endpoint, as a link the front end left live."""
+        return self.chat_history_container.locator("a[href*='/v1/files/']")
+
+    @step
+    def should_show_inline_file_chip(self, name: str, timeout: int = 30000):
+        """One inline chip shows the decoded file name and a download button."""
+        expect(self.chat_history_container.get_by_text(name, exact=True)).to_have_count(
+            1, timeout=timeout
+        )
+        expect(self.inline_file_download_buttons).to_have_count(1)
+        return self
+
+    @step
+    def should_not_show_inline_file_chips(self):
+        """No inline file chip is in the chat."""
+        expect(self.inline_file_download_buttons).to_have_count(0)
+        return self
+
+    @step
+    def should_not_have_file_download_links(self):
+        """No anchor in the chat points at the files endpoint."""
+        expect(self.file_download_anchors).to_have_count(0)
+        return self
+
+    @step
+    def open_file_mention_list(self):
+        """Type `@` in the message input to open the mention list."""
+        self.chat_input.fill("@")
+        expect(self.search_assistant_list).to_be_visible()
+        return self
+
+    @step
+    def should_list_mention_files(self, names: tuple, timeout: int = 15000):
+        """The mention list holds exactly one file row per name, each showing the
+        decoded file name."""
+        expect(self.mention_file_rows).to_have_count(len(names), timeout=timeout)
+        for name in names:
+            row = self.mention_file_rows.filter(
+                has=self.page.get_by_text(name, exact=True)
+            )
+            expect(row).to_have_count(1, timeout=timeout)
+            expect(row).to_have_attribute("data-value", name, timeout=timeout)
+        return self
+
+    @step
     def should_have_blocked_image_badge_count(self, count: int):
         """Verify the number of blocked-image badges rendered on the page."""
         expect(self.blocked_image_badges).to_have_count(count)
@@ -1443,6 +1635,12 @@ class ChatPage(BasePage):
             .filter(has=self.page.get_by_role("button", name=tool_name, exact=True))
             .first
         )
+
+    @property
+    def generated_files(self) -> GeneratedFiles:
+        """Files the chat's assistant messages published (the generated-files block).
+        The shared conversation view renders the same message list, so this serves it too."""
+        return GeneratedFiles(self.chat_history_container)
 
     @step
     def open_tool_output(self, tool_name: str) -> ToolOutputPreview:
@@ -1550,6 +1748,12 @@ class ChatPage(BasePage):
         counter_text = self.get_message_history_counter_text()
         # Counter format is "X / Y" where Y is the total count
         assert_that(counter_text, equal_to(f"{expected_count} / {expected_count}"))
+        return self
+
+    @step
+    def should_have_left_chat(self, chat_id: str):
+        """The browser is no longer on the page of the chat with this id."""
+        expect(self.page).not_to_have_url(f"{self.page_url}/{chat_id}")
         return self
 
     @step
@@ -2100,6 +2304,73 @@ class ChatPage(BasePage):
         """Assert all premium UI indicators (highlight and notice) are absent."""
         self.should_not_show_premium_highlight()
         self.should_not_show_premium_notice()
+        return self
+
+    # ==================== MODEL STATUS IN THE MODEL PICKER ====================
+
+    def model_picker_option(self, model_name: str) -> Locator:
+        """Option of a model in the open model picker, found by its label."""
+        return self.page.get_by_role("option").filter(has_text=model_name)
+
+    @step
+    def open_model_picker(self):
+        """Open the model picker from the default state and wait for its search box."""
+        self.model_selector_button.click()
+        self.page.get_by_role("combobox", name="Search LLM models").wait_for(
+            state="visible", timeout=5000
+        )
+        return self
+
+    @step
+    def search_model_in_picker(self, model_name: str):
+        """Type a model name in the search box of the open model picker."""
+        self.page.get_by_role("combobox", name="Search LLM models").fill(model_name)
+        return self
+
+    @step
+    def click_model_in_picker(self, model_name: str):
+        """Click the option of a model in the open model picker."""
+        option = self.model_picker_option(model_name)
+        option.wait_for(state="visible", timeout=5000)
+        option.click()
+        return self
+
+    @step
+    def try_to_pick_blocked_model_in_picker(self, model_name: str):
+        """Click the option of a blocked model anyway; a disabled option ignores the click."""
+        self.model_picker_option(model_name).click(force=True)
+        return self
+
+    @step
+    def should_block_model_in_picker(self, model_name: str):
+        """Assert the picker option of a model is disabled."""
+        expect(self.model_picker_option(model_name)).to_be_disabled()
+        return self
+
+    @step
+    def should_show_deprecated_meta_in_picker(self, model_name: str):
+        """Assert the picker option of a model carries the 'Deprecated' meta label."""
+        meta = self.model_picker_option(model_name).locator(
+            '[data-testid="llm-option-meta"]'
+        )
+        expect(meta).to_contain_text("Deprecated")
+        return self
+
+    @step
+    def should_not_list_model_in_picker(self, model_name: str):
+        """Assert the open picker lists other models but not this one.
+
+        Waits for the first option first, so an absent model is not mistaken for a
+        picker that has not loaded yet.
+        """
+        expect(self.page.get_by_role("option").first).to_be_visible(timeout=10000)
+        expect(self.model_picker_option(model_name)).to_have_count(0)
+        return self
+
+    @step
+    def should_keep_default_model_selected(self):
+        """Assert the picker trigger still reads 'Default', i.e. no model was picked."""
+        expect(self.model_selector_button).to_be_visible()
         return self
 
     # ==================== TOOL-CALL CONFIRMATION ELEMENTS ====================

@@ -50,6 +50,7 @@ AC-7 UI coverage — intentionally omitted (by-design):
 
 import pytest
 from playwright.sync_api import Page
+from tzlocal import get_localzone
 from urllib.parse import quote
 
 from codemie_sdk.models.integration import CredentialTypes
@@ -59,6 +60,19 @@ from codemie_test_harness.tests.ui.pageobject.integrations.create_integration_pa
 )
 from codemie_test_harness.tests.ui.pageobject.integrations.edit_integration_page import (
     EditIntegrationPage,
+)
+from codemie_test_harness.tests.ui.pageobject.integrations.integrations_page import (
+    IntegrationsPage,
+)
+from codemie_test_harness.tests.ui.pageobject.profile.date_time_format_card import (
+    DateTimeFormatCard,
+)
+from codemie_test_harness.tests.ui.test_data.date_format_test_data import (
+    DMY_DOT,
+    next_daily_run,
+)
+from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data import (
+    SAVED_TOAST,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
@@ -137,7 +151,8 @@ def test_scheduler_form_shows_timezone_field_and_allows_selection(
     create_page.create_integration()
 
     # Assert — success toast confirms creation
-    create_page.should_see_creation_success()
+    integrations_page = IntegrationsPage(page)
+    integrations_page.toast.should_show_success(SAVED_TOAST)
 
 
 @pytest.mark.integration
@@ -230,3 +245,30 @@ def test_scheduler_timezone_dropdown_option_shows_utc_offset(
 
     # Assert the dropdown option label shows the expected UTC offset format (AC-1, AC-2, AC-4, AC-5)
     create_page.should_have_timezone_option_with_offset(tz, expected_label)
+
+
+# @case consistent-date-format-across-codemie_TC_004
+@pytest.mark.integration
+@pytest.mark.scheduler
+@pytest.mark.ui
+def test_scheduler_cron_next_run_preview_follows_chosen_format(page: Page):
+    """The cron 'Next run' preview uses the format chosen in Profile.
+
+    Only the format is checked here. The form zone is the zone of the test machine (the browser
+    zone), so the preview shows the same moment whether the cron is read in the browser zone or
+    in the picked zone, and the test does not depend on that interpretation.
+    """
+    zone = str(get_localzone())
+    DateTimeFormatCard(page).choose_format(DMY_DOT)
+    create_page = CreateIntegrationPage(page)
+    create_page.navigate_to_project_integration_creation()
+    create_page.select_credential_type(CredentialTypes.SCHEDULER)
+    create_page.should_have_timezone_autocomplete_visible()
+
+    create_page.fill_timezone(zone)
+    create_page.fill_schedule("0 9 * * *")
+    create_page.leave_schedule_field()
+
+    create_page.should_show_next_run(
+        f"{DMY_DOT.render(next_daily_run(9, zone))} ({zone})"
+    )
