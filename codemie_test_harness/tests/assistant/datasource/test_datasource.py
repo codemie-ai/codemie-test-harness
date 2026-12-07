@@ -164,17 +164,22 @@ def embedding_model_datasource(request, row):
 
 
 @pytest.fixture
-def other_embedding_model(client, embedding_model_datasource, default_embedding_llm):
+def other_embedding_model(client, embedding_model_datasource):
     """An enabled embedding model other than the one the datasource was indexed with.
 
-    A datasource without a stored model was indexed with the stand's default model.
+    A datasource without a stored model was indexed with the stand's default model;
+    the test is skipped when the stand reports no default model.
     """
     embedding_models = client.llms.list_embeddings()
-    default_model = next(
-        (model.base_name for model in embedding_models if model.default),
-        default_embedding_llm.base_name,
-    )
-    current_model = embedding_model_datasource.embeddings_model or default_model
+    current_model = embedding_model_datasource.embeddings_model
+    if not current_model:
+        current_model = next(
+            (model.base_name for model in embedding_models if model.default), None
+        )
+        if current_model is None:
+            pytest.skip(
+                "the datasource stores no embedding model and the stand reports no default"
+            )
     alternatives = [
         model.base_name
         for model in embedding_models
@@ -202,12 +207,12 @@ def test_update_kb_datasource_embedding_model_requires_full_reindex(
         datasource_utils.send_knowledge_base_update(
             datasource_id, embedding_model=other_embedding_model
         )
-    error = rejected.value.response.json()["error"]
     assert_that(
         rejected.value.response.status_code,
         equal_to(422),
         "A changed embedding model without full_reindex must be rejected",
     )
+    error = rejected.value.response.json()["error"]
     assert_that(error["message"], equal_to(EMBEDDING_MODEL_REINDEX_REQUIRED_MESSAGE))
     assert_that(
         error["details"],
@@ -219,6 +224,7 @@ def test_update_kb_datasource_embedding_model_requires_full_reindex(
         "A rejected update must not change the stored embedding model",
     )
 
+    update_date_before = datasource_utils.get_datasource(datasource_id).update_date
     response = datasource_utils.send_knowledge_base_update(
         datasource_id, embedding_model=other_embedding_model, full_reindex=True
     )
@@ -226,7 +232,9 @@ def test_update_kb_datasource_embedding_model_requires_full_reindex(
         response["message"], equal_to(FULL_REINDEX_STARTED_MESSAGE.format(name=name))
     )
     reindexed = datasource_utils.wait_for_indexing_to_finish(
-        datasource_id, timeout=row.reindex_timeout
+        datasource_id,
+        timeout=row.reindex_timeout,
+        initial_update_date=update_date_before,
     )
     assert_that(
         reindexed.embeddings_model,

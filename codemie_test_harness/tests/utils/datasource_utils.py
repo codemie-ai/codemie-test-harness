@@ -861,6 +861,10 @@ class DataSourceUtils(BaseUtils):
             "project_space_visible": datasource.shared_with_project,
             "embedding_model": kwargs.get("embedding_model"),
             "full_reindex": kwargs.get("full_reindex"),
+            # Updates that neither reindex nor change the model must not start a reindex.
+            "skip_reindex": None
+            if (kwargs.get("full_reindex") or kwargs.get("embedding_model"))
+            else True,
         }
         builders = {
             DataSourceType.JIRA: lambda: UpdateJiraDataSourceRequest(
@@ -893,20 +897,29 @@ class DataSourceUtils(BaseUtils):
         datasource_id: str,
         timeout: int = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120")),
         pool_interval: int = 3,
+        initial_update_date: datetime = None,
     ) -> DataSource:
         """Wait until indexing stops, completed or failed, and return the datasource.
 
         Unlike ``wait_for_indexing`` a failed run is returned, not raised: for callers
         that check what an update stored, not whether the reindex succeeded.
+
+        With ``initial_update_date`` (the update date read before the update was sent)
+        a terminal status counts only after the run has started: the status left the
+        terminal states or the update date moved past it, so the stale state of the
+        previous run is not returned.
         """
+        terminal = (DataSourceStatus.COMPLETED, DataSourceStatus.FAILED)
+        started = initial_update_date is None
         start_time = time.time()
         while time.time() - start_time < timeout:
             sleep(pool_interval)
             datasource = self.client.datasources.get(datasource_id)
-            if datasource.status in (
-                DataSourceStatus.COMPLETED,
-                DataSourceStatus.FAILED,
-            ):
+            if not started:
+                started = datasource.status not in terminal or (
+                    datasource.update_date > initial_update_date
+                )
+            if started and datasource.status in terminal:
                 return datasource
         raise TimeoutError(
             f"Datasource {datasource_id} indexing did not finish within {timeout}s."
