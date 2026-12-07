@@ -183,6 +183,8 @@ def test_edit_assistant_tools_interactions(
             for toolkit, tools in content.items():
                 for label in toolkit_labels(toolkit):
                     edit_page.tools.select_toolkit(section.value, label)
+                # One wait per toolkit; the per-tool checks below do not wait.
+                edit_page.tools.wait_for_tool_rows()
                 if toolkit == Toolkit.CODEBASE_TOOLS and edit_page.tools.is_tool_listed(
                     SEARCH_KB_LABEL
                 ):
