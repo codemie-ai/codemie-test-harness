@@ -55,6 +55,17 @@ _TOAST_IS_AT_POINT_JS = """(toast, [x, y]) => {
     const hit = document.elementFromPoint(x, y);
     return !!hit && hit.closest('.codemie-toast') === toast;
 }"""
+# Resolves false as soon as the toast is not at the point, true once it has stayed there for `ms`.
+_TOAST_STAYS_AT_POINT_JS = """(toast, [x, y, ms]) => new Promise((resolve) => {
+    const end = performance.now() + ms;
+    const check = () => {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || hit.closest('.codemie-toast') !== toast) return resolve(false);
+        if (performance.now() >= end) return resolve(true);
+        requestAnimationFrame(check);
+    };
+    check();
+})"""
 POINT_AT_TIMEOUT_MS = 2_000  # for the toast's box to stop moving
 POINT_AT_POLL_MS = 100
 POINT_AT_SETTLE_MS = 300  # pause before the final under-the-pointer check
@@ -226,14 +237,25 @@ class Toast:
             "(no visible part of the toast, or another element is on top of it)",
         )
 
+    def _should_stay_at(self, toast: Locator, text: str, point, duration_ms: int):
+        stays = point is not None and toast.evaluate(
+            _TOAST_STAYS_AT_POINT_JS, [*point, duration_ms]
+        )
+        assert_that(
+            stays,
+            equal_to(True),
+            f"Within {duration_ms} ms after the move, the pointer at {point} left the toast "
+            f"showing '{text}' (no visible part of the toast, or another element is on top of it)",
+        )
+
     @step
     def point_at(self, text: str, variants=("success",)):
         """Move the pointer onto the visible part of the toast showing the text, without
         clicking, and check that the toast is the element under the pointer.
 
         The pointer moves only once the toast has stopped sliding in, and the toast is checked
-        again under the still pointer `POINT_AT_SETTLE_MS` later, so a toast that settles
-        elsewhere fails the check.
+        again under the still pointer, on every animation frame for `POINT_AT_SETTLE_MS`, so a
+        toast that settles elsewhere fails the check.
         """
         toast = self._with_text(text, variants).first
         expect(toast).to_be_visible(timeout=TOAST_TIMEOUT_MS)
@@ -241,10 +263,7 @@ class Toast:
         if point is not None:
             self.page.mouse.move(*point)
         self._should_be_at(toast, text, point, "After the move")
-        self.page.wait_for_timeout(POINT_AT_SETTLE_MS)
-        self._should_be_at(
-            toast, text, point, f"{POINT_AT_SETTLE_MS} ms after the move"
-        )
+        self._should_stay_at(toast, text, point, POINT_AT_SETTLE_MS)
         return self
 
     @step
