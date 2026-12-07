@@ -36,15 +36,18 @@ class UserListScope:
         ""  # message part of the 403 the scope must get; empty when it is allowed
     )
 
-    def filters(self, own: str, foreign: str) -> str:
-        """The `filters` query value of GET /v1/admin/users for this scope."""
+    def filters(self, own: str, foreign: str) -> Optional[str]:
+        """The `filters` query value of GET /v1/admin/users for this scope.
+
+        None for an empty scope, so the request leaves the parameter out.
+        """
         names = {"own": own, "foreign": foreign}
         filters = {}
         if self.projects:
             filters["projects"] = [names[label] for label in self.projects]
         if self.user_type is not None:
             filters["user_type"] = self.user_type
-        return json.dumps(filters)
+        return json.dumps(filters) if filters else None
 
 
 # A project admin of "own" listing members of a project they do not administer.
