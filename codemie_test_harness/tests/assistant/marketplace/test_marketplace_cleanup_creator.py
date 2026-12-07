@@ -472,11 +472,14 @@ def test_cleanup_q_filter_narrows_to_published_assistant(
 
 
 @pytest.fixture(scope="module")
-def similarity_setting(customer_config_utils):
+def similarity_setting(customer_config_utils, marketplace_management_utils):
     """The ``marketplaceSimilarity`` setting as it stands before any test changes it.
 
     Yields the four fields of its effective value. Teardown puts the setting back: an override
-    that existed is saved again with its old value, one that did not is removed.
+    that existed is saved again with its old value, one that did not is removed. The test
+    assistants are already deleted by then (the similar pair fixture depends on this one), so
+    teardown waits for the restored setting to take effect and refreshes the latest audit,
+    which replaces the one stored under the temporary reporting cutoff.
     """
     declaration = customer_config_utils.get_declaration(SIMILARITY_COMPONENT_ID)
     overridden = bool(declaration["overridden"])
@@ -494,6 +497,9 @@ def similarity_setting(customer_config_utils):
             customer_config_utils.save_setting(SIMILARITY_COMPONENT_ID, effective)
         else:
             customer_config_utils.reset_setting(SIMILARITY_COMPONENT_ID)
+        # Let every pod drop a cached copy of the temporary setting before the audit reads it.
+        time.sleep(SIMILARITY_CACHE_WINDOW)
+        _assert_audit_succeeded(marketplace_management_utils.run_audit())
 
 
 @pytest.fixture(scope="module")
