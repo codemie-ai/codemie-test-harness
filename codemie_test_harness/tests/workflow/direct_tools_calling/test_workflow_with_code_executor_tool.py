@@ -27,6 +27,7 @@ from hamcrest import (
     is_not,
 )
 
+from codemie_test_harness.tests.enums.environment import Environment
 from codemie_test_harness.tests.enums.tools import FileManagementTool, ResearchToolName
 from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
     CLASSIFY_SCRIPT,
@@ -57,6 +58,14 @@ from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
 )
 
+# These tests create workflows and start runs, so they are allowed only on the
+# approved preview stand. Any other stand (including OSS preview and unrecognized
+# domains) is treated as unsafe.
+WRITE_TESTS_ONLY_ON_PREVIEW = pytest.mark.skipif(
+    EnvironmentResolver.get_environment() != Environment.PREVIEW,
+    reason="Write tests run only on the approved preview environment",
+)
+
 
 @pytest.mark.workflow
 @pytest.mark.direct_tool
@@ -85,10 +94,7 @@ def test_workflow_with_code_executor_tool_node(workflow_with_tool, workflow_util
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@pytest.mark.skipif(
-    EnvironmentResolver.is_sandbox(),
-    reason="Skipping this tests on sandbox environments",
-)
+@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_tool_node_reads_json_prompt_from_user_input(
     workflow_with_tool, workflow_utils
 ):
@@ -184,10 +190,7 @@ def _classify_workflow() -> WorkflowYamlModel:
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@pytest.mark.skipif(
-    EnvironmentResolver.is_sandbox(),
-    reason="Skipping this tests on sandbox environments",
-)
+@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_output_routes_by_condition(
     workflow_utils,
     yaml_workflow,
@@ -238,10 +241,7 @@ def test_workflow_code_executor_output_routes_by_condition(
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@pytest.mark.skipif(
-    EnvironmentResolver.is_sandbox(),
-    reason="Skipping this tests on sandbox environments",
-)
+@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_tool_node_without_pass_user_input_has_no_user_input(
     workflow_with_tool, workflow_utils, pass_user_input
 ):
@@ -298,10 +298,7 @@ def _single_tool_state_workflow(tool_name, tool_args, retry_policy=None):
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@pytest.mark.skipif(
-    EnvironmentResolver.is_sandbox(),
-    reason="Skipping this tests on sandbox environments",
-)
+@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_rejects_prompt_over_size_limit_without_echoing_it(
     workflow_utils, yaml_workflow
 ):
@@ -345,6 +342,7 @@ def test_workflow_code_executor_rejects_prompt_over_size_limit_without_echoing_i
 @pytest.mark.direct_tool
 @pytest.mark.research
 @pytest.mark.api
+@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
     workflow_utils, yaml_workflow
 ):
