@@ -29,6 +29,7 @@ Stored project settings are read back with GET /v1/projects/{name}: ``allowed_mo
 None means "all models", a list is an explicit list.
 """
 
+from collections import Counter
 import re
 
 import pytest
@@ -444,7 +445,11 @@ def test_reset_to_global_settings_proposes_the_next_enabled_model_for_a_disabled
     admin_project_utils,
 ):
     project_name = project_admin_setup[0]
+    # The select is read by label, so only models whose label no other offered model shares
+    # can be told apart.
     offered = _offered_web_models(client)
+    label_counts = Counter(model.label for model in offered)
+    offered = [model for model in offered if label_counts[model.label] == 1]
     assert_that(
         len(offered),
         greater_than_or_equal_to(4),
