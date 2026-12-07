@@ -239,8 +239,13 @@ def similar_pair_audit(
     default_embedding_llm,
     marketplace_management_utils,
     marketplace_core_gates,
+    customer_config_utils,
+    similarity_setting,
 ):
     """A published similar pair, then one audit run that started after both were published.
+
+    Before the audit, the reporting cutoff is lowered so that the pair is reported. The
+    ``similarity_setting`` fixture snapshots the original setting first and restores it at teardown.
 
     The admin publishes two assistants with the same toolkit, datasource, skill and
     categories and different names (see ``_publish_similar_pair``). Yields their ids.
@@ -274,6 +279,12 @@ def similar_pair_audit(
             "the similar assistants did not appear in the marketplace listing in time",
         )
 
+        customer_config_utils.save_setting(
+            SIMILARITY_COMPONENT_ID,
+            {**similarity_setting, "reportThreshold": threshold_text(0.0)},
+        )
+        # Let every pod drop a cached copy of the earlier setting before the audit reads it.
+        time.sleep(SIMILARITY_CACHE_WINDOW)
         _assert_audit_succeeded(marketplace_management_utils.run_audit())
         yield [assistant.id for assistant in similar_pair]
     finally:
