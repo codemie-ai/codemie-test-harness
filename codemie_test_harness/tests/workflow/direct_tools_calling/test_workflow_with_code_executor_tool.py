@@ -35,6 +35,7 @@ from codemie_test_harness.tests.test_data.workflow_user_input_test_data import (
     DERIVED_OUTPUT,
     JSON_FIELD,
     JSON_FIELD_VALUE,
+    LENGTH_FIELD,
     LONG_BRANCH_SCRIPT,
     LONG_BRANCH_STATE,
     LONG_OUTPUT,
@@ -216,6 +217,13 @@ def test_workflow_code_executor_output_routes_by_condition(
         ),
         contains_string(expected_output),
         f"The first state classifies a {len(prompt)}-character prompt",
+    )
+    assert_that(
+        workflow_utils.get_state_row_output(
+            workflow.id, execution_id, classify_rows[0].id
+        ),
+        contains_string(f'"{LENGTH_FIELD}": {len(prompt)}}}'),
+        "The script received the whole submitted prompt",
     )
     assert_that(
         workflow_utils.get_state_rows(workflow.id, execution_id, taken_branch),
