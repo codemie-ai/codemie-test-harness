@@ -579,12 +579,15 @@ def test_saved_user_integration_keeps_the_filters_and_is_highlighted(
     list_page.click_new_integration()
     form_page.wait_until_open()
     form_page.fill_alias(alias)
+    list_page.toast.start_recording()
 
     form_page.save()
 
     list_page.toast.should_show_success(SAVED_TOAST)
     list_page.toast.should_show(SAVED_TOAST, ("success",), exact=True)
-    list_page.toast.should_not_show(SAME_VIEW_TOAST)
+    # Checked over the whole save, so a duplicate or short-lived toast still counts.
+    list_page.toast.should_have_recorded_one("success")
+    list_page.toast.should_have_recorded_none_with(SAME_VIEW_TOAST)
     list_page.should_have_scope_selected(SCOPE_USER)
     list_page.should_show_scope_badge(alias, SCOPE_USER)
     list_page.should_mark_row_as_just_saved(alias)
