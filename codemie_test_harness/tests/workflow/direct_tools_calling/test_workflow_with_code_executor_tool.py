@@ -351,7 +351,10 @@ def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
     """pass_user_input on a tool that has no user_input field fails the state and never echoes the prompt."""
     marker = get_random_name()
     workflow_yaml, state_id = _single_tool_state_workflow(
-        ResearchToolName.GOOGLE_SEARCH.value, {"query": "AI trends 2024"}
+        ResearchToolName.GOOGLE_SEARCH.value,
+        {"query": "AI trends 2024"},
+        # A deterministic validation error should not be retried: one attempt fails the run at once.
+        retry_policy={"max_attempts": 1},
     )
     workflow = yaml_workflow(workflow_yaml)
 
