@@ -79,13 +79,16 @@ def _project_member_credentials(request, is_project_admin):
     """
     keycloak_utils = request.getfixturevalue("keycloak_utils")
     project_utils = request.getfixturevalue("project_utils")
+    user_utils = request.getfixturevalue("user_utils")
     project = request.getfixturevalue("ownership_project")
 
     # acting_credentials returns rather than yields, so the user's cleanup goes to a finalizer.
     cleanup = ExitStack()
     request.addfinalizer(cleanup.close)
     user = cleanup.enter_context(
-        new_logged_in_user(keycloak_utils, user_email("member"), admin=False)
+        new_logged_in_user(
+            keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+        )
     )
     project_utils.assign_user_to_project(
         project.name, user.user_id, is_project_admin=is_project_admin
