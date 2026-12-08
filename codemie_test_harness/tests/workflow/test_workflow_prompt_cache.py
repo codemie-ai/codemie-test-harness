@@ -68,30 +68,28 @@ def _claude_agent_workflow(interrupt_before: bool = False) -> WorkflowYamlModel:
     )
 
 
-def _assert_caching(tokens_usage: dict, caching_expected: bool, reason: str):
-    # input_tokens > 0 shows the agent reached the provider rather than a response cache.
-    assert_that(tokens_usage.get("input_tokens") or 0, greater_than(0))
-    if caching_expected:
-        assert_that(
-            tokens_usage.get("cache_creation_tokens", 0), greater_than(0), reason
-        )
-    else:
-        assert_that(
-            tokens_usage,
-            has_entries(cache_creation_tokens=equal_to(0), cached_tokens=equal_to(0)),
-            reason,
-        )
+# input_tokens > 0 shows the agent reached the provider rather than a response cache.
+_NOT_CACHED = has_entries(
+    input_tokens=greater_than(0), cache_creation_tokens=0, cached_tokens=0
+)
+_CACHED = has_entries(
+    input_tokens=greater_than(0), cache_creation_tokens=greater_than(0)
+)
 
 
 @pytest.mark.parametrize(
-    "disable_cache", [True, False], ids=["cache_disabled", "cache_enabled"]
+    "disable_cache, expected_usage",
+    [
+        pytest.param(True, _NOT_CACHED, id="cache_disabled"),
+        pytest.param(False, _CACHED, id="cache_enabled"),
+    ],
 )
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.workflow
 @pytest.mark.llm
 @pytest.mark.api
 def test_workflow_execution_disable_cache_flag_controls_prompt_caching(
-    workflow_utils, yaml_workflow, disable_cache
+    workflow_utils, yaml_workflow, disable_cache, expected_usage
 ):
     """The ``disable_cache`` flag of a workflow execution request reaches the
     agent's LLM calls (AC-6, workflow execution).
@@ -110,18 +108,18 @@ def test_workflow_execution_disable_cache_flag_controls_prompt_caching(
     )
 
     assert_that(execution.status, equal_to(ExecutionStatus.SUCCEEDED))
-    _assert_caching(
+    assert_that(
         workflow_utils.get_execution_tokens_usage(workflow.id, execution_id),
-        caching_expected=not disable_cache,
-        reason=f"an execution started with disable_cache={disable_cache}",
+        expected_usage,
+        f"an execution started with disable_cache={disable_cache}",
     )
 
 
 @pytest.mark.parametrize(
-    "start_disable_cache, resume_disable_cache",
+    "start_disable_cache, resume_disable_cache, expected_usage",
     [
-        pytest.param(False, True, id="started_enabled_resumed_disabled"),
-        pytest.param(True, False, id="started_disabled_resumed_enabled"),
+        pytest.param(False, True, _NOT_CACHED, id="started_enabled_resumed_disabled"),
+        pytest.param(True, False, _CACHED, id="started_disabled_resumed_enabled"),
     ],
 )
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
@@ -129,7 +127,11 @@ def test_workflow_execution_disable_cache_flag_controls_prompt_caching(
 @pytest.mark.llm
 @pytest.mark.api
 def test_resume_honors_its_own_disable_cache_flag(
-    workflow_utils, yaml_workflow, start_disable_cache, resume_disable_cache
+    workflow_utils,
+    yaml_workflow,
+    start_disable_cache,
+    resume_disable_cache,
+    expected_usage,
 ):
     """Resuming an interrupted execution applies the resume request's own
     ``disable_cache`` query flag, not the one the execution was started with (AC-6, resume).
@@ -153,10 +155,10 @@ def test_resume_honors_its_own_disable_cache_flag(
     )
 
     assert_that(execution.status, equal_to(ExecutionStatus.SUCCEEDED))
-    _assert_caching(
+    assert_that(
         workflow_utils.get_execution_tokens_usage(workflow.id, execution_id),
-        caching_expected=not resume_disable_cache,
-        reason=(
+        expected_usage,
+        (
             f"an execution started with disable_cache={start_disable_cache} and "
             f"resumed with disable_cache={resume_disable_cache} follows the resume flag"
         ),

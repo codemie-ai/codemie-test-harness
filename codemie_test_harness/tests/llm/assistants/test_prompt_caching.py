@@ -33,12 +33,21 @@ import uuid
 
 import pytest
 from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
-from hamcrest import assert_that, equal_to, greater_than, has_length, has_properties
+from hamcrest import (
+    assert_that,
+    greater_than,
+    has_length,
+    has_properties,
+    only_contains,
+)
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
 from codemie_test_harness.tests.enums.tools import FileManagementTool, Toolkit
 from codemie_test_harness.tests.test_data.llm_test_data import AWS_ENVS
-from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
+from codemie_test_harness.tests.utils.base_utils import (
+    assert_tool_triggered,
+    call_until,
+)
 from codemie_test_harness.tests.utils.env_resolver import get_environment
 
 _AWS_CLAUDE_MODEL = ModelTypes.CLAUDE_4_5_SONNET
@@ -57,6 +66,9 @@ _SHORT_TURN_MESSAGE = (
     + "Note: context padding. " * 40
 )
 
+# About 220 tokens each: six turns build a history near 1,350 tokens, over the 1,024 minimum.
+_SHORT_TURNS_BEFORE_MINIMUM = 6
+
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 
 
@@ -73,22 +85,23 @@ def _unique_system_prompt() -> str:
 
 
 def _follow_up_until_cache_read(ask, conversation_utils, conversation_id: str):
-    """Send follow-up turns with ``ask()`` until one reads from the cache; return its history item.
+    """Send up to ``_MAX_FOLLOW_UP_TURNS`` follow-ups with ``ask()``; return the last one's history item.
 
-    A turn that misses must still create a checkpoint: a miss with nothing created means the
-    request carried no cache checkpoint, which fails at once instead of being retried.
+    It stops at the first turn that reads from the cache. It also stops at a turn that neither
+    reads nor creates a cache entry: that request carried no checkpoint, so it is not retried and
+    the caller's cache-read assertion fails on it.
     """
-    for _ in range(_MAX_FOLLOW_UP_TURNS):
+
+    def follow_up():
         ask()
-        turn = conversation_utils.get_conversation_by_id(conversation_id).history[-1]
-        if turn.cacheReadInputTokens:
-            return turn
-        assert_that(
-            turn.cacheCreationInputTokens,
-            greater_than(0),
-            "a follow-up that misses the provider cache must still send a checkpoint",
-        )
-    return turn
+        return conversation_utils.get_conversation_by_id(conversation_id).history[-1]
+
+    return call_until(
+        follow_up,
+        lambda turn: bool(turn.cacheReadInputTokens)
+        or not turn.cacheCreationInputTokens,
+        _MAX_FOLLOW_UP_TURNS,
+    )
 
 
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
@@ -159,31 +172,25 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
     )
     conversation_id = str(uuid.uuid4())
 
-    short_turns = 6
-    for _ in range(short_turns):
-        response = assistant_utils.ask_assistant(
+    def ask_short_turn():
+        return assistant_utils.ask_assistant(
             created_assistant,
             _SHORT_TURN_MESSAGE,
             conversation_id=conversation_id,
             add_request_uuid=False,
         )
-        assert_that(
-            response,
-            has_length(greater_than(0)),
-            "a turn under the provider's per-message minimum must not be "
-            "rejected or skipped for caching eligibility purely for being short",
-        )
+
+    responses = [ask_short_turn() for _ in range(_SHORT_TURNS_BEFORE_MINIMUM)]
+    assert_that(
+        responses,
+        only_contains(has_length(greater_than(0))),
+        "a turn under the provider's per-message minimum must not be "
+        "rejected or skipped for caching eligibility purely for being short",
+    )
 
     # More short turns, reusing the accumulated history built up above.
     follow_up = _follow_up_until_cache_read(
-        lambda: assistant_utils.ask_assistant(
-            created_assistant,
-            _SHORT_TURN_MESSAGE,
-            conversation_id=conversation_id,
-            add_request_uuid=False,
-        ),
-        conversation_utils,
-        conversation_id,
+        ask_short_turn, conversation_utils, conversation_id
     )
     assert_that(
         follow_up.cacheReadInputTokens,
@@ -296,7 +303,19 @@ def test_tool_loop_turns_create_and_reuse_the_cache(
 
 
 @pytest.mark.parametrize(
-    "disable_cache", [True, False], ids=["cache_disabled", "cache_enabled"]
+    "disable_cache, expected_turn",
+    [
+        pytest.param(
+            True,
+            has_properties(cacheCreationInputTokens=0, cacheReadInputTokens=0),
+            id="cache_disabled",
+        ),
+        pytest.param(
+            False,
+            has_properties(cacheCreationInputTokens=greater_than(0)),
+            id="cache_enabled",
+        ),
+    ],
 )
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.llm
@@ -304,7 +323,7 @@ def test_tool_loop_turns_create_and_reuse_the_cache(
 @pytest.mark.conversations
 @pytest.mark.api
 def test_chat_request_disable_cache_flag_controls_prompt_caching(
-    assistant_factory, assistant_utils, conversation_utils, disable_cache
+    assistant_factory, assistant_utils, conversation_utils, disable_cache, expected_turn
 ):
     """A chat request's ``disable_cache`` flag turns provider prompt caching off for
     that request only (AC-6, chat).
@@ -329,18 +348,8 @@ def test_chat_request_disable_cache_flag_controls_prompt_caching(
     ]
     # inputTokens > 0 shows the request reached the provider rather than a response cache.
     assert_that(assistant_turn.inputTokens, greater_than(0))
-    if disable_cache:
-        assert_that(
-            assistant_turn,
-            has_properties(
-                cacheCreationInputTokens=equal_to(0),
-                cacheReadInputTokens=equal_to(0),
-            ),
-            "disable_cache=true must send no cache checkpoint to the provider",
-        )
-    else:
-        assert_that(
-            assistant_turn.cacheCreationInputTokens,
-            greater_than(0),
-            "disable_cache=false keeps caching on: a prefix over the minimum is cached",
-        )
+    assert_that(
+        assistant_turn,
+        expected_turn,
+        f"a prefix over the provider minimum sent with disable_cache={disable_cache}",
+    )
