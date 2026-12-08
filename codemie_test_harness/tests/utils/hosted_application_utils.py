@@ -240,7 +240,14 @@ class HostedApplicationUtils(BaseUtils):
         that header is read from the response the stream wraps.
         """
         with self.service.download_original(app_id, version_id) as download:
-            disposition = download._response.headers.get("Content-Disposition", "")
+            response = getattr(download, "_response", None)
+            assert_that(
+                response,
+                is_not(None),
+                "the SDK download stream exposes the response to read the Content-Disposition "
+                "header from; the SDK may have renamed its private '_response' attribute",
+            )
+            disposition = response.headers.get("Content-Disposition", "")
             content = b"".join(download.iter_content())
             return DownloadedOriginal(
                 filename=download.filename,
