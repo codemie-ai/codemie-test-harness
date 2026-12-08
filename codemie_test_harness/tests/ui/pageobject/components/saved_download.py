@@ -47,9 +47,6 @@ class SavedDownload:
         return self
 
 
-DOWNLOAD_SETTLE_MS = 1_000
-
-
 class DownloadWatch:
     """Records every download the page starts from the moment it is created."""
 
@@ -61,9 +58,11 @@ class DownloadWatch:
 
     @step
     def should_have_saved_nothing(self):
-        """The page started no download, so no file was saved."""
-        # Give a late download event time to arrive before reading the list.
-        self.page.wait_for_timeout(DOWNLOAD_SETTLE_MS)
+        """The page started no download, so no file was saved.
+
+        Call it after the failure message has appeared: the stubbed response has then been handled
+        and the watch has seen the whole download attempt.
+        """
         assert_that(
             [download.suggested_filename for download in self.started],
             empty(),
