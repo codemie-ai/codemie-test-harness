@@ -22,6 +22,11 @@ All ``ask_assistant`` calls below pass ``add_request_uuid=False``: the default
 behaviour appends a fresh ``REQUEST_UUID`` to every prompt, which would make
 each "identical, unchanged" repeated prefix actually differ by that nonce and
 defeat provider cache reuse by test design rather than exercising it.
+
+Each test instead gets a run-unique system prompt (``_unique_system_prompt``).
+An exact repeat of an earlier run's request is answered from the platform's
+response cache without reaching the provider, with every token count at 0, so
+the prefix must be unique per run and stable within the test.
 """
 
 import uuid
@@ -51,15 +56,9 @@ _SHORT_TURN_MESSAGE = (
 
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 
-# Product defect, not a test defect: GeneratedMessage.cache_creation_input_tokens and
-# cache_read_input_tokens (backend rest_api/models/conversation.py) are declared but never
-# assigned, so the API always returns them as None. strict=True turns the fix into a
-# loud XPASS failure, which is the signal to remove this mark.
-_PRODUCT_DEFECT_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="product defect: cache token counts never populated on the chat history response",
-)
+
+def _unique_system_prompt() -> str:
+    return f"You are a helpful assistant. Run {uuid.uuid4()}."
 
 
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
@@ -67,7 +66,6 @@ _PRODUCT_DEFECT_XFAIL = pytest.mark.xfail(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@_PRODUCT_DEFECT_XFAIL
 def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
     assistant_factory, assistant_utils, conversation_utils
 ):
@@ -77,7 +75,7 @@ def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_001
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt="You are a helpful assistant."
+        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
     )
     conversation_id = str(uuid.uuid4())
     prompt = (
@@ -120,7 +118,6 @@ def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@_PRODUCT_DEFECT_XFAIL
 def test_cumulative_short_turns_exceeding_minimum_get_cached(
     assistant_factory, assistant_utils, conversation_utils
 ):
@@ -130,7 +127,7 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_002
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt="You are a helpful assistant."
+        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
     )
     conversation_id = str(uuid.uuid4())
 
@@ -175,7 +172,6 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-@_PRODUCT_DEFECT_XFAIL
 def test_cache_control_applied_identically_for_stream_and_non_stream(
     assistant_factory, assistant_utils, conversation_utils, stream
 ):
@@ -184,7 +180,7 @@ def test_cache_control_applied_identically_for_stream_and_non_stream(
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_003
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt="You are a helpful assistant."
+        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
     )
     conversation_id = str(uuid.uuid4())
     prompt = (
