@@ -61,19 +61,14 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 logger = setup_logger(__name__)
 
 
-def _delete_project_with_members(project_utils, project_name):
-    try:
-        project_utils.delete_project_with_all_members(project_name)
-    except Exception as e:
-        logger.warning(f"Failed to delete project {project_name}: {e}")
-
-
 @pytest.fixture
 def extra_project(request, admin_utils, project_utils):
     """A project the member is not part of yet (for the Add project dialog)."""
     name = get_random_name()
     admin_utils.create_project(name)
-    request.addfinalizer(lambda: _delete_project_with_members(project_utils, name))
+    request.addfinalizer(
+        lambda: project_utils.delete_project_with_all_members_quietly(name)
+    )
     return name
 
 
@@ -259,7 +254,9 @@ def cli_ui_world(keycloak_utils, user_utils, admin_utils, project_utils, client)
         }
         # Registered after the users, so it runs first: projects, then users.
         for name in names:
-            cleanup.callback(_delete_project_with_members, project_utils, name)
+            cleanup.callback(
+                project_utils.delete_project_with_all_members_quietly, name
+            )
         for name in names:
             admin_utils.create_project(name)
         assert_roles_are_real(accounts["cli_unrelated_user"].client, names[0])

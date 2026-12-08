@@ -131,7 +131,15 @@ def new_service_account(
     its backend record; `admin_users` (the UserUtils of a platform admin) then confirms the
     stored type, so a test never runs against an account of another kind. The account is
     deleted even when the sign-in or the check fails.
+
+    On an auth-server stand `delete_user` removes the identity only, so the backend record the
+    first sign-in created is deleted by id through the admin client first, as the
+    orphaned-creator budget fixture does. The id is known only once the sign-in succeeded; a
+    partly provisioned account gets the identity cleanup alone. Local auth needs no extra step:
+    its `delete_user` removes the backend record. Both steps run even when the first fails;
+    `strict` raises the first failure afterwards, otherwise each is logged.
     """
+    user_id = None
     try:
         # Inside the try: a failure after the account is created must still reach delete_user.
         password = user_lifecycle.create_platform_user_of_type(
@@ -146,9 +154,18 @@ def new_service_account(
         )
         yield LoggedInUser(email, password, user_id, user_client)
     finally:
-        try:
-            user_lifecycle.delete_user(email)
-        except Exception as e:
-            if strict:
-                raise
-            logger.warning(f"Failed to delete service account {email}: {e}")
+        first_error = None
+        steps = []
+        if user_id is not None and not isinstance(user_lifecycle, LocalUserUtils):
+            steps.append(
+                lambda: LocalUserUtils(admin_users.client).delete_user_by_id(user_id)
+            )
+        steps.append(lambda: user_lifecycle.delete_user(email))
+        for step in steps:
+            try:
+                step()
+            except Exception as e:
+                first_error = first_error or e
+                logger.warning(f"Failed to delete service account {email}: {e}")
+        if strict and first_error:
+            raise first_error

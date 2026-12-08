@@ -22,7 +22,7 @@ viewers get none of the filter and the badge.
 """
 
 import re
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlparse
 
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -40,6 +40,11 @@ from codemie_test_harness.tests.ui.test_data.project_members_service_accounts_te
 def _query_has(key: str, value: str) -> str:
     """Lookahead that holds when the URL query carries exactly key=value."""
     return rf"(?=(?:[^#]*&)?{re.escape(key)}={re.escape(value)}(?:&|#|$))"
+
+
+def _query_has_value(key: str) -> str:
+    """Lookahead that holds when the URL query has a non-empty value for the key."""
+    return rf"(?=(?:[^#]*&)?{re.escape(key)}=[^&#])"
 
 
 def _query_has_no_value(key: str) -> str:
@@ -145,15 +150,25 @@ class ProjectMembersAccountsSection(BasePage):
         return self
 
     @step
-    def should_use_default_time_period(self, time_period: str):
-        """Verify the Analytics link asks for a time period and carries no start or end date value."""
+    def should_use_start_of_current_month(self):
+        """Verify the Analytics link starts at the first day of the current month in the browser's
+        timezone and carries neither an end date nor a time period."""
         expect(self.page).to_have_url(
             re.compile(
                 r"/analytics\?"
-                + _query_has("time_period", time_period)
-                + _query_has_no_value("start_date")
+                + _query_has_value("start_date")
                 + _query_has_no_value("end_date")
+                + _query_has_no_value("time_period")
             ),
             timeout=30000,
+        )
+        start_date = parse_qs(urlparse(self.page.url).query)["start_date"][0]
+        # The frontend builds the date in the browser's timezone, so the expectation is built there too.
+        month_start = self.page.evaluate(
+            "() => { const now = new Date();"
+            " return new Date(now.getFullYear(), now.getMonth(), 1).toISOString(); }"
+        )
+        assert start_date == month_start, (
+            f"start_date {start_date!r} is not the start of the current month {month_start!r}"
         )
         return self

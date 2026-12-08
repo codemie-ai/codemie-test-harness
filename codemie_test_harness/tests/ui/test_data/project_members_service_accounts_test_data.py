@@ -23,6 +23,3 @@ SERVICE_ACCOUNT_BADGE = "Service account"
 
 # Row action that opens the Analytics page for the member.
 VIEW_ANALYTICS_ITEM = "View analytics"
-
-# Time range the link falls back to when the project has no budget period.
-DEFAULT_TIME_PERIOD = "last_30_days"

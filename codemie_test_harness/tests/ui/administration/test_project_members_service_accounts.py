@@ -34,7 +34,6 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_members_acc
     ProjectMembersAccountsSection,
 )
 from codemie_test_harness.tests.ui.test_data.project_members_service_accounts_test_data import (
-    DEFAULT_TIME_PERIOD,
     REGULAR_USER_OPTION,
     SERVICE_ACCOUNT_OPTION,
 )
@@ -96,12 +95,12 @@ def test_view_analytics_of_service_account_opens_analytics_for_project(
 @pytest.mark.enterprise
 @pytest.mark.parametrize("acting_credentials", ["project_admin_member"], indirect=True)
 @pytest.mark.ui
-def test_service_account_without_budget_or_usage_links_to_default_time_period(
+def test_service_account_without_budget_or_usage_links_to_start_of_current_month(
     page, ownership_project, project_service_account
 ):
     """In a project without a budget, a service account without usage still renders with its
-    badge, "View analytics" is enabled, and the link asks for the default time period instead
-    of a budget period (no start or end date value)."""
+    badge, "View analytics" is enabled, and the link starts at the beginning of the current month
+    instead of a budget period (no end date, no time period)."""
     # @case enable-project-managers-manage-budgets_TC_007
     details_page = ProjectDetailsPage(page)
     members = ProjectMembersAccountsSection(page)
@@ -111,7 +110,10 @@ def test_service_account_without_budget_or_usage_links_to_default_time_period(
     members.should_show_service_account_badge(project_service_account.email)
     members.open_view_analytics(project_service_account.email)
 
-    members.should_use_default_time_period(DEFAULT_TIME_PERIOD)
+    members.should_use_start_of_current_month()
+    members.should_be_on_analytics_for_member(
+        ownership_project.name, project_service_account.user_id
+    )
 
 
 @pytest.mark.project

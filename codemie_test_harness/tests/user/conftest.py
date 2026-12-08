@@ -142,13 +142,6 @@ class ServiceAccountScene:
     foreign_service_account: LoggedInUser
 
 
-def _delete_project_with_members(project_utils, project_name):
-    try:
-        project_utils.delete_project_with_all_members(project_name)
-    except Exception as e:
-        logger.warning(f"Failed to delete project {project_name}: {e}")
-
-
 @pytest.fixture(scope="module")
 def service_account_scene(keycloak_utils, user_utils, admin_utils, project_utils):
     """Users and projects the tests of one module share; the listings do not change them.
@@ -174,7 +167,9 @@ def service_account_scene(keycloak_utils, user_utils, admin_utils, project_utils
         )
         # Registered after the users, so it runs first: projects, then users.
         for name in names:
-            cleanup.callback(_delete_project_with_members, project_utils, name)
+            cleanup.callback(
+                project_utils.delete_project_with_all_members_quietly, name
+            )
         for name in names:
             admin_utils.create_project(name)
         project, foreign_project = names
