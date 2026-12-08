@@ -2897,6 +2897,7 @@ def _tool_workflow_factory(create_workflow):
         integration=None,
         datasource_ids=None,
         project_name=None,
+        pass_user_input=None,
     ):
         state_model = StateModel(id=tool_and_state_name, tool_id=tool_and_state_name)
 
@@ -2906,6 +2907,7 @@ def _tool_workflow_factory(create_workflow):
             integration_alias=integration.alias if integration else None,
             tool_args=tool_args,
             datasource_ids=datasource_ids,
+            pass_user_input=pass_user_input,
         )
 
         return create_workflow(
@@ -3015,6 +3017,18 @@ def ado_work_items_datasource(datasource_utils, ado_integration, ado_seed):
     yield datasource
     if datasource:
         datasource_utils.delete_datasource(datasource)
+
+
+@pytest.fixture(scope="function")
+def git_faq_datasource(datasource_utils, gitlab_integration):
+    """Indexed Git FAQ datasource on the GitLab test project, deleted in teardown."""
+    datasource = datasource_utils.create_git_faq_datasource(
+        link=CredentialsManager.get_parameter("GITLAB_PROJECT"),
+        branch="main",
+        setting_id=gitlab_integration.id,
+    )
+    yield datasource
+    datasource_utils.safe_delete_datasource(datasource)
 
 
 @pytest.fixture(scope="session")
