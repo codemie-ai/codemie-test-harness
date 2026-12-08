@@ -52,7 +52,8 @@ class DownloadWatch:
 
     def __init__(self, page):
         self.started: list = []
-        page.on("download", self.started.append)
+        # A plain function: Playwright cannot wrap the builtin ``list.append``.
+        page.on("download", lambda download: self.started.append(download))
 
     @step
     def should_have_saved_nothing(self):
