@@ -21,7 +21,13 @@ from codemie_test_harness.tests.enums.tools import (
 )
 
 import pytest
+from hamcrest import all_of, assert_that, contains_string
 
+from codemie_test_harness.tests.test_data.mcp_tool_arguments_test_data import (
+    ARGUMENTS_ECHO_MCP_SERVER,
+    MCP_TOOL_ARGUMENTS_CASES,
+    MCP_TOOL_ARGUMENTS_CASE_IDS,
+)
 from codemie_test_harness.tests.test_data.mcp_server_test_data import (
     time_mcp_server_test_data,
     time_expected_response,
@@ -117,3 +123,44 @@ def test_assistant_with_mcp_server(
 
     # Verify response matches expected
     similarity_check.check_similarity(response, expected_response)
+
+
+@pytest.mark.assistant
+@pytest.mark.mcp
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "build_case",
+    MCP_TOOL_ARGUMENTS_CASES,
+    ids=MCP_TOOL_ARGUMENTS_CASE_IDS,
+)
+def test_mcp_tool_arguments_reach_the_server(assistant_utils, assistant, build_case):
+    """
+    Arguments the model sends to an MCP tool reach the server, whatever the tool's
+    published input schema looks like.
+
+    # @case assistant-strips-mcp-tool-arguments_TC_001
+
+    Flow:
+    - Attach a fixture MCP server whose tools publish an empty schema, a property with
+      only a description, and a typed declared property, and echo the arguments received
+    - Ask the assistant to call one tool with a unique value (or values) as arguments
+    - Verify the tool was triggered
+    - Verify the reply contains the unique value(s) the server echoed from its received
+      arguments, so none of them was stripped
+    """
+    arguments_case = build_case()
+    assistant = assistant(mcp_server=ARGUMENTS_ECHO_MCP_SERVER)
+
+    response, triggered_tools = assistant_utils.ask_assistant(
+        assistant,
+        arguments_case.prompt,
+        minimal_response=False,
+    )
+
+    assert_tool_triggered(arguments_case.tool, triggered_tools)
+    assert_that(
+        response,
+        all_of(*[contains_string(value) for value in arguments_case.expected_in_reply]),
+        "The reply lacks a value the fixture MCP server should have echoed from its "
+        "received arguments (the argument was stripped before reaching the server)",
+    )
