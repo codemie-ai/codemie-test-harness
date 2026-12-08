@@ -48,7 +48,10 @@ from codemie_test_harness.tests.utils.base_utils import (
     assert_tool_triggered,
     call_until,
 )
-from codemie_test_harness.tests.utils.env_resolver import get_environment
+from codemie_test_harness.tests.utils.env_resolver import (
+    EnvironmentResolver,
+    get_environment,
+)
 
 _AWS_CLAUDE_MODEL = ModelTypes.CLAUDE_4_5_SONNET
 
@@ -243,6 +246,12 @@ def test_cache_control_applied_identically_for_stream_and_non_stream(
 
 
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
+# The Code Executor tool needs the sandbox runtime, which sandbox environments do not have.
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Skipping this tests on sandbox environments",
+)
+@pytest.mark.code_executor
 @pytest.mark.llm
 @pytest.mark.assistant
 @pytest.mark.conversations
