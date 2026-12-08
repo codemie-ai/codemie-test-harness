@@ -36,8 +36,10 @@ from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
 from hamcrest import (
     assert_that,
     greater_than,
+    greater_than_or_equal_to,
     has_length,
     has_properties,
+    less_than,
     only_contains,
 )
 
@@ -69,8 +71,16 @@ _SHORT_TURN_MESSAGE = (
     + "Note: context padding. " * 40
 )
 
-# About 220 tokens each: six turns build a history near 1,350 tokens, over the 1,024 minimum.
+# The provider's minimum cacheable prefix for Claude Sonnet on Bedrock.
+_PROVIDER_MIN_CACHE_TOKENS = 1024
+
+# About 220 tokens each, so the history grows by about 220 tokens a turn: turns 1-4 stay
+# under the minimum (about 250 to 910 tokens) and turn 5 is the first over it.
 _SHORT_TURNS_BEFORE_MINIMUM = 6
+_SHORT_TURNS_BELOW_MINIMUM = 4
+
+# Warm-up requests sent to make sure a cache entry is readable before a disabled request.
+_MAX_WARM_UP_REQUESTS = 4
 
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 
@@ -149,11 +159,13 @@ def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
     )
 
     follow_up = _follow_up_until_cache_read(ask, conversation_utils, conversation_id)
+    # A read at least as large as the first turn's write covers the whole stable prefix
+    # that turn cached, not only some later, shorter checkpoint.
     assert_that(
         follow_up.cacheReadInputTokens,
-        greater_than(0),
-        "resending the same, unchanged stable prefix must reuse the checkpoint "
-        "created by the first request (cacheReadInputTokens)",
+        greater_than_or_equal_to(first_assistant_turn.cacheCreationInputTokens),
+        "resending the same, unchanged stable prefix must read the whole prefix the "
+        "first request cached (cacheReadInputTokens)",
     )
 
 
@@ -189,6 +201,29 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
         only_contains(has_length(greater_than(0))),
         "a turn under the provider's per-message minimum must not be "
         "rejected or skipped for caching eligibility purely for being short",
+    )
+
+    assistant_turns = conversation_utils.get_conversation_by_id(
+        conversation_id
+    ).history[1::2]
+    assert_that(
+        assistant_turns[:_SHORT_TURNS_BELOW_MINIMUM],
+        only_contains(
+            has_properties(
+                inputTokens=less_than(_PROVIDER_MIN_CACHE_TOKENS),
+                cacheCreationInputTokens=0,
+                cacheReadInputTokens=0,
+            )
+        ),
+        "a prefix under the provider minimum must report no cache write or read",
+    )
+    assert_that(
+        assistant_turns[_SHORT_TURNS_BELOW_MINIMUM],
+        has_properties(
+            inputTokens=greater_than_or_equal_to(_PROVIDER_MIN_CACHE_TOKENS),
+            cacheCreationInputTokens=greater_than(0),
+        ),
+        "the first short turn that takes the prefix over the minimum must be cached",
     )
 
     # More short turns, reusing the accumulated history built up above.
@@ -311,31 +346,32 @@ def test_tool_loop_turns_create_and_reuse_the_cache(
     )
 
 
-@pytest.mark.parametrize(
-    "disable_cache, expected_turn",
-    [
-        pytest.param(
-            True,
-            has_properties(cacheCreationInputTokens=0, cacheReadInputTokens=0),
-            id="cache_disabled",
-        ),
-        pytest.param(
-            False,
-            has_properties(cacheCreationInputTokens=greater_than(0)),
-            id="cache_enabled",
-        ),
-    ],
-)
+def _chat_turn(assistant_utils, conversation_utils, assistant, disable_cache: bool):
+    """One chat request in a new conversation, with a unique question; returns its assistant turn.
+
+    The assistant's system prompt is the shared prefix; the unique question keeps the
+    platform's response cache from answering the request.
+    """
+    conversation_id = str(uuid.uuid4())
+    assistant_utils.ask_assistant_with_disable_cache(
+        assistant,
+        f"Reply with one word: OK. Request {uuid.uuid4()}.",
+        conversation_id=conversation_id,
+        disable_cache=disable_cache,
+    )
+    return conversation_utils.get_conversation_by_id(conversation_id).history[1]
+
+
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.llm
 @pytest.mark.assistant
 @pytest.mark.conversations
 @pytest.mark.api
-def test_chat_request_disable_cache_flag_controls_prompt_caching(
-    assistant_factory, assistant_utils, conversation_utils, disable_cache, expected_turn
+def test_chat_request_with_disable_cache_true_neither_reads_nor_writes_the_cache(
+    assistant_factory, assistant_utils, conversation_utils
 ):
-    """A chat request's ``disable_cache`` flag turns provider prompt caching off for
-    that request only (AC-6, chat).
+    """With ``disable_cache=true`` a chat request does not read a warm cache entry of
+    its prefix and does not write one (AC-6, chat).
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_010
     """
@@ -343,22 +379,59 @@ def test_chat_request_disable_cache_flag_controls_prompt_caching(
         _AWS_CLAUDE_MODEL,
         system_prompt=f"{_unique_system_prompt()}\n\n{_STABLE_CONTEXT_BLOCK}",
     )
-    conversation_id = str(uuid.uuid4())
 
-    assistant_utils.ask_assistant_with_disable_cache(
-        created_assistant,
-        "Reply with one word: OK.",
-        conversation_id=conversation_id,
-        disable_cache=disable_cache,
+    warm_up = call_until(
+        lambda: _chat_turn(
+            assistant_utils, conversation_utils, created_assistant, disable_cache=False
+        ),
+        lambda turn: bool(turn.cacheReadInputTokens),
+        _MAX_WARM_UP_REQUESTS,
+    )
+    assert_that(
+        warm_up.cacheReadInputTokens,
+        greater_than(0),
+        "control: with caching on, a request must read the prefix from the cache",
     )
 
-    assistant_turn = conversation_utils.get_conversation_by_id(conversation_id).history[
-        1
-    ]
+    disabled_turn = _chat_turn(
+        assistant_utils, conversation_utils, created_assistant, disable_cache=True
+    )
     # inputTokens > 0 shows the request reached the provider rather than a response cache.
-    assert_that(assistant_turn.inputTokens, greater_than(0))
     assert_that(
-        assistant_turn,
-        expected_turn,
-        f"a prefix over the provider minimum sent with disable_cache={disable_cache}",
+        disabled_turn,
+        has_properties(
+            inputTokens=greater_than(0),
+            cacheCreationInputTokens=0,
+            cacheReadInputTokens=0,
+        ),
+        "disable_cache=true must neither read the warm cache entry nor write one",
+    )
+
+
+@pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
+@pytest.mark.llm
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+def test_chat_request_with_disable_cache_false_writes_the_cache(
+    assistant_factory, assistant_utils, conversation_utils
+):
+    """With ``disable_cache=false`` a chat request caches a prefix over the minimum (AC-6, chat).
+
+    # @case claude-prompt-cache-callback-removes-checkpoints_TC_010
+    """
+    created_assistant = assistant_factory.create(
+        _AWS_CLAUDE_MODEL,
+        system_prompt=f"{_unique_system_prompt()}\n\n{_STABLE_CONTEXT_BLOCK}",
+    )
+
+    enabled_turn = _chat_turn(
+        assistant_utils, conversation_utils, created_assistant, disable_cache=False
+    )
+    assert_that(
+        enabled_turn,
+        has_properties(
+            inputTokens=greater_than(0), cacheCreationInputTokens=greater_than(0)
+        ),
+        "disable_cache=false keeps caching on: a prefix over the minimum is cached",
     )
