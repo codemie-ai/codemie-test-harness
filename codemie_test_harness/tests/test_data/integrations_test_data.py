@@ -38,7 +38,7 @@ from codemie_test_harness.tests.test_data.ado_work_item_tools_test_data import (
 )
 from codemie_test_harness.tests.test_data.cloud_tools_test_data import cloud_test_data
 from codemie_test_harness.tests.test_data.data_management_tools_test_data import (
-    ELASTIC_TOOL_TASK,
+    ELASTIC_QUERY_TASK,
 )
 from codemie_test_harness.tests.test_data.keycloak_tool_test_data import (
     KEYCLOAK_TOOL_PROMPT,
@@ -724,7 +724,7 @@ empty_credentials_integrations = [
         CredentialTypes.ELASTIC,
         Toolkit.DATA_MANAGEMENT,
         DataManagementTool.ELASTIC,
-        ELASTIC_TOOL_TASK,
+        ELASTIC_QUERY_TASK,
         """
             It seems that the Elasticsearch configuration is not set, so I'm unable to send the query at the moment.
             Please ensure that the URL and API key for the Elasticsearch setup are correctly configured so that

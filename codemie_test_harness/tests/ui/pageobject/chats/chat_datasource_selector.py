@@ -388,11 +388,17 @@ class ChatDatasourceSelector:
     def should_show_selection(self, place: str, *names: str):
         """The place shows exactly these datasources as selected: names in the Configuration
         field and a Clear link, or the count on the toolbar button."""
+        # After a reload or a new chat the Configuration panel renders the selector only once
+        # its assistants and datasources have loaded, which can exceed the default timeout
         if place == TOOLBAR:
-            expect(self.toolbar_count_badge).to_have_text(str(len(names)))
+            expect(self.toolbar_count_badge).to_have_text(
+                str(len(names)), timeout=CONTROL_RENDER_TIMEOUT_MS
+            )
         else:
             for name in names:
-                expect(self.configuration_dropdown).to_contain_text(name)
+                expect(self.configuration_dropdown).to_contain_text(
+                    name, timeout=CONTROL_RENDER_TIMEOUT_MS
+                )
             expect(self.configuration_clear_link).to_be_visible()
         return self
 
@@ -401,10 +407,10 @@ class ChatDatasourceSelector:
         """The place shows the Default indication: the Default badge in Configuration, no
         count badge on the toolbar button."""
         if place == TOOLBAR:
-            expect(self.toolbar_button).to_be_visible()
+            expect(self.toolbar_button).to_be_visible(timeout=CONTROL_RENDER_TIMEOUT_MS)
             expect(self.toolbar_count_badge).to_have_count(0)
         else:
-            expect(self.default_badge).to_be_visible()
+            expect(self.default_badge).to_be_visible(timeout=CONTROL_RENDER_TIMEOUT_MS)
             expect(self.configuration_clear_link).to_have_count(0)
         return self
 

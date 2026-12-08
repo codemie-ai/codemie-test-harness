@@ -23,14 +23,27 @@ from codemie_test_harness.tests.utils.influxdb_seed import (
 )
 from codemie_test_harness.tests.utils.jira_seed import Seeded
 
-ELASTIC_TOOL_TASK = """
-    send the query to Elastic:
-    {'index': 'codemie-*', 'query': {'size': 0, 'aggs': {'indices': {'terms': {'field': '_index', 'size': 5, 'order': {'_count': 'asc'}}}}}}
+# The query is JSON, not a Python dict literal: with single quotes the model sometimes forwards
+# it verbatim and Elastic rejects it before it returns a _shards node
+ELASTIC_QUERY_TASK = """
+    send the query to Elastic on index "codemie-*" (the query is JSON; pass it as is, with double quotes):
+    {"size": 0, "aggs": {"indices": {"terms": {"field": "_index", "size": 5, "order": {"_count": "asc"}}}}}
     return the number of failed from _shards node.
 """
 
+# A fixed answer form, so a correct bare "0" still matches RESPONSE_FOR_ELASTIC; it is asked only
+# when Elastic answered, so a failed call is not reported as a success
+ELASTIC_TOOL_TASK = (
+    ELASTIC_QUERY_TASK
+    + """
+    Only if Elastic returned a response with a _shards node, reply with exactly one sentence:
+    "The query was executed successfully, failed shards: <that number>."
+    Otherwise, say what went wrong.
+"""
+)
+
 RESPONSE_FOR_ELASTIC = """
-    The query was executed successfully: ('0', ['elastic']).
+    The query was executed successfully, failed shards: 0.
 """
 
 
