@@ -102,6 +102,16 @@ def category_ids(app: HostedApplication) -> list[str]:
     return [category.id for category in app.categories]
 
 
+@dataclass(frozen=True)
+class DownloadedOriginal:
+    """What the platform sent for the original of a version: the file and how it was announced."""
+
+    filename: Optional[str]
+    content_type: str
+    disposition: str
+    content: bytes
+
+
 class HostedApplicationUtils(BaseUtils):
     """Hosted-application calls of one user, and the applications that user created."""
 
@@ -220,6 +230,24 @@ class HostedApplicationUtils(BaseUtils):
             f"the version of '{artifact.filename}' is accepted",
         )
         return version
+
+    def download_original(
+        self, app_id: str, version_id: Optional[str] = None
+    ) -> DownloadedOriginal:
+        """Download the original of a version, or of the live version, and read all of it.
+
+        The SDK exposes the file name and type of the stream but not the disposition type, so
+        that header is read from the response the stream wraps.
+        """
+        with self.service.download_original(app_id, version_id) as download:
+            disposition = download._response.headers.get("Content-Disposition", "")
+            content = b"".join(download.iter_content())
+            return DownloadedOriginal(
+                filename=download.filename,
+                content_type=download.content_type,
+                disposition=disposition,
+                content=content,
+            )
 
     def activate(self, app_id: str, version_id: str) -> HostedApplication:
         return self.service.activate(app_id, version_id, self.get_app(app_id).etag)
