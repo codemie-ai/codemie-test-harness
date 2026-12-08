@@ -97,6 +97,43 @@ def new_user(
             logger.warning(f"Failed to delete user {email}: {e}")
 
 
+def delete_user_records(
+    user_lifecycle: UserLifecycleUtils,
+    email: str,
+    admin_users,
+    user_id: Optional[str],
+    *,
+    strict: bool = False,
+    identity: bool = True,
+    kind: str = "user",
+) -> None:
+    """Delete the backend record of a signed-in user by id, then (when `identity`) the user itself.
+
+    On an auth-server stand `delete_user` removes the identity only, so the record the first
+    sign-in created is deleted by id through the admin client (`admin_users`, the UserUtils
+    of a platform admin) first. Local auth needs no extra step: its `delete_user` removes the
+    backend record. No `user_id` (the sign-in never succeeded) leaves the identity cleanup
+    alone. Both steps run even when the first fails; `strict` raises the first failure
+    afterwards, otherwise each is logged.
+    """
+    first_error = None
+    steps = []
+    if user_id is not None and not isinstance(user_lifecycle, LocalUserUtils):
+        steps.append(
+            lambda: LocalUserUtils(admin_users.client).delete_user_by_id(user_id)
+        )
+    if identity:
+        steps.append(lambda: user_lifecycle.delete_user(email))
+    for step in steps:
+        try:
+            step()
+        except Exception as e:
+            first_error = first_error or e
+            logger.warning(f"Failed to delete {kind} {email}: {e}")
+    if strict and first_error:
+        raise first_error
+
+
 @contextmanager
 def new_logged_in_user(
     user_lifecycle: UserLifecycleUtils,
@@ -105,15 +142,34 @@ def new_logged_in_user(
     admin: bool,
     project_name: Optional[str] = None,
     strict: bool = False,
+    admin_users=None,
 ) -> Iterator[LoggedInUser]:
-    """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails."""
+    """new_user, logged in: yield a LoggedInUser. The user is deleted even when the login fails.
+
+    The sign-in creates a backend record that `delete_user` does not remove on an auth-server
+    stand. Pass `admin_users` (the UserUtils of a platform admin) to delete that record by id
+    too; it goes before the identity, and only when the sign-in produced a user id. Without
+    it the cleanup is the identity delete alone.
+    """
     with new_user(
         user_lifecycle, email, admin=admin, project_name=project_name, strict=strict
     ) as password:
-        user_client = get_client(username=email, password=password)
-        yield LoggedInUser(
-            email, password, user_client.users.about_me().user_id, user_client
-        )
+        user_id = None
+        try:
+            user_client = get_client(username=email, password=password)
+            user_id = user_client.users.about_me().user_id
+            yield LoggedInUser(email, password, user_id, user_client)
+        finally:
+            # Inside new_user's block, so new_user's own identity delete still runs after it.
+            if admin_users is not None:
+                delete_user_records(
+                    user_lifecycle,
+                    email,
+                    admin_users,
+                    user_id,
+                    strict=strict,
+                    identity=False,
+                )
 
 
 @contextmanager
@@ -154,18 +210,11 @@ def new_service_account(
         )
         yield LoggedInUser(email, password, user_id, user_client)
     finally:
-        first_error = None
-        steps = []
-        if user_id is not None and not isinstance(user_lifecycle, LocalUserUtils):
-            steps.append(
-                lambda: LocalUserUtils(admin_users.client).delete_user_by_id(user_id)
-            )
-        steps.append(lambda: user_lifecycle.delete_user(email))
-        for step in steps:
-            try:
-                step()
-            except Exception as e:
-                first_error = first_error or e
-                logger.warning(f"Failed to delete service account {email}: {e}")
-        if strict and first_error:
-            raise first_error
+        delete_user_records(
+            user_lifecycle,
+            email,
+            admin_users,
+            user_id,
+            strict=strict,
+            kind="service account",
+        )

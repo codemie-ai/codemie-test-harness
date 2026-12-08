@@ -155,7 +155,12 @@ def service_account_scene(keycloak_utils, user_utils, admin_utils, project_utils
     with ExitStack() as cleanup:
         project_admin, plain_member, regular_member = (
             cleanup.enter_context(
-                new_logged_in_user(keycloak_utils, user_email(label), admin=False)
+                new_logged_in_user(
+                    keycloak_utils,
+                    user_email(label),
+                    admin=False,
+                    admin_users=user_utils,
+                )
             )
             for label in ("svcpa", "svcpm", "svcrm")
         )

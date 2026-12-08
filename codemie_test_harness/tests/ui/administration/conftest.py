@@ -125,13 +125,15 @@ def project_service_account(
 
 
 @pytest.fixture
-def project_regular_member(keycloak_utils, project_utils, ownership_project):
+def project_regular_member(
+    keycloak_utils, user_utils, project_utils, ownership_project
+):
     """A fresh regular user that is a plain member of `ownership_project`.
 
     Unassigned and deleted before the project is torn down.
     """
     with new_logged_in_user(
-        keycloak_utils, user_email("regular"), admin=False
+        keycloak_utils, user_email("regular"), admin=False, admin_users=user_utils
     ) as member:
         project_utils.assign_user_to_project(
             ownership_project.name, member.user_id, is_project_admin=False
