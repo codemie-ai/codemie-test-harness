@@ -227,14 +227,22 @@ def test_parallel_requests_place_skill_files_exactly_once(
     create_skill_assistant,
     new_conversation,
 ):
-    """Two requests at the same moment in one new conversation leave each bundle file once."""
+    """Two requests at the same moment in one new conversation leave each bundle file once.
+
+    A conversation runs one answer at a time, so the later request may be refused with 409
+    ``turn_running``; at least one is answered, and no other failure is accepted.
+    """
     bundle = two_file_bundle()
     skill = create_skill_with_bundle(bundle)
     assistant = create_skill_assistant(skills=[skill])
     conversation_id = new_conversation(assistant)
 
-    # A failed request raises while the results are collected, so reaching the listing means both succeeded.
-    send_messages_in_parallel(assistant_utils, assistant, conversation_id, 2)
+    results = send_messages_in_parallel(assistant_utils, assistant, conversation_id, 2)
+    assert_that(
+        [result for result in results if isinstance(result, str)],
+        is_not(empty()),
+        "at least one of the two requests must be answered",
+    )
 
     workspace = client.workspaces.get_by_conversation(conversation_id)
     assert_that(
