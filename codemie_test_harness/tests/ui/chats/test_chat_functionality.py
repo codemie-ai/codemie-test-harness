@@ -524,6 +524,24 @@ def test_assistant_message_export_menu(page, navigate_to_new_chat_page):
 # ==================== STOP GENERATION BUTTON TESTS ====================
 
 
+# @case s1-agent-in-the-chat_TC_004
+@pytest.mark.chat
+@pytest.mark.conversations
+@pytest.mark.ui
+def test_send_disabled_in_second_tab_while_reply_runs(page, slow_response_conversation):
+    """While the reply runs in one tab, a second tab on the same conversation
+    shows Send disabled: a send there would meet a running turn."""
+    chat_page = ChatPage(page)
+    chat_page.navigate_to(slow_response_conversation)
+    chat_page.should_have_chat_input_visible()
+
+    chat_page.send_message(get_long_running_prompt_message().content)
+    chat_page.wait_for_generation_to_start()
+
+    second_tab = chat_page.open_chat_in_new_tab(slow_response_conversation)
+    second_tab.should_have_send_button_disabled()
+
+
 @pytest.mark.chat
 @pytest.mark.ui
 @pytest.mark.sanity

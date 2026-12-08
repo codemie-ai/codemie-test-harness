@@ -134,3 +134,31 @@ def feedback_conversation():
                 item.conversation_id,
                 exc_info=True,
             )
+
+
+@pytest.fixture
+def feed_conversation(conversation_utils):
+    """Factory: create a conversation on an assistant; every one is deleted after the test.
+
+    Stop is sent before the delete, so a reply still running when the test ends does not
+    keep generating.
+    """
+    created: list[str] = []
+
+    def _create(assistant_id: str) -> str:
+        conversation = conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        )
+        created.append(conversation.get("id"))
+        return created[-1]
+
+    yield _create
+
+    for conversation_id in created:
+        try:
+            conversation_utils.stop(conversation_id)
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            logger.warning(
+                "Cleanup leaked conversation %s", conversation_id, exc_info=True
+            )

@@ -15,6 +15,7 @@
 """Test data for tool-call confirmation tests."""
 
 import pytest
+from codemie_sdk.models.assistant import ToolCallAction
 
 from codemie_test_harness.tests.enums.tools import ResearchToolName
 
@@ -61,3 +62,14 @@ def get_approval_tool_prompt(tool: ResearchToolName) -> str:
         f"You must call the tool right now. {_TOOL_PROMPTS[tool]} "
         "and tell me about it. Do not answer without calling the tool first."
     )
+
+
+# A decision on the conversation feed: (action, the opposite action, the item's state after
+# the action). States from the conversation_decisions model: pending -> approved | denied.
+feed_decision_actions = [
+    pytest.param(ToolCallAction.ALLOW, ToolCallAction.DENY, "approved", id="allow"),
+    pytest.param(ToolCallAction.DENY, ToolCallAction.ALLOW, "denied", id="deny"),
+]
+
+# The message of a decision on an item that is no longer pending (decisions.py).
+DECISION_NOT_PENDING_MESSAGE = "The decision is no longer pending"

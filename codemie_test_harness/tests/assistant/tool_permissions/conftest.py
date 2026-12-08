@@ -220,6 +220,25 @@ def pending_tool_call(
         pass
 
 
+@pytest.fixture()
+def approval_feed_conversation(
+    ask_for_approval_assistant, conversation_utils
+) -> Generator[str, None, None]:
+    """A new conversation on ``ask_for_approval_assistant``, for the conversation feed
+    routes; nothing is sent yet. Yields its ID and deletes it after the test."""
+    conversation = conversation_utils.create_conversation(
+        initial_assistant_id=ask_for_approval_assistant.id, folder=""
+    )
+    conversation_id = conversation.get("id")
+
+    yield conversation_id
+
+    try:
+        conversation_utils.delete_conversation(conversation_id)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Orchestrator with sub-assistants whose last member owns the Jira tool
 # ---------------------------------------------------------------------------

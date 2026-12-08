@@ -681,3 +681,22 @@ integration_update_data = [
         id=CredentialTypes.LITE_LLM,
     ),
 ]
+
+
+# Git providers a git integration can declare explicitly (``provider`` of the git
+# credentials, one of gitlab and github).
+git_providers = [
+    pytest.param("gitlab", id="gitlab"),
+    pytest.param("github", id="github"),
+]
+
+
+def git_credentials_with_provider(provider: str) -> list[CredentialValues]:
+    """Placeholder git credentials that declare ``provider``; never used to reach a server."""
+    return [
+        CredentialValues(key="url", value="https://git.example.com"),
+        CredentialValues(key="auth_type", value="pat"),
+        CredentialValues(key="name", value=""),
+        CredentialValues(key="token", value="fake-token"),
+        CredentialValues(key="provider", value=provider),
+    ]

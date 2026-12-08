@@ -27,8 +27,21 @@ from hamcrest import (
     has_entry,
     has_key,
     contains_string,
+    is_not,
+    is_in,
+    empty,
 )
+from requests import HTTPError
 
+from codemie_test_harness.tests.test_data.conversation_feed_test_data import (
+    CONVERSATION_STOPPED_MESSAGE,
+    INVALID_FEED_CURSOR_MESSAGE,
+    SLOW_REPLY_SYSTEM_PROMPT,
+    feed_prompt,
+    rejected_cursor_sources,
+    resume_cursor_sources,
+    slow_reply_prompt,
+)
 from codemie_test_harness.tests.test_data.mcp_secret_masking_test_data import (
     build_cli_server,
     masked_env,
@@ -38,6 +51,7 @@ from codemie_test_harness.tests.utils.base_utils import (
     assert_error_details,
 )
 from codemie_test_harness.tests.utils.constants import FILES_PATH
+from codemie_test_harness.tests.utils.conversation_utils import read_ndjson
 
 
 @pytest.mark.sanity
@@ -724,4 +738,132 @@ def test_conversation_export_masks_assistant_mcp_secrets(
         servers[0]["config"]["env"],
         equal_to(masked_env(server)),
         "the export must mask every env value of the assistant's MCP server",
+    )
+
+
+# @case s1-agent-in-the-chat_TC_002
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+def test_stop_ends_running_reply_and_state_reflects_it(
+    assistant, conversation_utils, feed_conversation
+):
+    """POST /stop ends a running reply: the state leaves ``running`` and can no longer
+    be stopped, and a second stop with nothing running still succeeds."""
+    slow_assistant = assistant(system_prompt=SLOW_REPLY_SYSTEM_PROMPT)
+    conversation_id = feed_conversation(slow_assistant.id)
+
+    # Step 1: send to the slow assistant; once the state is running, stop it
+    conversation_utils.send_message_in_background(conversation_id, slow_reply_prompt())
+    running = conversation_utils.wait_for_reply(
+        conversation_id, lambda reply: reply == "running"
+    )
+    assert_that(
+        running.state.reply,
+        equal_to("running"),
+        "The slow reply must be running before it is stopped",
+    )
+    stopped = conversation_utils.stop(conversation_id)
+    assert_that(
+        stopped.message,
+        equal_to(CONVERSATION_STOPPED_MESSAGE),
+        "POST /stop must confirm the stop",
+    )
+
+    # Step 2: the state is no longer running and cannot be stopped
+    after = conversation_utils.wait_for_reply(
+        conversation_id, lambda reply: reply != "running"
+    )
+    assert_that(
+        after.state.reply,
+        is_in(["waiting", "idle"]),
+        "The state must leave running after the stop",
+    )
+    assert_that(
+        after.state.can_stop,
+        equal_to(False),
+        "A stopped conversation must not offer stop",
+    )
+
+    # Step 3: a second stop with nothing running is not an error
+    again = conversation_utils.stop(conversation_id)
+    assert_that(
+        again.message,
+        equal_to(CONVERSATION_STOPPED_MESSAGE),
+        "POST /stop with nothing running must still succeed",
+    )
+
+
+# @case s1-agent-in-the-chat_TC_003
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+@pytest.mark.parametrize("cursor_source", resume_cursor_sources)
+def test_events_stream_resumes_after_last_event_id(
+    cursor_source, assistant, conversation_utils, feed_conversation
+):
+    """GET /events opened with the last event id (header, query, or the header over a
+    bad query) resumes after that event: the conversation_state already received is
+    not sent again."""
+    conversation_id = feed_conversation(assistant().id)
+
+    # Step 1: send a message, read the events stream and record the page's event id
+    sent_lines = read_ndjson(
+        conversation_utils.send_message(conversation_id, feed_prompt())
+    )
+    assert_that(
+        sent_lines[-1].get("last"),
+        equal_to(True),
+        f"The reply must have finished before the stream is read; got {sent_lines[-1]}",
+    )
+    first_page = conversation_utils.read_events_page(conversation_id)
+    assert_that(
+        first_page[0].event,
+        equal_to("conversation_state"),
+        f"An events stream with no cursor must open with conversation_state; got {first_page}",
+    )
+    last_event_id = first_page[-1].id
+    assert_that(
+        last_event_id,
+        is_not(None),
+        f"The last event of the page must carry its event id; got {first_page}",
+    )
+
+    # Step 2: reopen after that id — nothing happened since, so only the keep-alive comes
+    resumed = conversation_utils.read_events_page(
+        conversation_id, **cursor_source(last_event_id)
+    )
+    assert_that(
+        [event for event in resumed if event.event is not None],
+        empty(),
+        f"A stream resumed after the last event id must not send those events again; got {resumed}",
+    )
+    assert_that(
+        [event.comment for event in resumed],
+        equal_to(["keep-alive"]),
+        "A stream resumed with nothing new must answer with the keep-alive",
+    )
+
+
+# @case s1-agent-in-the-chat_TC_003
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+@pytest.mark.parametrize("cursor_source", rejected_cursor_sources)
+def test_events_stream_rejects_bad_cursor(
+    cursor_source, assistant, conversation_utils, feed_conversation
+):
+    """GET /events refuses a malformed cursor and a cursor issued for another
+    conversation with 422 'Invalid feed cursor'."""
+    test_assistant = assistant()
+    conversation_id = feed_conversation(test_assistant.id)
+    other_conversation_id = feed_conversation(test_assistant.id)
+    foreign_cursor = conversation_utils.read_events_page(other_conversation_id)[-1].id
+
+    with pytest.raises(HTTPError) as exc_info:
+        conversation_utils.read_events_page(
+            conversation_id, **cursor_source(foreign_cursor)
+        )
+    assert_error_details(
+        exc_info.value.response, 422, INVALID_FEED_CURSOR_MESSAGE, field="message"
     )

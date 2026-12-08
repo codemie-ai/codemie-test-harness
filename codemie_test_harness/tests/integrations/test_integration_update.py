@@ -30,12 +30,15 @@ from hamcrest import assert_that, equal_to
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import Toolkit
 from codemie_test_harness.tests.test_data.integrations_update_test_data import (
+    git_credentials_with_provider,
+    git_providers,
     integration_update_data,
 )
 from codemie_test_harness.tests.test_data.open_api_tools_test_data import (
     open_api_tools_test_data,
 )
 from codemie_test_harness.tests.utils.base_utils import (
+    credentials_to_dict,
     get_random_name,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
@@ -172,6 +175,33 @@ def test_project_integration_update(
 
         # Verify the response contains expected content
         similarity_check.check_similarity(response, expected_response)
+
+
+# @case s1-agent-in-the-chat_TC_005
+@pytest.mark.integration
+@pytest.mark.project_integration
+@pytest.mark.api
+@pytest.mark.parametrize("provider", git_providers)
+def test_git_integration_stores_explicit_provider(
+    provider, general_integration, integration_utils
+):
+    """A git integration created with an explicit provider (gitlab or github)
+    returns that provider in its stored credentials."""
+    alias = get_random_name()
+    general_integration(
+        integration_type=IntegrationType.PROJECT,
+        credential_type=CredentialTypes.GIT,
+        credential_values=git_credentials_with_provider(provider),
+        integration_alias=alias,
+    )
+
+    stored = integration_utils.get_integration_by_alias(alias, IntegrationType.PROJECT)
+
+    assert_that(
+        credentials_to_dict(stored.credential_values).get("provider"),
+        equal_to(provider),
+        f"The git integration must store provider '{provider}' as sent",
+    )
 
 
 @pytest.mark.integration

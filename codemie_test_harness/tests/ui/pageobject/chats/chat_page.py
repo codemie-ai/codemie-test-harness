@@ -521,6 +521,16 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def open_chat_in_new_tab(self, chat_id: str) -> "ChatPage":
+        """Open the chat in a second tab of the same browser session (same sign-in).
+
+        Returns the ChatPage of the new tab; it closes with the browser context.
+        """
+        second_tab = ChatPage(self.page.context.new_page())
+        second_tab.navigate_to(chat_id)
+        return second_tab
+
+    @step
     def navigate_to_shared_conversation(self, share_token: str):
         """Open the read-only shared view of a conversation (/share/conversations/<token>)."""
         self.page.goto(f"/share/conversations/{share_token}")
