@@ -31,12 +31,15 @@ from hamcrest import (
     is_in,
     empty,
 )
+from concurrent.futures import wait
+
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.conversation_feed_test_data import (
     CONVERSATION_STOPPED_MESSAGE,
     INVALID_FEED_CURSOR_MESSAGE,
     SLOW_REPLY_SYSTEM_PROMPT,
+    STOP_SETTLE_S,
     feed_prompt,
     rejected_cursor_sources,
     resume_cursor_sources,
@@ -754,7 +757,9 @@ def test_stop_ends_running_reply_and_state_reflects_it(
     conversation_id = feed_conversation(slow_assistant.id)
 
     # Step 1: send to the slow assistant; once the state is running, stop it
-    conversation_utils.send_message_in_background(conversation_id, slow_reply_prompt())
+    send_stream = conversation_utils.send_message_in_background(
+        conversation_id, slow_reply_prompt()
+    )
     running = conversation_utils.wait_for_reply(
         conversation_id, lambda reply: reply == "running"
     )
@@ -763,6 +768,11 @@ def test_stop_ends_running_reply_and_state_reflects_it(
         equal_to("running"),
         "The slow reply must be running before it is stopped",
     )
+    assert_that(
+        running.state.can_stop,
+        equal_to(True),
+        "A running reply must offer stop",
+    )
     stopped = conversation_utils.stop(conversation_id)
     assert_that(
         stopped.message,
@@ -770,19 +780,35 @@ def test_stop_ends_running_reply_and_state_reflects_it(
         "POST /stop must confirm the stop",
     )
 
-    # Step 2: the state is no longer running and cannot be stopped
+    # Only the stop makes a running reply unstoppable at once: a stop-requested turn
+    # reads running with can_stop false ("stopping") until its owner aborts it, while a
+    # reply left alone keeps can_stop true until it ends.
+    right_after_stop = conversation_utils.get_state(conversation_id)
+    assert_that(
+        right_after_stop.state.can_stop,
+        equal_to(False),
+        f"Right after the stop the reply must no longer be stoppable; got {right_after_stop.state}",
+    )
+
+    # Step 2: within a short bound the reply leaves running and its send stream ends
     after = conversation_utils.wait_for_reply(
-        conversation_id, lambda reply: reply != "running"
+        conversation_id, lambda reply: reply != "running", timeout=STOP_SETTLE_S
     )
     assert_that(
         after.state.reply,
         is_in(["waiting", "idle"]),
-        "The state must leave running after the stop",
+        f"The state must leave running within {STOP_SETTLE_S} s of the stop",
     )
     assert_that(
         after.state.can_stop,
         equal_to(False),
         "A stopped conversation must not offer stop",
+    )
+    wait([send_stream], timeout=STOP_SETTLE_S)
+    assert_that(
+        send_stream.done(),
+        equal_to(True),
+        f"The stopped reply's send stream must end within {STOP_SETTLE_S} s of the stop",
     )
 
     # Step 3: a second stop with nothing running is not an error

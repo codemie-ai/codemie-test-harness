@@ -23,6 +23,7 @@ Architecture follows the same patterns as other test data modules in the framewo
 """
 
 import os
+import uuid
 from dataclasses import dataclass
 
 
@@ -90,6 +91,23 @@ class ChatTestDataFactory:
             expected_response="",
         )
 
+    @staticmethod
+    def create_essay_prompt_message() -> ChatTestMessage:
+        """
+        Create a prompt for a reply long enough to keep running while a second tab
+        opens on the same conversation (a 1500-word essay).
+        """
+        # The unique reference defeats the stand's response cache, which would replay an
+        # identical prompt's full reply in seconds instead of generating it.
+        return ChatTestMessage(
+            content=(
+                "Write a detailed essay of at least 1500 words on the history of "
+                "the Roman Empire, from its founding to the fall of Constantinople. "
+                f"(ref {uuid.uuid4()})"
+            ),
+            expected_response="",
+        )
+
 
 # ==================== CONVENIENCE FUNCTIONS ====================
 
@@ -107,6 +125,11 @@ def get_coding_help_message() -> ChatTestMessage:
 def get_coding_question_message() -> ChatTestMessage:
     """Convenience function to get coding question message."""
     return ChatTestDataFactory.create_coding_question_message()
+
+
+def get_essay_prompt_message() -> ChatTestMessage:
+    """Convenience function to get a prompt that keeps the reply running for a long time."""
+    return ChatTestDataFactory.create_essay_prompt_message()
 
 
 def get_long_running_prompt_message() -> ChatTestMessage:

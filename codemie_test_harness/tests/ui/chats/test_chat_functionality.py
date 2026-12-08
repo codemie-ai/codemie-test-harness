@@ -64,6 +64,7 @@ from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     get_coding_question_message,
     get_coding_help_message,
     get_long_running_prompt_message,
+    get_essay_prompt_message,
 )
 
 
@@ -529,17 +530,41 @@ def test_assistant_message_export_menu(page, navigate_to_new_chat_page):
 @pytest.mark.conversations
 @pytest.mark.ui
 def test_send_disabled_in_second_tab_while_reply_runs(page, slow_response_conversation):
-    """While the reply runs in one tab, a second tab on the same conversation
-    shows Send disabled: a send there would meet a running turn."""
+    """A second tab cannot send while the reply runs: opened on the same
+    conversation while the reply runs in the first tab, it shows the editor
+    read-only and offers no enabled Send. Once the reply ends, the second tab's
+    editor becomes editable and typed text can be sent."""
     chat_page = ChatPage(page)
     chat_page.navigate_to(slow_response_conversation)
     chat_page.should_have_chat_input_visible()
 
-    chat_page.send_message(get_long_running_prompt_message().content)
+    chat_page.send_message(get_essay_prompt_message().content)
     chat_page.wait_for_generation_to_start()
+    chat_page.should_have_stop_button_visible()
 
-    second_tab = chat_page.open_chat_in_new_tab(slow_response_conversation)
-    second_tab.should_have_send_button_disabled()
+    # The second tab reads the state itself and attaches the events stream before it
+    # is checked; the reply must still run in the first tab at that moment.
+    second_tab, second_tab_state = chat_page.open_chat_in_new_tab(
+        slow_response_conversation
+    )
+    assert_that(
+        second_tab_state["state"]["reply"],
+        equal_to("running"),
+        "The second tab must read the reply as running",
+    )
+    chat_page.should_have_stop_button_visible()
+
+    # While the reply runs: the editor is read-only and nothing can be sent.
+    second_tab.should_have_chat_input_read_only()
+    second_tab.should_block_submission()
+    chat_page.should_have_stop_button_visible()
+
+    # The reply ends in the first tab: the second tab's editor comes back and Send is
+    # enabled for typed text.
+    chat_page.wait_for_idle_state(timeout=120000)
+    second_tab.should_have_chat_input_visible()
+    second_tab.type_message_without_sending(get_simple_test_message().content)
+    second_tab.should_have_send_button_enabled()
 
 
 @pytest.mark.chat

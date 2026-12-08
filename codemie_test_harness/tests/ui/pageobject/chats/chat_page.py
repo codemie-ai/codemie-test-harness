@@ -28,10 +28,11 @@ Following the same architecture as other page objects in the framework:
 """
 
 import json
+import logging
 import re
 from typing import List
 
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, is_in
 from playwright.sync_api import expect, Locator, Request
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
@@ -61,6 +62,8 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_HEADING,
     MCP_SERVER_UNAVAILABLE_SUBTITLE,
 )
+
+logger = logging.getLogger(__name__)
 
 # The request the chat UI sends to start a generation. Older UIs post to the assistant
 # (POST .../assistants/{assistant_id}/model or .../assistants/virtual/model); newer UIs
@@ -521,14 +524,78 @@ class ChatPage(BasePage):
         return self
 
     @step
-    def open_chat_in_new_tab(self, chat_id: str) -> "ChatPage":
-        """Open the chat in a second tab of the same browser session (same sign-in).
+    def open_chat_in_new_tab(self, chat_id: str) -> tuple["ChatPage", dict]:
+        """Open the chat in a second tab of the same browser session (same sign-in) and
+        wait until that tab has read the conversation state and, when the state is live,
+        opened its events stream.
 
-        Returns the ChatPage of the new tab; it closes with the browser context.
+        Opening a chat reads ``GET …/conversations/{id}/state`` and attaches the events
+        stream (``GET …/events``) only while the reply is running or waiting; the Send
+        gate depends on both. Waiting for the events request also proves the state was
+        live, so a tab opened on an idle conversation fails here instead of being checked
+        before it knows the reply state.
+
+        Returns the ChatPage of the new tab (it closes with the browser context) and the
+        JSON body of the tab's own state response.
         """
-        second_tab = ChatPage(self.page.context.new_page())
-        second_tab.navigate_to(chat_id)
-        return second_tab
+        second_page = self.page.context.new_page()
+        second_tab = ChatPage(second_page)
+        conversation_path = rf"/conversations/{re.escape(chat_id)}"
+        state_url = re.compile(conversation_path + r"/state(?:\?.*)?$")
+        events_url = re.compile(conversation_path + r"/events(?:\?.*)?$")
+        with second_page.expect_request(
+            lambda request: request.method == "GET"
+            and bool(events_url.search(request.url)),
+            timeout=30000,
+        ):
+            with second_page.expect_response(
+                lambda response: response.request.method == "GET"
+                and bool(state_url.search(response.url)),
+                timeout=30000,
+            ) as state_info:
+                # Not navigate_to: its networkidle wait never ends on a live conversation,
+                # because the tab's open events stream keeps the network busy.
+                second_page.goto(
+                    f"{second_tab.page_url}/{chat_id}", wait_until="domcontentloaded"
+                )
+                second_tab.chat_id = chat_id
+            state = state_info.value.json()
+            reply = state["state"]["reply"]
+            logger.info("Second tab read the conversation state: reply=%s", reply)
+            # Precondition: the stream attaches only to a live state; fail here, not
+            # after waiting for an events request that cannot come.
+            assert_that(
+                reply,
+                is_in(["running", "waiting"]),
+                f"precondition: reply already {reply} before tab 2 opened",
+            )
+        return second_tab, state
+
+    @step
+    def should_have_chat_input_read_only(self):
+        """Verify the chat editor is shown but read-only: the prompt is disabled while
+        the conversation has a reply in progress (Quill's disable sets
+        contenteditable="false"). Uses the editor without the contenteditable=true
+        filter of ``chat_input``, which would never match a disabled editor."""
+        editor = self.page.locator('[data-onboarding="chat-input"] .ql-editor')
+        expect(editor).to_be_visible(timeout=15000)
+        expect(editor).to_have_attribute("contenteditable", "false")
+        return self
+
+    @step
+    def should_block_submission(self):
+        """Verify the chat input offers no way to send: either Send is shown disabled,
+        or Stop is shown and Send is absent. An enabled Send never passes."""
+        chat_input = self.page.locator('[data-onboarding="chat-input"]')
+        enabled_send = chat_input.get_by_role(
+            "button", name="Send", exact=True, disabled=False
+        )
+        disabled_send = chat_input.get_by_role(
+            "button", name="Send", exact=True, disabled=True
+        )
+        expect(disabled_send.or_(self.stop_button).first).to_be_visible()
+        expect(enabled_send).to_have_count(0)
+        return self
 
     @step
     def navigate_to_shared_conversation(self, share_token: str):

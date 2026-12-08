@@ -25,6 +25,10 @@ SLOW_REPLY_SYSTEM_PROMPT = (
     "before giving a short final answer."
 )
 
+# Seconds a stopped reply gets to leave ``running`` and end its send stream: well under the
+# time the slow assistant takes to finish its reply by itself.
+STOP_SETTLE_S = 10
+
 # The message of the stop route (send.py, STOPPED_MSG).
 CONVERSATION_STOPPED_MESSAGE = "Conversation stopped"
 
