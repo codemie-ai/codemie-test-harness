@@ -14,7 +14,15 @@
 
 from codemie_test_harness.tests.enums.tools import GitTool
 
-# Git tools of an inline workflow assistant that the save-time integration check covers.
-# The second name is the tool's registered name; GitTool.CREATE_PR_CHANGES_COMMENT spells
-# it differently, so it is not used here.
-GIT_PR_TOOL_NAMES = (GitTool.GET_PR_CHANGES.value, "create_pr_change_comment")
+# Names of the Git pull-request tools an inline workflow assistant uses in the save-time integration check.
+GIT_PR_TOOL_NAMES = (
+    GitTool.GET_PR_CHANGES.value,
+    GitTool.CREATE_PR_CHANGE_COMMENT.value,
+)
+
+# A save that fails the integration check is a 400 with this message; the details start with the
+# title below and list the tools that have no integration.
+WORKFLOW_CONFIGURATION_ERROR = "Workflow Configuration error"
+MISSING_INTEGRATIONS_TITLE = (
+    "Tools (referenced in assistant definitions) require missing integrations"
+)
