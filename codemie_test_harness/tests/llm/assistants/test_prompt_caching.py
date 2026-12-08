@@ -32,10 +32,13 @@ the prefix must be unique per run and stable within the test.
 import uuid
 
 import pytest
-from hamcrest import assert_that, greater_than, has_length
+from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
+from hamcrest import assert_that, equal_to, greater_than, has_length, has_properties
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
+from codemie_test_harness.tests.enums.tools import FileManagementTool, Toolkit
 from codemie_test_harness.tests.test_data.llm_test_data import AWS_ENVS
+from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
 from codemie_test_harness.tests.utils.env_resolver import get_environment
 
 _AWS_CLAUDE_MODEL = ModelTypes.CLAUDE_4_5_SONNET
@@ -57,8 +60,35 @@ _SHORT_TURN_MESSAGE = (
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 
 
+# claude-4-5-sonnet is served through a cross-region inference profile ("us." deployment)
+# and Bedrock keeps prompt caches per region. A follow-up routed to another region misses
+# the cache although the checkpoint was sent, and creates it again there: on the target
+# stand about 4 in 10 single follow-ups missed. Every follow-up sends the checkpoints again,
+# so a cache read is expected within a few of them.
+_MAX_FOLLOW_UP_TURNS = 4
+
+
 def _unique_system_prompt() -> str:
     return f"You are a helpful assistant. Run {uuid.uuid4()}."
+
+
+def _follow_up_until_cache_read(ask, conversation_utils, conversation_id: str):
+    """Send follow-up turns with ``ask()`` until one reads from the cache; return its history item.
+
+    A turn that misses must still create a checkpoint: a miss with nothing created means the
+    request carried no cache checkpoint, which fails at once instead of being retried.
+    """
+    for _ in range(_MAX_FOLLOW_UP_TURNS):
+        ask()
+        turn = conversation_utils.get_conversation_by_id(conversation_id).history[-1]
+        if turn.cacheReadInputTokens:
+            return turn
+        assert_that(
+            turn.cacheCreationInputTokens,
+            greater_than(0),
+            "a follow-up that misses the provider cache must still send a checkpoint",
+        )
+    return turn
 
 
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
@@ -83,30 +113,28 @@ def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
         "Based on the reference material above, reply with one word: OK."
     )
 
-    assistant_utils.ask_assistant(
-        created_assistant,
-        prompt,
-        conversation_id=conversation_id,
-        add_request_uuid=False,
-    )
-    assistant_utils.ask_assistant(
-        created_assistant,
-        prompt,
-        conversation_id=conversation_id,
-        add_request_uuid=False,
-    )
+    def ask():
+        assistant_utils.ask_assistant(
+            created_assistant,
+            prompt,
+            conversation_id=conversation_id,
+            add_request_uuid=False,
+        )
 
-    history = conversation_utils.get_conversation_by_id(conversation_id).history
-    first_assistant_turn, second_assistant_turn = history[1], history[3]
-
+    ask()
+    first_assistant_turn = conversation_utils.get_conversation_by_id(
+        conversation_id
+    ).history[1]
     assert_that(
         first_assistant_turn.cacheCreationInputTokens,
         greater_than(0),
         "the first request over a large, stable prefix must create a provider "
         "cache checkpoint (cacheCreationInputTokens)",
     )
+
+    follow_up = _follow_up_until_cache_read(ask, conversation_utils, conversation_id)
     assert_that(
-        second_assistant_turn.cacheReadInputTokens,
+        follow_up.cacheReadInputTokens,
         greater_than(0),
         "resending the same, unchanged stable prefix must reuse the checkpoint "
         "created by the first request (cacheReadInputTokens)",
@@ -146,19 +174,19 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
             "rejected or skipped for caching eligibility purely for being short",
         )
 
-    # One more short turn, reusing the accumulated history built up above.
-    assistant_utils.ask_assistant(
-        created_assistant,
-        _SHORT_TURN_MESSAGE,
-        conversation_id=conversation_id,
-        add_request_uuid=False,
+    # More short turns, reusing the accumulated history built up above.
+    follow_up = _follow_up_until_cache_read(
+        lambda: assistant_utils.ask_assistant(
+            created_assistant,
+            _SHORT_TURN_MESSAGE,
+            conversation_id=conversation_id,
+            add_request_uuid=False,
+        ),
+        conversation_utils,
+        conversation_id,
     )
-
-    history = conversation_utils.get_conversation_by_id(conversation_id).history
-    last_assistant_turn = history[-1]
-
     assert_that(
-        last_assistant_turn.cacheReadInputTokens,
+        follow_up.cacheReadInputTokens,
         greater_than(0),
         "once the cumulative short-message prefix clears the provider minimum, "
         "the accumulated history must be read from cache — the cumulative "
@@ -205,3 +233,114 @@ def test_cache_control_applied_identically_for_stream_and_non_stream(
         f"a request large enough to clear the provider cache minimum must carry "
         f"the same cache_control whether stream={stream}",
     )
+
+
+@pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
+@pytest.mark.llm
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+def test_tool_loop_turns_create_and_reuse_the_cache(
+    assistant_factory, assistant_utils, conversation_utils
+):
+    """A turn that runs a tool loop creates a cache checkpoint, and a later turn
+    of the conversation reads it (AC-4, tool-loop requests).
+
+    # @case claude-prompt-cache-callback-removes-checkpoints_TC_011
+    """
+    code_executor = [
+        ToolKitDetails(
+            toolkit=Toolkit.FILE_MANAGEMENT,
+            tools=[ToolDetails(name=FileManagementTool.CODE_EXECUTOR)],
+        )
+    ]
+    created_assistant = assistant_factory.create(
+        _AWS_CLAUDE_MODEL,
+        toolkits=code_executor,
+        system_prompt=(
+            f"{_unique_system_prompt()} You MUST call the code_executor tool to "
+            "compute any arithmetic, then answer with the number only.\n\n"
+            f"{_STABLE_CONTEXT_BLOCK}"
+        ),
+    )
+    conversation_id = str(uuid.uuid4())
+
+    def ask_with_tool():
+        _, triggered_tools = assistant_utils.ask_assistant(
+            created_assistant,
+            "Compute 1234 * 5678 with the code_executor tool.",
+            conversation_id=conversation_id,
+            minimal_response=False,
+            add_request_uuid=False,
+        )
+        assert_tool_triggered(FileManagementTool.CODE_EXECUTOR, triggered_tools)
+
+    ask_with_tool()
+    first_assistant_turn = conversation_utils.get_conversation_by_id(
+        conversation_id
+    ).history[1]
+    assert_that(
+        first_assistant_turn.cacheCreationInputTokens,
+        greater_than(0),
+        "the LLM calls of a tool-loop turn must place cache checkpoints like a plain turn",
+    )
+
+    follow_up = _follow_up_until_cache_read(
+        ask_with_tool, conversation_utils, conversation_id
+    )
+    assert_that(
+        follow_up.cacheReadInputTokens,
+        greater_than(0),
+        "a later tool-loop turn must read the checkpoints the earlier turns created",
+    )
+
+
+@pytest.mark.parametrize(
+    "disable_cache", [True, False], ids=["cache_disabled", "cache_enabled"]
+)
+@pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
+@pytest.mark.llm
+@pytest.mark.assistant
+@pytest.mark.conversations
+@pytest.mark.api
+def test_chat_request_disable_cache_flag_controls_prompt_caching(
+    assistant_factory, assistant_utils, conversation_utils, disable_cache
+):
+    """A chat request's ``disable_cache`` flag turns provider prompt caching off for
+    that request only (AC-6, chat).
+
+    # @case claude-prompt-cache-callback-removes-checkpoints_TC_010
+    """
+    created_assistant = assistant_factory.create(
+        _AWS_CLAUDE_MODEL,
+        system_prompt=f"{_unique_system_prompt()}\n\n{_STABLE_CONTEXT_BLOCK}",
+    )
+    conversation_id = str(uuid.uuid4())
+
+    assistant_utils.ask_assistant_with_disable_cache(
+        created_assistant,
+        "Reply with one word: OK.",
+        conversation_id=conversation_id,
+        disable_cache=disable_cache,
+    )
+
+    assistant_turn = conversation_utils.get_conversation_by_id(conversation_id).history[
+        1
+    ]
+    # inputTokens > 0 shows the request reached the provider rather than a response cache.
+    assert_that(assistant_turn.inputTokens, greater_than(0))
+    if disable_cache:
+        assert_that(
+            assistant_turn,
+            has_properties(
+                cacheCreationInputTokens=equal_to(0),
+                cacheReadInputTokens=equal_to(0),
+            ),
+            "disable_cache=true must send no cache checkpoint to the provider",
+        )
+    else:
+        assert_that(
+            assistant_turn.cacheCreationInputTokens,
+            greater_than(0),
+            "disable_cache=false keeps caching on: a prefix over the minimum is cached",
+        )
