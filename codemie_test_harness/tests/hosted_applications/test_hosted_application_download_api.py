@@ -128,8 +128,12 @@ def test_manager_downloads_the_original_of_the_live_and_of_a_not_live_version(
 
     live = manager.apps.download_original(world.app_id, live_version_id)
     not_live = manager.apps.download_original(world.app_id, zip_version.id)
+    live_route = manager.apps.download_original(world.app_id)
 
     should_be_the_original(live, world.artifact, HTML_CONTENT_TYPE, "the live version")
+    should_be_the_original(
+        live_route, world.artifact, HTML_CONTENT_TYPE, "the live original route"
+    )
     should_be_the_original(
         not_live, zip_artifact, ZIP_CONTENT_TYPE, "the version that is not live"
     )

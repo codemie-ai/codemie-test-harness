@@ -24,9 +24,9 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_page_ba
     HostedPageBase,
 )
 
-# The routes of the live original and of the original of one version, behind the API prefix.
+# The routes of the live original and of the original of one version, matched by their stable tail.
 ORIGINAL_ROUTES = re.compile(
-    r"/code-assistant-api/v1/hosted-applications/[^/]+/(versions/[^/]+/)?original$"
+    r"/v1/hosted-applications/[^/]+/(versions/[^/]+/)?original(\?.*)?$"
 )
 FAILURE_MESSAGE_TIMEOUT_MS = 15_000
 

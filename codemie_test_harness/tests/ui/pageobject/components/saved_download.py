@@ -47,10 +47,14 @@ class SavedDownload:
         return self
 
 
+DOWNLOAD_SETTLE_MS = 1_000
+
+
 class DownloadWatch:
     """Records every download the page starts from the moment it is created."""
 
     def __init__(self, page):
+        self.page = page
         self.started: list = []
         # A plain function: Playwright cannot wrap the builtin ``list.append``.
         page.on("download", lambda download: self.started.append(download))
@@ -58,6 +62,8 @@ class DownloadWatch:
     @step
     def should_have_saved_nothing(self):
         """The page started no download, so no file was saved."""
+        # Give a late download event time to arrive before reading the list.
+        self.page.wait_for_timeout(DOWNLOAD_SETTLE_MS)
         assert_that(
             [download.suggested_filename for download in self.started],
             empty(),
