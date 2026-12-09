@@ -22,7 +22,7 @@ declared property. Every tool answers with one marker derived from the whole arg
 object it received (``echo_marker``), never with the values themselves. The prompt carries
 only the raw values, so the marker of the expected object appears in the tool output only
 when the arguments arrived with the same names, JSON types and nesting. A stripped argument
-changes the marker, and an empty call is answered with an explicit MISSING text.
+changes the marker. An empty object is digested like any other (``{}`` has its own marker).
 """
 
 import inspect
@@ -106,10 +106,7 @@ async def list_tools():
 
 @server.call_tool()
 async def call_tool(name, arguments):
-    if not arguments:
-        text = name + " MISSING: no arguments received"
-    else:
-        text = name + " received " + echo_marker(arguments)
+    text = name + " received " + echo_marker(arguments or {{}})
     return [types.TextContent(type="text", text=text)]
 
 
