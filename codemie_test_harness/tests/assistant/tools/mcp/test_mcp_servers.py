@@ -25,6 +25,7 @@ from hamcrest import all_of, assert_that, contains_string
 
 from codemie_test_harness.tests.test_data.mcp_tool_arguments_test_data import (
     ARGUMENTS_ECHO_MCP_SERVER,
+    echo_marker,
     MCP_TOOL_ARGUMENTS_CASES,
     MCP_TOOL_ARGUMENTS_CASE_IDS,
 )
@@ -142,11 +143,14 @@ def test_mcp_tool_arguments_reach_the_server(assistant_utils, assistant, build_c
 
     Flow:
     - Attach a fixture MCP server whose tools publish an empty schema, a property with
-      only a description, and a typed declared property, and echo the arguments received
-    - Ask the assistant to call one tool with a unique value (or values) as arguments
+      only a description, and a typed declared property; each tool answers with a marker
+      derived from every argument value it received (never the value itself)
+    - Ask the assistant to call one tool with a unique value (or values) as arguments and
+      to report the tool's result verbatim
     - Verify the tool was triggered
-    - Verify the reply contains the unique value(s) the server echoed from its received
-      arguments, so none of them was stripped
+    - Verify the reply contains the marker the server derives from each unique value. The
+      markers are not in the prompt, so a value stripped before the server leaves its
+      marker out of the reply (or yields the server's MISSING answer)
     """
     arguments_case = build_case()
     assistant = assistant(mcp_server=ARGUMENTS_ECHO_MCP_SERVER)
@@ -158,9 +162,10 @@ def test_mcp_tool_arguments_reach_the_server(assistant_utils, assistant, build_c
     )
 
     assert_tool_triggered(arguments_case.tool, triggered_tools)
+    expected_markers = [echo_marker(value) for value in arguments_case.sent_values]
     assert_that(
         response,
-        all_of(*[contains_string(value) for value in arguments_case.expected_in_reply]),
-        "The reply lacks a value the fixture MCP server should have echoed from its "
-        "received arguments (the argument was stripped before reaching the server)",
+        all_of(*[contains_string(marker) for marker in expected_markers]),
+        "The reply lacks a marker the fixture MCP server derives from a value it "
+        "received (the argument was stripped before reaching the server)",
     )
