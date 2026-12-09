@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
 import json
 import logging
 import os
@@ -1133,6 +1134,55 @@ class WorkflowUtils(BaseUtils):
         )
         return response["execution_id"]
 
+    def start_execution_with_disable_cache(
+        self, workflow_id: str, user_input: str, disable_cache: bool
+    ) -> str:
+        """Start a run with the request's ``disable_cache`` flag and return its execution id.
+
+        The SDK's ``executions().create`` has no ``disable_cache`` argument, so this posts the
+        request itself. ``user_input`` is sent unchanged and the call does not wait for the run.
+        """
+        response = RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL).post(
+            f"/v1/workflows/{workflow_id}/executions",
+            json_data={"user_input": user_input, "disable_cache": disable_cache},
+            stream=True,
+        )
+        assert response.status_code == 200, (
+            f"Starting workflow {workflow_id} returned HTTP {response.status_code}: {response.text}"
+        )
+        return response.json()["execution_id"]
+
+    def resume_execution_with_disable_cache(
+        self, workflow_id: str, execution_id: str, disable_cache: bool
+    ) -> None:
+        """Resume an interrupted run with the endpoint's own ``disable_cache`` query flag.
+
+        The SDK's ``executions().resume`` sends no such flag, so the endpoint default (true)
+        always applies through it.
+        """
+        response = RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL).put(
+            f"/v1/workflows/{workflow_id}/executions/{execution_id}/resume",
+            json_data=None,
+            params={"disable_cache": str(disable_cache).lower()},
+        )
+        assert response.status_code == 200, (
+            f"Resuming execution {execution_id} returned HTTP {response.status_code}: {response.text}"
+        )
+
+    def get_execution_tokens_usage(self, workflow_id: str, execution_id: str) -> dict:
+        """The execution's ``tokens_usage`` as the API returns it.
+
+        Read from the raw GET because the SDK's ``TokensUsage`` model drops the
+        ``cached_tokens`` and ``cache_creation_tokens`` fields.
+        """
+        response = RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL).get(
+            f"/v1/workflows/{workflow_id}/executions/{execution_id}"
+        )
+        assert response.status_code == 200, (
+            f"Reading execution {execution_id} returned HTTP {response.status_code}: {response.text}"
+        )
+        return response.json().get("tokens_usage") or {}
+
     def wait_for_execution_to_stop(
         self,
         workflow_id: str,
@@ -1226,6 +1276,20 @@ class WorkflowUtils(BaseUtils):
             execution_id
         )
         return states_service.get_output(state_row_id).output or ""
+
+    def get_state_row_output_as_dict(
+        self, workflow_id: str, execution_id: str, state_row_id: str
+    ) -> dict:
+        """A structured state output as a dict.
+
+        The endpoint renders a JSON-object tool output as a Python dict string
+        (single quotes), so JSON text and a Python literal are both accepted.
+        """
+        output = self.get_state_row_output(workflow_id, execution_id, state_row_id)
+        try:
+            return json.loads(output)
+        except ValueError:
+            return ast.literal_eval(output)
 
     def find_execution_in_list(
         self, workflow_id: str, execution_id: str, per_page: int = 50

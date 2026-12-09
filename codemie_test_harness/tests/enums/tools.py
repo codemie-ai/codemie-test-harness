@@ -409,6 +409,7 @@ class Default(str, Enum):
     CSV_TOOL = "csv tool"
     PPTX_TOOL = "pptx_tool"
     PDF_TOOL = "pdf_tool"
+    EMAIL_ANALYSIS_TOOL = "email_analysis_tool"
 
 
 class CodeExplorationTools(str, Enum):
