@@ -732,7 +732,16 @@ def test_invalid_bulk_add_with_set_as_default_writes_nothing(
     also for the valid user in the same batch."""
     member = default_project_member
     batch = invalid_bulk_batch
-    user_utils.set_default_project(member.user_id, member.project_b)
+    batch_user_id = second_platform_user.user_id
+    # Give the batch user a stored default outside the batch target, so a rejection that
+    # cleared it would show (the fallback would report the personal project instead).
+    user_utils.assign_user_to_project(batch_user_id, member.project_b)
+    user_utils.set_default_project(batch_user_id, member.project_b)
+    assert_that(
+        user_utils.get_default_project_names(batch_user_id),
+        contains_exactly(member.project_b),
+        "Precondition: the batch user's stored default is set",
+    )
 
     with pytest.raises(HTTPError) as error:
         project_utils.bulk_assign_users_to_project(
@@ -750,19 +759,14 @@ def test_invalid_bulk_add_with_set_as_default_writes_nothing(
         f"Error message of the rejected batch ({batch.expected.kind})",
     )
     assert_that(
-        user_utils.get_user_project_names(second_platform_user.user_id),
+        user_utils.get_user_project_names(batch_user_id),
         not_(has_item(batch.project_name)),
         "The valid user of the batch must not be added",
     )
     assert_that(
-        user_utils.get_default_project_names(second_platform_user.user_id),
-        contains_exactly(second_platform_user.email),
-        "The valid user's default must not change",
-    )
-    assert_that(
-        user_utils.get_default_project_names(member.user_id),
+        user_utils.get_default_project_names(batch_user_id),
         contains_exactly(member.project_b),
-        "The member's stored default must not change",
+        "The batch user's stored default must survive the rejection",
     )
 
 

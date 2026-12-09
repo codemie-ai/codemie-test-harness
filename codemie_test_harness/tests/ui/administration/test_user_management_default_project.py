@@ -347,10 +347,11 @@ def test_users_management_tab_is_hidden_without_admin_maintainer_or_auditor_role
 def test_assign_to_project_dialog_default_option(
     page, user_utils, bulk_assign_members, set_as_default
 ):
-    """The bulk 'Assign to Project' dialog offers 'Set as default project', unchecked. Closing
-    it after ticking sends nothing, changes nothing and resets the box. Assigning two users
-    (one new to the project, one already in it) makes the project their default only when the
-    box is ticked; the users list marker follows."""
+    """The bulk 'Assign to Project' dialog offers 'Set as default project', unchecked.
+    Cancelling it after picking the project and ticking the box sends nothing, changes nothing
+    and resets the box. Assigning two users (one new to the project, one already in it) sends
+    one bulk request and makes the project their default only when the box is ticked; the
+    users list marker follows."""
     users = bulk_assign_members
     expected_default = users.target if set_as_default else users.listed_in
     users_page = UserManagementPage(page).navigate_to()
@@ -359,24 +360,33 @@ def test_assign_to_project_dialog_default_option(
     users_page.open_assign_to_project_dialog()
     users_page.should_see_set_as_default_project_unchecked()
 
-    users_page.tick_set_as_default_and_close_assign_dialog()
+    users_page.start_recording_bulk_assignment_requests()
+    users_page.fill_assign_dialog_and_cancel(users.target)
 
-    users_page.should_have_sent_no_bulk_assignment_request()
+    users_page.should_have_sent_bulk_assignment_requests(0)
     assert_that(
         user_utils.get_user_project_names(users.second_id),
         not_(has_item(users.target)),
-        "Closing the dialog must not add the user to the project",
+        "Cancelling the dialog must not add the user to the project",
     )
     assert_that(
         user_utils.get_default_project_names(users.member_id),
         contains_exactly(users.listed_in),
-        "Closing the dialog must not change the default",
+        "Cancelling the dialog must not change the member's default",
+    )
+    assert_that(
+        user_utils.get_default_project_names(users.second_id),
+        contains_exactly(users.listed_in),
+        "Cancelling the dialog must not change the new user's default",
     )
     users_page.open_assign_to_project_dialog()
     users_page.should_see_set_as_default_project_unchecked()
 
+    users_page.start_recording_bulk_assignment_requests()
     users_page.assign_selected_users_to_project(users.target, set_as_default)
 
+    # Positive control: the same recorder catches the real submit.
+    users_page.should_have_sent_bulk_assignment_requests(1)
     users_page.should_see_bulk_assign_toast(assign_to_project_toast(2, set_as_default))
     assert_that(
         user_utils.get_user_project_names(users.second_id),

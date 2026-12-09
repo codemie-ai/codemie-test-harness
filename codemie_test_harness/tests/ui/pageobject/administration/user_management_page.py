@@ -405,28 +405,26 @@ class UserManagementPage(BasePage):
         return self
 
     @step
-    def tick_set_as_default_and_close_assign_dialog(self):
-        """Tick 'Set as default project', then close the dialog with its header Close button.
-
-        Starts recording bulk assignment POSTs first, for
-        `should_have_sent_no_bulk_assignment_request`.
-        """
+    def start_recording_bulk_assignment_requests(self):
+        """Record every POST to /v1/projects/<name>/assignments from now on, for
+        `should_have_sent_bulk_assignment_requests`, which also stops the recording."""
+        self._stop_recording_bulk_assignment_requests()
         self._bulk_assignment_requests = []
         self.page.on("request", self._record_bulk_assignment_request)
-        self._set_as_default_project_label.click()
-        expect(self.set_as_default_project_checkbox).to_be_checked(timeout=5000)
-        self.assign_to_project_dialog.get_by_role("button", name="Close").click()
-        expect(self.assign_to_project_dialog).to_be_hidden(timeout=10000)
+        self._recording_bulk_assignments = True
         return self
 
     def _record_bulk_assignment_request(self, request):
         if request.method == "POST" and _BULK_ASSIGNMENTS_URL.search(request.url):
             self._bulk_assignment_requests.append(request.url)
 
-    @step
-    def assign_selected_users_to_project(self, project: str, set_as_default: bool):
-        """Pick the project in the open Assign to Project dialog, tick 'Set as default project'
-        when asked, and submit; wait until the dialog closes."""
+    def _stop_recording_bulk_assignment_requests(self):
+        if getattr(self, "_recording_bulk_assignments", False):
+            self.page.remove_listener("request", self._record_bulk_assignment_request)
+            self._recording_bulk_assignments = False
+
+    def _choose_project_in_assign_dialog(self, project: str):
+        """Pick the project in the open Assign to Project dialog and close the dropdown."""
         dialog = self.assign_to_project_dialog
         # The project selector is a PrimeReact MultiSelect (single value) without a test id.
         dialog.locator(".p-multiselect").click()
@@ -436,9 +434,32 @@ class UserManagementPage(BasePage):
         option.click()
         # Escape would close the whole dialog; clicking its title only closes the dropdown panel.
         dialog.get_by_text("Assign to Project", exact=True).first.click()
+
+    def _tick_set_as_default_project(self):
+        self._set_as_default_project_label.click()
+        expect(self.set_as_default_project_checkbox).to_be_checked(timeout=5000)
+
+    @step
+    def fill_assign_dialog_and_cancel(self, project: str):
+        """Pick the project, tick 'Set as default project', then leave the open Assign to
+        Project dialog with its footer Cancel button; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
+        self._tick_set_as_default_project()
+        # Popup's footer cancel button (cancelText defaults to 'Cancel', no test id here).
+        self.assign_to_project_dialog.get_by_role(
+            "button", name="Cancel", exact=True
+        ).click()
+        expect(self.assign_to_project_dialog).to_be_hidden(timeout=10000)
+        return self
+
+    @step
+    def assign_selected_users_to_project(self, project: str, set_as_default: bool):
+        """Pick the project in the open Assign to Project dialog, tick 'Set as default project'
+        when asked, and submit; wait until the dialog closes."""
+        self._choose_project_in_assign_dialog(project)
         if set_as_default:
-            self._set_as_default_project_label.click()
-            expect(self.set_as_default_project_checkbox).to_be_checked(timeout=5000)
+            self._tick_set_as_default_project()
+        dialog = self.assign_to_project_dialog
         dialog.get_by_role("button", name="Assign", exact=True).click()
         expect(dialog).to_be_hidden(timeout=15000)
         return self
@@ -453,12 +474,14 @@ class UserManagementPage(BasePage):
         return self
 
     @step
-    def should_have_sent_no_bulk_assignment_request(self):
-        """Assert no POST to /v1/projects/<name>/assignments was sent since the dialog was
-        ticked and closed (`tick_set_as_default_and_close_assign_dialog`)."""
+    def should_have_sent_bulk_assignment_requests(self, count: int):
+        """Assert exactly `count` POSTs to /v1/projects/<name>/assignments were sent since
+        `start_recording_bulk_assignment_requests`, then stop recording."""
         self.page.wait_for_load_state("networkidle", timeout=15000)
-        assert not self._bulk_assignment_requests, (
-            f"Closing the dialog sent bulk assignment requests: {self._bulk_assignment_requests}"
+        self._stop_recording_bulk_assignment_requests()
+        sent = list(self._bulk_assignment_requests)
+        assert len(sent) == count, (
+            f"Expected {count} bulk assignment request(s), got {len(sent)}: {sent}"
         )
         return self
 
