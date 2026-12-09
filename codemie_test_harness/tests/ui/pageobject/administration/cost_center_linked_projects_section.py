@@ -198,7 +198,17 @@ class CostCenterLinkedProjectsSection(BasePage):
         expect(self.budget_tooltip).to_contain_text(
             f"Duration: {duration}", timeout=15000
         )
+        self._dismiss_budget_tooltip()
         return self
+
+    def _dismiss_budget_tooltip(self):
+        """Move the pointer off the cell and wait for the popup to close, so it does not
+        cover the next cell hovered. Checks the show class: a fading popup is still
+        visible to Playwright."""
+        self.page.mouse.move(0, 0)
+        expect(self.page.locator("#react-tooltip.react-tooltip__show")).to_have_count(
+            0, timeout=15000
+        )
 
     @step
     def should_show_expanded_category_budget(
