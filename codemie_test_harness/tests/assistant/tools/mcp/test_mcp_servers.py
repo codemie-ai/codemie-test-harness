@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import logging
 from copy import deepcopy
 
 from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
@@ -21,7 +22,7 @@ from codemie_test_harness.tests.enums.tools import (
 )
 
 import pytest
-from hamcrest import all_of, assert_that, contains_string
+from hamcrest import assert_that, contains_string
 
 from codemie_test_harness.tests.test_data.mcp_tool_arguments_test_data import (
     ARGUMENTS_ECHO_MCP_SERVER,
@@ -38,6 +39,9 @@ from codemie_test_harness.tests.test_data.mcp_server_test_data import (
     fetch_server_prompt,
     mcp_server_assistant_test_data,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.mark.assistant
@@ -126,6 +130,41 @@ def test_assistant_with_mcp_server(
     similarity_check.check_similarity(response, expected_response)
 
 
+@pytest.fixture
+def conversation(conversation_utils):
+    """Factory ``(assistant_id) -> conversation id``; every conversation is deleted at teardown."""
+    created = []
+
+    def _create(assistant_id: str) -> str:
+        conversation_id = conversation_utils.create_conversation(
+            initial_assistant_id=assistant_id, folder=""
+        ).get("id")
+        created.append(conversation_id)
+        return conversation_id
+
+    yield _create
+    for conversation_id in created:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete conversation '{conversation_id}': {e}")
+
+
+def mcp_tool_output(conversation_utils, conversation_id: str, tool) -> str:
+    """Every message the given MCP tool left in the saved conversation thoughts, joined.
+
+    The thought author is the tool's display name, matched the way ``assert_tool_triggered``
+    matches it (the tool name, or the name with spaces for underscores)."""
+    names = (tool.value.lower(), tool.value.replace("_", " ").lower())
+    history = conversation_utils.get_conversation_by_id(conversation_id).history
+    return "\n".join(
+        thought.message or ""
+        for item in history
+        for thought in item.thoughts or []
+        if any(name in (thought.author_name or "").lower() for name in names)
+    )
+
+
 @pytest.mark.assistant
 @pytest.mark.mcp
 @pytest.mark.api
@@ -134,7 +173,9 @@ def test_assistant_with_mcp_server(
     MCP_TOOL_ARGUMENTS_CASES,
     ids=MCP_TOOL_ARGUMENTS_CASE_IDS,
 )
-def test_mcp_tool_arguments_reach_the_server(assistant_utils, assistant, build_case):
+def test_mcp_tool_arguments_reach_the_server(
+    assistant_utils, conversation_utils, assistant, conversation, build_case
+):
     """
     Arguments the model sends to an MCP tool reach the server, whatever the tool's
     published input schema looks like.
@@ -143,29 +184,31 @@ def test_mcp_tool_arguments_reach_the_server(assistant_utils, assistant, build_c
 
     Flow:
     - Attach a fixture MCP server whose tools publish an empty schema, a property with
-      only a description, and a typed declared property; each tool answers with a marker
-      derived from every argument value it received (never the value itself)
-    - Ask the assistant to call one tool with a unique value (or values) as arguments and
-      to report the tool's result verbatim
+      only a description, and a typed declared property; each tool answers with one marker
+      derived from the whole arguments object it received (never the values themselves)
+    - Ask the assistant, in a saved conversation, to call one tool with unique typed
+      arguments
     - Verify the tool was triggered
-    - Verify the reply contains the marker the server derives from each unique value. The
-      markers are not in the prompt, so a value stripped before the server leaves its
-      marker out of the reply (or yields the server's MISSING answer)
+    - Verify the tool's recorded output contains the marker of the full expected arguments
+      object (names, JSON types, nesting). The marker is not in the prompt, and it changes
+      if an argument is stripped, renamed, retyped or split, so only arguments that
+      travelled through the server unchanged produce it
     """
     arguments_case = build_case()
     assistant = assistant(mcp_server=ARGUMENTS_ECHO_MCP_SERVER)
+    conversation_id = conversation(assistant.id)
 
-    response, triggered_tools = assistant_utils.ask_assistant(
+    _, triggered_tools = assistant_utils.ask_assistant(
         assistant,
         arguments_case.prompt,
         minimal_response=False,
+        conversation_id=conversation_id,
     )
 
     assert_tool_triggered(arguments_case.tool, triggered_tools)
-    expected_markers = [echo_marker(value) for value in arguments_case.sent_values]
     assert_that(
-        response,
-        all_of(*[contains_string(marker) for marker in expected_markers]),
-        "The reply lacks a marker the fixture MCP server derives from a value it "
-        "received (the argument was stripped before reaching the server)",
+        mcp_tool_output(conversation_utils, conversation_id, arguments_case.tool),
+        contains_string(echo_marker(arguments_case.arguments)),
+        "The fixture MCP server did not receive the full expected arguments object "
+        "(an argument was stripped, renamed, retyped or split before reaching the server)",
     )

@@ -18,18 +18,18 @@ Builds a real stdio MCP server (via ``uvx --with mcp<2.0.0 python -c "<source>"`
 same way ``mcp_server_instructions_test_data`` does) built on the low-level ``Server``,
 so each tool publishes its ``inputSchema`` exactly as written here. The server has one tool
 per schema shape: an empty schema, a property that declares only a description, and a typed
-declared property. Every tool answers with a marker derived from each argument value it
-received (``echo_marker``), never with the value itself. The prompt carries only the raw
-values, so a reply containing the derived marker proves the value travelled through the
-server, and a reply lacking it means the argument was stripped on the way (the server then
-answers with an explicit MISSING marker or leaves that value out).
+declared property. Every tool answers with one marker derived from the whole arguments
+object it received (``echo_marker``), never with the values themselves. The prompt carries
+only the raw values, so the marker of the expected object appears in the tool output only
+when the arguments arrived with the same names, JSON types and nesting. A stripped argument
+changes the marker, and an empty call is answered with an explicit MISSING text.
 """
 
 import inspect
 import json
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, List
+from typing import Any, Callable, Dict, List
 
 from codemie_sdk.models.assistant import MCPServerDetails, MCPServerConfig
 
@@ -44,17 +44,21 @@ class McpArgumentsEchoTool(str, Enum):
     TYPED_PROPERTY = "echo_typed_property"
 
 
-def echo_marker(value):
-    """Marker the fixture server returns for a received argument value.
+def echo_marker(arguments):
+    """Marker the fixture server returns for the arguments object it received.
 
     Runs both in the fixture server (its source is taken from this function) and in the
-    test, so the test computes exactly what the server returns. The marker is short and
-    free of special characters so the model can copy it, and it appears nowhere in the
-    prompt, so it cannot be produced without the server having received the value.
+    test, so the test computes exactly what the server returns. The digest covers the whole
+    object as canonical JSON (sorted keys, compact separators), with no flattening and no
+    string conversion, so a renamed argument, an integer sent as a string, or an array split
+    into separate keys gives a different marker. It is short and free of special characters
+    so the model can copy it, and it appears nowhere in the prompt.
     """
     import hashlib
+    import json
 
-    return "echo:" + hashlib.sha256(str(value).encode("utf-8")).hexdigest()[:8]
+    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"))
+    return "echo:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:8]
 
 
 ARGUMENTS_ECHO_TOOL_DEFINITIONS = [
@@ -108,25 +112,12 @@ async def list_tools():
     return TOOLS
 
 
-def flatten(value):
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            yield from flatten(item)
-    else:
-        yield value
-
-
 @server.call_tool()
 async def call_tool(name, arguments):
-    markers = [
-        key + "=" + echo_marker(value)
-        for key, raw in sorted((arguments or {{}}).items())
-        for value in flatten(raw)
-    ]
-    if not markers:
+    if not arguments:
         text = name + " MISSING: no arguments received"
     else:
-        text = name + " received " + "; ".join(markers)
+        text = name + " received " + echo_marker(arguments)
     return [types.TextContent(type="text", text=text)]
 
 
@@ -160,11 +151,11 @@ ARGUMENTS_ECHO_MCP_SERVER = MCPServerDetails(
 
 @dataclass(frozen=True)
 class McpToolArgumentsCase:
-    """One tool schema shape: the prompt to send and what the reply must contain."""
+    """One tool schema shape: the prompt to send and the exact arguments it asks for."""
 
     tool: McpArgumentsEchoTool
     prompt: str
-    sent_values: List[object]
+    arguments: Dict[str, Any]
 
 
 _REPLY_INSTRUCTION = (
@@ -182,7 +173,7 @@ def empty_schema_single_argument_case() -> McpToolArgumentsCase:
             f'argument "names" set to the string "{names_value}". The tool declares no '
             f"parameters, pass the argument anyway. {_REPLY_INSTRUCTION}"
         ),
-        sent_values=[names_value],
+        arguments={"names": names_value},
     )
 
 
@@ -198,7 +189,7 @@ def empty_schema_multiple_arguments_case() -> McpToolArgumentsCase:
             f'string "{email_value}" and "limit" set to the integer {limit_value}. The '
             f"tool declares no parameters, pass the arguments anyway. {_REPLY_INSTRUCTION}"
         ),
-        sent_values=[name_value, email_value, limit_value],
+        arguments={"name": name_value, "email": email_value, "limit": limit_value},
     )
 
 
@@ -209,10 +200,10 @@ def description_only_property_array_case() -> McpToolArgumentsCase:
         tool=McpArgumentsEchoTool.DESCRIPTION_ONLY_PROPERTY,
         prompt=(
             f"Call the {McpArgumentsEchoTool.DESCRIPTION_ONLY_PROPERTY.value} tool and "
-            f'pass it the argument "externalIds" set to an array of two strings: '
-            f'"{first_id}" and "{second_id}". {_REPLY_INSTRUCTION}'
+            f'pass it the argument "externalIds" set to an array of two strings, '
+            f'in this order: "{first_id}" and "{second_id}". {_REPLY_INSTRUCTION}'
         ),
-        sent_values=[first_id, second_id],
+        arguments={"externalIds": [first_id, second_id]},
     )
 
 
@@ -224,7 +215,7 @@ def typed_property_case() -> McpToolArgumentsCase:
             f"Call the {McpArgumentsEchoTool.TYPED_PROPERTY.value} tool and pass it the "
             f'argument "label" set to the string "{label_value}". {_REPLY_INSTRUCTION}'
         ),
-        sent_values=[label_value],
+        arguments={"label": label_value},
     )
 
 
