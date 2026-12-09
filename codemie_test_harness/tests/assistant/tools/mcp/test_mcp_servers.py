@@ -236,7 +236,8 @@ def test_mcp_tool_arguments_reach_the_server(
       not in the prompt, and it changes if an argument is stripped, renamed, retyped or
       split on the way, so it fails only when forwarding changed the payload
     - Model layer, asserted separately: the arguments the model supplied equal the
-      requested ones (names, JSON types, nesting), so a model or prompt change is not
+      requested ones by canonical-JSON digest (names, JSON types, nesting; 4217.0 or "4217"
+      is not 4217, True is not 1), so a model or prompt change is not
       mistaken for a forwarding fault
     """
     arguments_case = build_case()
@@ -264,9 +265,12 @@ def test_mcp_tool_arguments_reach_the_server(
         "The fixture MCP server did not receive the arguments object the model supplied "
         "(an argument was stripped, renamed, retyped or split in forwarding)",
     )
+    # Compared as canonical-JSON digests, not with Python equality, so 4217.0 or "4217"
+    # for 4217, and True for 1, are different objects.
     assert_that(
-        supplied_arguments,
-        equal_to(arguments_case.arguments),
+        echo_marker(supplied_arguments),
+        equal_to(echo_marker(arguments_case.arguments)),
         "The model sent a different arguments object than requested (a model or prompt "
-        "change, not a forwarding fault)",
+        "change, not a forwarding fault): "
+        f"expected {arguments_case.arguments!r}, actual {supplied_arguments!r}",
     )
