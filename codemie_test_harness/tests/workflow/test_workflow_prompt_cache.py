@@ -21,15 +21,15 @@ cache or the platform's response cache can answer the request. Every run sends a
 user input, so the platform's response cache never answers a repeated run of one workflow.
 
 A ``disable_cache=true`` run is checked against a warm cache: enabled runs of the same
-workflow go first until one reads its prefix from the cache, and the disabled run must then
-neither read nor write. A cold ``disable_cache=false`` run must write the cache.
+workflow go first until one reads its prefix from the cache, and each of several disabled runs
+must then neither read nor write. A cold ``disable_cache=false`` run must write the cache.
 """
 
 import uuid
 
 import pytest
 from codemie_sdk.models.workflow import ExecutionStatus
-from hamcrest import assert_that, equal_to, greater_than, has_entries
+from hamcrest import assert_that, equal_to, greater_than, has_entries, only_contains
 
 from codemie_test_harness.tests.enums.model_types import ModelTypes
 from codemie_test_harness.tests.test_data.llm_test_data import AWS_ENVS
@@ -86,6 +86,12 @@ _CACHED = has_entries(
 # enabled run may miss a warm entry; warm-up runs repeat until one reads it.
 _MAX_WARM_UP_RUNS = 4
 
+# The region a run's agent lands in is not visible, so one disabled run can show 0 reads only
+# because it reached a cold region. Every one of several disabled runs must show 0 reads: with
+# about 4 in 10 requests landing cold, a flag that still allowed reads would pass all three
+# about 6% of the time instead of 40%.
+_DISABLED_RUNS = 3
+
 
 def _start(workflow_utils, workflow, disable_cache: bool) -> str:
     return workflow_utils.start_execution_with_disable_cache(
@@ -136,6 +142,11 @@ def _warm_up(run) -> None:
     )
 
 
+def _disabled_runs(run) -> list:
+    """Call ``run()`` (a disabled run) ``_DISABLED_RUNS`` times; return each tokens_usage."""
+    return [run() for _ in range(_DISABLED_RUNS)]
+
+
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.workflow
 @pytest.mark.llm
@@ -152,9 +163,9 @@ def test_workflow_execution_with_disable_cache_true_ignores_a_warm_cache(
     _warm_up(lambda: _run(workflow_utils, workflow, disable_cache=False))
 
     assert_that(
-        _run(workflow_utils, workflow, disable_cache=True),
-        _NOT_CACHED,
-        "an execution started with disable_cache=true",
+        _disabled_runs(lambda: _run(workflow_utils, workflow, disable_cache=True)),
+        only_contains(_NOT_CACHED),
+        "executions started with disable_cache=true",
     )
 
 
@@ -202,14 +213,16 @@ def test_resume_with_disable_cache_true_ignores_a_warm_cache_of_an_enabled_run(
     )
 
     assert_that(
-        _run_with_resume(
-            workflow_utils,
-            workflow,
-            start_disable_cache=False,
-            resume_disable_cache=True,
+        _disabled_runs(
+            lambda: _run_with_resume(
+                workflow_utils,
+                workflow,
+                start_disable_cache=False,
+                resume_disable_cache=True,
+            )
         ),
-        _NOT_CACHED,
-        "a run started with disable_cache=false and resumed with disable_cache=true",
+        only_contains(_NOT_CACHED),
+        "runs started with disable_cache=false and resumed with disable_cache=true",
     )
 
 

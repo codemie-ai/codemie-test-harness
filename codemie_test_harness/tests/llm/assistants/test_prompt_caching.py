@@ -82,6 +82,12 @@ _SHORT_TURNS_BELOW_MINIMUM = 4
 # Warm-up requests sent to make sure a cache entry is readable before a disabled request.
 _MAX_WARM_UP_REQUESTS = 4
 
+# The cache is per Bedrock region and the region a request lands in is not visible, so one
+# disabled request can show 0 reads only because it reached a cold region. Every one of
+# several disabled requests must show 0 reads: with about 4 in 10 requests landing cold, a
+# flag that still allowed reads would pass all three about 6% of the time instead of 40%.
+_DISABLED_REQUESTS = 3
+
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 
 
@@ -362,6 +368,14 @@ def _chat_turn(assistant_utils, conversation_utils, assistant, disable_cache: bo
     return conversation_utils.get_conversation_by_id(conversation_id).history[1]
 
 
+def _disabled_chat_turns(assistant_utils, conversation_utils, assistant) -> list:
+    """Send ``_DISABLED_REQUESTS`` chat requests with ``disable_cache=true``; return their turns."""
+    return [
+        _chat_turn(assistant_utils, conversation_utils, assistant, disable_cache=True)
+        for _ in range(_DISABLED_REQUESTS)
+    ]
+
+
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.llm
 @pytest.mark.assistant
@@ -393,16 +407,18 @@ def test_chat_request_with_disable_cache_true_neither_reads_nor_writes_the_cache
         "control: with caching on, a request must read the prefix from the cache",
     )
 
-    disabled_turn = _chat_turn(
-        assistant_utils, conversation_utils, created_assistant, disable_cache=True
+    disabled_turns = _disabled_chat_turns(
+        assistant_utils, conversation_utils, created_assistant
     )
-    # inputTokens > 0 shows the request reached the provider rather than a response cache.
+    # inputTokens > 0 shows each request reached the provider rather than a response cache.
     assert_that(
-        disabled_turn,
-        has_properties(
-            inputTokens=greater_than(0),
-            cacheCreationInputTokens=0,
-            cacheReadInputTokens=0,
+        disabled_turns,
+        only_contains(
+            has_properties(
+                inputTokens=greater_than(0),
+                cacheCreationInputTokens=0,
+                cacheReadInputTokens=0,
+            )
         ),
         "disable_cache=true must neither read the warm cache entry nor write one",
     )
