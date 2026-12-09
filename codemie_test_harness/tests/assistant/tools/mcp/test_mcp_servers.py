@@ -16,6 +16,7 @@ from copy import deepcopy
 
 from codemie_test_harness.tests.conftest import COMMON_ASSISTANT_SYSTEM_PROMPT
 from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
+from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.enums.tools import (
     McpServerTime,
     McpServerFetch,
@@ -127,6 +128,23 @@ def test_assistant_with_mcp_server(
     similarity_check.check_similarity(response, expected_response)
 
 
+def keycloak_provisioning_keys() -> tuple:
+    """Settings isolated_user needs to create its user, none on a local-auth stand.
+
+    An external identity provider creates the user through KeycloakUtils, which raises
+    without these two settings (tests/utils/keycloak_utils.py, ``_admin_credentials``); a
+    local-auth stand creates it through the platform admin API. When the stand cannot be
+    resolved yet, the settings are required, so the gate names them instead of a setup
+    error."""
+    try:
+        if EnvironmentResolver.uses_local_auth():
+            return ()
+    except ValueError:
+        pass
+    return ("KEYCLOAK_ADMIN_USERNAME", "KEYCLOAK_KEY")
+
+
+@pytest.mark.requires_setting(*keycloak_provisioning_keys())
 @pytest.mark.assistant
 @pytest.mark.mcp
 @pytest.mark.api
