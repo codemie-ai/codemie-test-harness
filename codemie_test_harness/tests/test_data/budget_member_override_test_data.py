@@ -14,6 +14,8 @@
 
 """Test data for project admin member budget override tests."""
 
+import re
+
 MEMBER_OVERRIDE_MAX = 40.0
 MEMBER_OVERRIDE_SOFT = 20.0
 DENIED_OVERRIDE_MAX = 10.0
@@ -26,3 +28,15 @@ DENIED_MUTATIONS = [
     ("clear_member_override", ()),
 ]
 DENIED_MUTATION_IDS = ["patch_override", "delete_override"]
+
+# Note the member Budget Override modal shows while 'Use project allocation' is pending;
+# {categories} lists the categories to reset in table order ("Platform", "Platform and CLI").
+RESETS_ON_SAVE_NOTE = (
+    "{categories} will return to the project allocation when you save. "
+    "Final limits are confirmed after saving."
+)
+RESETS_ON_SAVE_NOTE_PATTERN = re.compile(
+    r"will return to the project allocation when you save\."
+)
+# A member's own override value typed into a reset category, to keep it overridden.
+MEMBER_OVERRIDE_EDITED_MAX = 35.0
