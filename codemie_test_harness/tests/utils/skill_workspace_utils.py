@@ -18,6 +18,8 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
 
+from requests import HTTPError
+
 from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
     SEED_PROMPT,
     SKILL_FOLDER_ID_LENGTH,
@@ -25,6 +27,9 @@ from codemie_test_harness.tests.test_data.skill_workspace_test_data import (
     BundleFile,
 )
 from codemie_test_harness.tests.utils.workspace_script_utils import build_file_token
+
+# The reason the platform gives when a send arrives while another answer runs in the conversation.
+TURN_RUNNING_REASON = "turn_running"
 
 
 def skill_folder(skill) -> str:
@@ -60,13 +65,36 @@ def send_message(assistant_utils, assistant, conversation_id: str) -> str:
     )
 
 
+def is_turn_running(error: HTTPError) -> bool:
+    """Whether the platform refused a send because another answer is still running in the conversation."""
+    if error.response is None or error.response.status_code != 409:
+        return False
+    try:
+        details = (error.response.json().get("error") or {}).get("details") or {}
+    except ValueError:
+        return False
+    return details.get("reason") == TURN_RUNNING_REASON
+
+
 def send_messages_in_parallel(
     assistant_utils, assistant, conversation_id: str, count: int
-) -> list[str]:
-    """Send ``count`` messages at the same moment in one conversation and return the replies."""
+) -> list[str | HTTPError]:
+    """Send ``count`` messages at the same moment in one conversation.
+
+    Returns each request's reply, or its refusal when the platform answered 409 ``turn_running``:
+    a conversation runs one answer at a time. Any other failure is raised.
+    """
     with ThreadPoolExecutor(max_workers=count) as pool:
         futures = [
             pool.submit(send_message, assistant_utils, assistant, conversation_id)
             for _ in range(count)
         ]
-        return [future.result() for future in futures]
+        results: list[str | HTTPError] = []
+        for future in futures:
+            try:
+                results.append(future.result())
+            except HTTPError as error:
+                if not is_turn_running(error):
+                    raise
+                results.append(error)
+        return results

@@ -34,14 +34,27 @@ from __future__ import annotations
 
 import pytest
 import requests
-from hamcrest import assert_that, equal_to, contains_string, greater_than
+from hamcrest import (
+    assert_that,
+    equal_to,
+    contains_string,
+    greater_than,
+    has_length,
+    has_entries,
+)
+from requests import HTTPError
 
 from codemie_sdk.models.assistant import ToolCallAction, ToolCallResumeRequest
 from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL
 from codemie_test_harness.tests.enums.tools import ResearchToolName
 from codemie_test_harness.tests.test_data.tool_call_permissions_test_data import (
+    DECISION_NOT_PENDING_MESSAGE,
     approval_research_tools,
+    feed_decision_actions,
+    get_approval_tool_prompt,
 )
+from codemie_test_harness.tests.utils.base_utils import assert_error_details
+from codemie_test_harness.tests.utils.conversation_utils import read_ndjson
 from codemie_test_harness.tests.utils.client_factory import get_client
 
 
@@ -406,3 +419,115 @@ def test_multi_tool_assistant_interrupts_for_each_research_tool(
             conversation_utils.delete_conversation(conversation_id)
         except Exception:
             pass
+
+
+# ---------------------------------------------------------------------------
+# Decision through the conversation feed (POST /v1/conversations/{id}/decisions)
+# ---------------------------------------------------------------------------
+
+
+# @case s1-agent-in-the-chat_TC_001
+@pytest.mark.api
+@pytest.mark.assistant
+@pytest.mark.parametrize(
+    "action, opposite_action, decided_state", feed_decision_actions
+)
+def test_pending_decision_is_answered_through_conversation_feed(
+    action: ToolCallAction,
+    opposite_action: ToolCallAction,
+    decided_state: str,
+    approval_tool: ResearchToolName,
+    approval_feed_conversation: str,
+    conversation_utils,
+):
+    """
+    A tool call paused for approval is decided on the conversation feed routes:
+    the send route streams the turn, the events stream opens with the
+    conversation state, the state reads ``waiting`` with the call pending, the
+    decision answers with its ack and the resumed turn, and a second, opposite
+    decision on the same item is refused because it is no longer pending.
+    """
+    conversation_id = approval_feed_conversation
+
+    # Step 1: POST /messages — 200 NDJSON generation lines, read to the end
+    response = conversation_utils.send_message(
+        conversation_id, get_approval_tool_prompt(approval_tool)
+    )
+    assert_that(response.status_code, equal_to(200), "POST /messages must return 200")
+    assert_that(
+        response.headers.get("content-type", ""),
+        contains_string(_NDJSON_MEDIA_TYPE),
+        "POST /messages must stream application/x-ndjson",
+    )
+    sent_lines = read_ndjson(response)
+    assert_that(
+        sent_lines,
+        has_length(greater_than(0)),
+        "POST /messages must stream at least one generation line",
+    )
+    assert_that(
+        sent_lines[-1].get("last"),
+        equal_to(True),
+        f"The send stream must end with last=True; got {sent_lines[-1]}",
+    )
+
+    # Step 2: GET /events (no cursor) opens with conversation_state; GET /state is waiting
+    page = conversation_utils.read_events_page(conversation_id)
+    assert_that(
+        page[0].event,
+        equal_to("conversation_state"),
+        f"An events stream with no cursor must open with conversation_state; got {page}",
+    )
+    state = conversation_utils.get_state(conversation_id)
+    assert_that(
+        state.state.reply,
+        equal_to("waiting"),
+        f"The state must be waiting while the {approval_tool.value} call is pending",
+    )
+    pending = [
+        event.data["item"]
+        for event in page
+        if event.event == "decision" and event.data["item"]["state"] == "pending"
+    ]
+    assert_that(
+        pending,
+        has_length(1),
+        f"The events stream must carry the one pending {approval_tool.value} call",
+    )
+    item_id = pending[0]["item_id"]
+
+    # Step 3: POST /decisions — 200 NDJSON: the ack, then the resumed turn's lines
+    response = conversation_utils.decide(conversation_id, item_id, action)
+    assert_that(
+        response.status_code,
+        equal_to(200),
+        f"POST /decisions action={action.value} must return 200",
+    )
+    assert_that(
+        response.headers.get("content-type", ""),
+        contains_string(_NDJSON_MEDIA_TYPE),
+        "POST /decisions must stream application/x-ndjson",
+    )
+    decision_lines = read_ndjson(response)
+    assert_that(
+        decision_lines[0].get("context", {}).get("decision", {}),
+        has_entries(item_id=item_id, state=decided_state),
+        f"The first line must be the ack of the decision; got {decision_lines[0]}",
+    )
+    assert_that(
+        decision_lines,
+        has_length(greater_than(1)),
+        "The resumed turn's lines must follow the ack",
+    )
+    assert_that(
+        decision_lines[-1].get("last"),
+        equal_to(True),
+        f"The decision stream must end with last=True; got {decision_lines[-1]}",
+    )
+
+    # Step 4: the opposite decision on the same item — 409, no longer pending
+    with pytest.raises(HTTPError) as exc_info:
+        conversation_utils.decide(conversation_id, item_id, opposite_action)
+    assert_error_details(
+        exc_info.value.response, 409, DECISION_NOT_PENDING_MESSAGE, field="message"
+    )

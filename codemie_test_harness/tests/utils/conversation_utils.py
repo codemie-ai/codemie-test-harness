@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+
 import requests
 from typing import List, Union, Optional, Dict
 from requests import HTTPError
@@ -30,8 +34,13 @@ from codemie_sdk.models.conversation import (
     FeedbackCreateResponse,
     FeedbackDeleteRequest,
     FeedbackMark,
+    BaseResponse,
+    ConversationDecisionRequest,
+    ConversationFeedEvent,
+    ConversationMessageRequest,
+    ConversationStateItem,
 )
-from codemie_sdk.models.assistant import AssistantChatRequest
+from codemie_sdk.models.assistant import AssistantChatRequest, ToolCallAction
 
 from codemie_test_harness.tests.utils.base_utils import BaseUtils
 
@@ -39,6 +48,35 @@ from codemie_test_harness.tests.utils.base_utils import BaseUtils
 # The history upsert route requires ``assistant_id`` and documents it as "can be placeholder
 # for imports"; the SDK request model leaves it optional, so a CLI sync has to send one.
 CLI_IMPORT_ASSISTANT_ID = "cli-import"
+
+# The events stream sends a keep-alive comment after HEARTBEAT_S (15 s) of nothing new, so a
+# read waits longer than that for the end of its first page.
+EVENTS_READ_TIMEOUT_S = 30
+
+
+def read_ndjson(response: requests.Response) -> List[dict]:
+    """Every JSON object of a streamed NDJSON response, read to the end; closes the response."""
+    decoder = json.JSONDecoder()
+    buffer = ""
+    lines: List[dict] = []
+    try:
+        for raw_chunk in response.iter_content(chunk_size=None):
+            if not raw_chunk:
+                continue
+            buffer += (
+                raw_chunk.decode("utf-8") if isinstance(raw_chunk, bytes) else raw_chunk
+            )
+            while buffer.strip():
+                buffer = buffer.lstrip()
+                try:
+                    line, end = decoder.raw_decode(buffer)
+                except json.JSONDecodeError:
+                    break
+                buffer = buffer[end:]
+                lines.append(line)
+    finally:
+        response.close()
+    return lines
 
 
 class ConversationUtils(BaseUtils):
@@ -316,3 +354,84 @@ class ConversationUtils(BaseUtils):
             return 200
         except HTTPError as e:
             return e.response.status_code
+
+    # Conversation feed: send, state, stop, decisions and the events stream
+
+    def send_message(
+        self, conversation_id: str, text: str, assistant_id: Optional[str] = None
+    ) -> requests.Response:
+        """POST /v1/conversations/{id}/messages; the streamed NDJSON response, unread."""
+        request = ConversationMessageRequest(text=text, assistant_id=assistant_id)
+        return self.client.conversations.send_message(conversation_id, request)
+
+    def send_message_in_background(self, conversation_id: str, text: str) -> Future:
+        """Send a message and read its NDJSON lines on a worker thread.
+
+        The returned future holds the lines once the reply ends, so the caller can act on the
+        conversation (read its state, stop it) while the reply runs.
+        """
+        executor = ThreadPoolExecutor(max_workers=1)
+        future = executor.submit(
+            lambda: read_ndjson(self.send_message(conversation_id, text))
+        )
+        executor.shutdown(wait=False)
+        return future
+
+    def get_state(self, conversation_id: str) -> ConversationStateItem:
+        """GET /v1/conversations/{id}/state."""
+        return self.client.conversations.get_state(conversation_id)
+
+    def wait_for_reply(
+        self, conversation_id: str, predicate, timeout: float = 60.0
+    ) -> ConversationStateItem:
+        """Poll the state until ``predicate(state.reply)`` holds or ``timeout`` elapses.
+
+        Returns the last state read, whether or not the predicate held: assert on it.
+        """
+        deadline = time.monotonic() + timeout
+        item = self.get_state(conversation_id)
+        while not predicate(item.state.reply) and time.monotonic() < deadline:
+            time.sleep(0.5)
+            item = self.get_state(conversation_id)
+        return item
+
+    def stop(self, conversation_id: str) -> BaseResponse:
+        """POST /v1/conversations/{id}/stop."""
+        return self.client.conversations.stop(conversation_id)
+
+    def decide(
+        self, conversation_id: str, item_id: str, action: ToolCallAction
+    ) -> requests.Response:
+        """POST /v1/conversations/{id}/decisions; the streamed NDJSON response, unread."""
+        request = ConversationDecisionRequest(item_id=item_id, action=action)
+        return self.client.conversations.decide(conversation_id, request)
+
+    def read_events_page(
+        self,
+        conversation_id: str,
+        cursor: Optional[str] = None,
+        last_event_id: Optional[str] = None,
+    ) -> List[ConversationFeedEvent]:
+        """Open GET /v1/conversations/{id}/events and read its first page, then close it.
+
+        The server sends each page's events and puts the page's cursor on the last one as its
+        ``id``; a page with nothing new is one keep-alive comment. The opening retry hint is
+        left out. Raises ``HTTPError`` when the server refuses the stream.
+        """
+        events = self.client.conversations.events(
+            conversation_id,
+            cursor=cursor,
+            last_event_id=last_event_id,
+            timeout=EVENTS_READ_TIMEOUT_S,
+        )
+        page: List[ConversationFeedEvent] = []
+        try:
+            for event in events:
+                if event.retry is not None:
+                    continue
+                page.append(event)
+                if event.id is not None or event.comment is not None:
+                    break
+        finally:
+            events.close()
+        return page
