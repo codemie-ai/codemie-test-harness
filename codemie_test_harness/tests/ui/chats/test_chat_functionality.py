@@ -717,16 +717,15 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     """
     chat_id = isolated_user_new_conversation.get("id")
     chat_page = ChatPage(page)
-    page.set_viewport_size({"width": 1920, "height": 980})
-    chat_page.navigate_to(chat_id)
-    chat_page.model_selector_button.wait_for(state="visible", timeout=15000)
+    chat_page.open_conversation(chat_id)
+    chat_page.wait_for_model_selector()
     chat_page.dismiss_guided_tour_if_shown()
     chat_page.install_message_failure_injector()
     chat_page.arm_message_failure(failure_mode)
 
     chat_page.send_message(FAILED_FIRST_MESSAGE)
     chat_page.should_have_injected_message_failure(failure_mode)
-    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
 
     chat_page.should_have_message_composer_enabled()
     chat_page.type_message_without_sending(RECOVERY_SECOND_MESSAGE)
@@ -735,13 +734,16 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
 
     chat_page.reopen_chat_from_sidebar(chat_id)
     chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
-    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
 
     chat_page.disarm_message_failure()
-    chat_page.should_send_message_to_server(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_send_message_to_server_and_get_reply(
+        RECOVERY_SECOND_MESSAGE, reply_number=2
+    )
     chat_page.should_have_message_sent(RECOVERY_SECOND_MESSAGE)
     chat_page.should_have_assistant_message_count(2)
+    chat_page.should_not_show_text_in_assistant_turn(2, CHAT_ERROR_MESSAGE)
     # Checked again once the reopened chat has answered: the failed turn is still listed,
     # not only in a render from before the refetch was applied.
     chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
-    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
+    chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)

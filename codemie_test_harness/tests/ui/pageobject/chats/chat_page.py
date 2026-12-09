@@ -2782,6 +2782,20 @@ class ChatPage(BasePage):
         """Name button of the chat in the sidebar list (id ``chat-name-<chat id>``, ChatListItem.tsx)."""
         return self.page.locator(f"#chat-name-{chat_id}")
 
+    @property
+    def assistant_turn(self) -> Locator:
+        """Assistant turns of the chat in order, one per question (ChatAiMessage.tsx,
+        ``data-onboarding="chat-ai-message"``); a turn holds its reply and its "Processed in" line."""
+        return self.chat_history_container.locator(
+            '[data-onboarding="chat-ai-message"]'
+        )
+
+    @step
+    def wait_for_model_selector(self, timeout: int = 15000):
+        """Wait until the composer's model selector is shown, so a message can be sent."""
+        self.model_selector_button.wait_for(state="visible", timeout=timeout)
+        return self
+
     @step
     def install_message_failure_injector(self):
         """Wrap window.fetch in the loaded page so a sent message's response can be made to fail.
@@ -2871,6 +2885,53 @@ class ChatPage(BasePage):
     def should_have_assistant_message_count(self, count: int, timeout: int = 60000):
         """Verify the chat shows exactly ``count`` assistant messages."""
         expect(self.assistant_message).to_have_count(count, timeout=timeout)
+        return self
+
+    @step
+    def should_send_message_to_server_and_get_reply(
+        self, message: str, reply_number: int, timeout: int = 120000
+    ):
+        """Send ``message``, verify the server accepted it, and wait until its reply has finished.
+
+        The completion check is the one of send_message_and_wait_for_reply, scoped to the
+        turn of this reply: its "Processed in" line is shown, its reply text is not blank,
+        and the composer is idle again.
+
+        Args:
+            message: The message text to send
+            reply_number: Ordinal of the assistant turn answering it (1 for the first turn)
+            timeout: Timeout in milliseconds
+        """
+        self.should_send_message_to_server(message)
+        turn = self.assistant_turn.nth(reply_number - 1)
+        expect(
+            turn.locator("div.text-text-quaternary").filter(has_text="Processed in")
+        ).to_be_visible(timeout=timeout)
+        expect(
+            turn.locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        ).to_be_visible(timeout=timeout)
+        self.wait_for_idle_state(timeout=timeout)
+        return self
+
+    @step
+    def should_show_text_in_assistant_turn(
+        self, turn_number: int, text: str, timeout: int = 30000
+    ):
+        """The assistant turn ``turn_number`` (1 for the first) shows ``text``."""
+        expect(self.assistant_turn.nth(turn_number - 1)).to_contain_text(
+            text, timeout=timeout
+        )
+        return self
+
+    @step
+    def should_not_show_text_in_assistant_turn(self, turn_number: int, text: str):
+        """The assistant turn ``turn_number`` (1 for the first) does not show ``text``.
+
+        Check it only once that turn has finished, or it passes on a reply still streaming.
+        """
+        expect(self.assistant_turn.nth(turn_number - 1)).not_to_contain_text(text)
         return self
 
     # ==================== MCP AUTH GATE (discovery/sign-in failure prompts) ====================
