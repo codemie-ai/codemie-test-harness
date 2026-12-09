@@ -143,13 +143,18 @@ def personal_project_recipient(request, keycloak_utils):
     """A fresh user whose personal project name is `request.param(<stored e-mail>)`.
 
     Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The auth server attaches
-    the project name to the user (create_test_user), so the project list shows it as given
-    while the backend stores the e-mail in lower case. Deleted after the test.
+    only the project name to the user (create_test_user, project_only), so it is the first
+    project created and the personal project takes its spelling, while the backend stores
+    the e-mail in lower case. Deleted after the test.
     """
     email = user_email("casing")
     project_name = request.param(email)
     with new_logged_in_user(
-        keycloak_utils, email, admin=True, project_name=project_name
+        keycloak_utils,
+        email,
+        admin=True,
+        project_name=project_name,
+        project_only=True,
     ) as user:
         profile = user.client.users.about_me()
         assert_that(
