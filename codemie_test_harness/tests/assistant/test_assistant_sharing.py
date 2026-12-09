@@ -23,6 +23,7 @@ granting, revoking and deleting a shared assistant.
 """
 
 import json
+from typing import NamedTuple
 
 import pytest
 from hamcrest import (
@@ -45,7 +46,15 @@ from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 
 from codemie_test_harness.tests import PROJECT
 from codemie_test_harness.tests.enums.tools import GitTool, Toolkit
+from codemie_test_harness.tests.test_data.assistant_project_filter_test_data import (
+    LIST_SCOPES,
+    MARKETPLACE_SCOPE,
+    OTHER_USER_EMAIL_CASINGS,
+    PERSONAL_PROJECT_NAME_CASINGS,
+    VISIBLE_TO_USER_SCOPE,
+)
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
+from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import (
     assert_error_details,
     assert_response,
@@ -53,6 +62,11 @@ from codemie_test_harness.tests.utils.base_utils import (
 )
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
+    new_logged_in_user,
+    user_email,
+)
 
 NOT_A_SHARABLE_INTERNAL_USER = "User {uid} is not a sharable internal user"
 OWNER_ONLY_MESSAGE = "Only the assistant owner can share or revoke access"
@@ -115,6 +129,71 @@ def project_member_grantee(platform_user, user_utils):
         user_utils.remove_user_from_project(platform_user.user_id, PROJECT)
     except Exception:
         pass
+
+
+class PersonalProjectRecipient(NamedTuple):
+    """A fresh user plus the name its personal project has in the project list."""
+
+    user: LoggedInUser
+    project_name: str
+
+
+@pytest.fixture
+def personal_project_recipient(request, keycloak_utils):
+    """A fresh user whose personal project name is `request.param(<stored e-mail>)`.
+
+    Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The auth server attaches
+    the project name to the user (create_test_user), so the project list shows it as given
+    while the backend stores the e-mail in lower case. Deleted after the test.
+    """
+    email = user_email("casing")
+    project_name = request.param(email)
+    with new_logged_in_user(
+        keycloak_utils, email, admin=True, project_name=project_name
+    ) as user:
+        profile = user.client.users.about_me()
+        assert_that(
+            profile.email,
+            equal_to(email),
+            "the backend should store the e-mail the user was created with",
+        )
+        assert_that(
+            profile.applications,
+            has_item(project_name),
+            "the personal project name should be listed among the user's projects",
+        )
+        assert_that(
+            project_name.lower(),
+            equal_to(email),
+            "the project name should differ from the stored e-mail at most in letter case",
+        )
+        yield PersonalProjectRecipient(user, project_name)
+
+
+@pytest.fixture
+def personal_project_assistant(personal_project_recipient):
+    """An assistant the recipient created in their own personal project; deleted after the test."""
+    recipient_utils = AssistantUtils(personal_project_recipient.user.client)
+    assistant = recipient_utils.create_assistant(
+        project_name=personal_project_recipient.project_name
+    )
+    yield assistant
+    try:
+        recipient_utils.delete_assistant(assistant)
+    except Exception:
+        pass
+
+
+def _ids_under_project_filter(list_client, scope, project, search):
+    """Ids of the assistants `list_client` gets for `scope`, filtered by one project and a name search."""
+    return [
+        a.id
+        for a in list_client.assistants.list(
+            scope=scope,
+            filters={"project": [project], "search": search},
+            per_page=200,
+        )
+    ]
 
 
 def _find_active_external_user(user_utils):
@@ -453,6 +532,111 @@ def test_shared_assistant_findable_under_recipient_personal_project(
         [a.id for a in personal_project_view],
         has_item(assistant.id),
         "the shared assistant should be findable under B's personal project filter",
+    )
+
+
+# ---------------------------------------------------------------------------
+# The personal-project filter matches the project name whatever its letter case
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "personal_project_recipient", PERSONAL_PROJECT_NAME_CASINGS, indirect=True
+)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_shared_assistant_listed_under_personal_project_filter_visible_to_me(
+    assistant_factory, client, personal_project_recipient, personal_project_assistant
+):
+    # @case TC-001
+    assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
+    recipient = personal_project_recipient.user
+    project_name = personal_project_recipient.project_name
+
+    client.assistants.share(assistant.id, [recipient.user_id])
+
+    shared_ids = _ids_under_project_filter(
+        recipient.client, VISIBLE_TO_USER_SCOPE, project_name, assistant.name
+    )
+    assert_that(
+        shared_ids,
+        has_item(assistant.id),
+        "the assistant shared by name should be listed under the recipient's personal "
+        "project filter, whatever the casing of the project name",
+    )
+
+    own_ids = _ids_under_project_filter(
+        recipient.client,
+        VISIBLE_TO_USER_SCOPE,
+        project_name,
+        personal_project_assistant.name,
+    )
+    assert_that(
+        own_ids,
+        has_item(personal_project_assistant.id),
+        "an assistant created in the recipient's personal project should stay listed",
+    )
+
+
+@pytest.mark.parametrize(
+    "personal_project_recipient", PERSONAL_PROJECT_NAME_CASINGS, indirect=True
+)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_shared_assistant_listed_under_personal_project_filter_with_marketplace(
+    assistant_factory, client, personal_project_recipient
+):
+    # @case TC-002
+    assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
+    recipient = personal_project_recipient.user
+
+    client.assistants.share(assistant.id, [recipient.user_id])
+
+    shared_ids = _ids_under_project_filter(
+        recipient.client,
+        MARKETPLACE_SCOPE,
+        personal_project_recipient.project_name,
+        assistant.name,
+    )
+    assert_that(
+        shared_ids,
+        has_item(assistant.id),
+        "the assistant shared by name should be listed under the recipient's personal "
+        "project filter in the marketplace-inclusive list, whatever the casing of the "
+        "project name",
+    )
+
+
+@pytest.mark.parametrize("scope", LIST_SCOPES)
+@pytest.mark.parametrize("other_email_casing", OTHER_USER_EMAIL_CASINGS)
+@pytest.mark.assistant
+@pytest.mark.api
+def test_other_users_personal_project_filter_adds_no_named_share(
+    assistant_factory, client, regular_client, platform_user, scope, other_email_casing
+):
+    # @case TC-003
+    assistant = assistant_factory.create()
+    recipient_id = regular_client.users.about_me().user_id
+
+    client.assistants.share(assistant.id, [recipient_id])
+
+    visible_without_filter = regular_client.assistants.list(
+        filters={"search": assistant.name}, per_page=200
+    )
+    assert_that(
+        [a.id for a in visible_without_filter],
+        has_item(assistant.id),
+        "the recipient should see the shared assistant by its name when no project filter is set",
+    )
+
+    filtered_ids = _ids_under_project_filter(
+        regular_client, scope, other_email_casing(platform_user.email), assistant.name
+    )
+    assert_that(
+        filtered_ids,
+        is_not(has_item(assistant.id)),
+        "filtering by another user's personal project must not add the assistants "
+        "shared with the recipient by name",
     )
 
 
