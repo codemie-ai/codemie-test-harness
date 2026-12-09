@@ -75,7 +75,8 @@ def test_external_account_sees_hosted_applications_as_unavailable(
     )
 
     with pytest.raises(HTTPError) as live_refused:
-        external_account_hosted.download_original(app.id)
+        with external_account_hosted.download_original(app.id):
+            pass
     assert_that(
         error_status(live_refused.value),
         equal_to(403),
@@ -88,7 +89,8 @@ def test_external_account_sees_hosted_applications_as_unavailable(
     )
 
     with pytest.raises(HTTPError) as version_refused:
-        external_account_hosted.download_original(app.id, app.active_version_id)
+        with external_account_hosted.download_original(app.id, app.active_version_id):
+            pass
     assert_that(
         error_status(version_refused.value),
         equal_to(403),

@@ -74,7 +74,8 @@ def should_be_the_original(downloaded, artifact, content_type: str, what: str) -
 def should_be_hidden(call, what: str) -> None:
     """``call`` is answered as if the application did not exist: 404 NOT_FOUND, a JSON error, no file."""
     with pytest.raises(HTTPError) as hidden:
-        call()
+        with call():
+            pass
     response = hidden.value.response
     assert_that(
         error_status(hidden.value), equal_to(HIDDEN_FROM_READER), f"{what}: status"
@@ -169,7 +170,8 @@ def test_live_original_of_an_application_without_a_live_version_is_not_found(
     hosted_owner.apps.upload_accepted_version(app.id, html_artifact())
 
     with pytest.raises(HTTPError) as refused:
-        hosted_owner.service.download_original(app.id)
+        with hosted_owner.service.download_original(app.id):
+            pass
 
     assert_that(
         error_status(refused.value),
@@ -234,7 +236,8 @@ def test_version_that_is_not_accepted_is_refused_and_flagged_not_downloadable(
     )
 
     with pytest.raises(HTTPError) as refused:
-        hosted_owner.service.download_original(app.id, version.id)
+        with hosted_owner.service.download_original(app.id, version.id):
+            pass
 
     assert_that(
         error_status(refused.value), equal_to(HIDDEN_FROM_READER), "no original to send"
@@ -262,7 +265,8 @@ def test_unknown_version_original_is_not_found(hosted_live_app, hosted_owner):
     app, _ = hosted_live_app
 
     with pytest.raises(HTTPError) as refused:
-        hosted_owner.service.download_original(app.id, str(uuid4()))
+        with hosted_owner.service.download_original(app.id, str(uuid4())):
+            pass
 
     assert_that(
         error_status(refused.value),

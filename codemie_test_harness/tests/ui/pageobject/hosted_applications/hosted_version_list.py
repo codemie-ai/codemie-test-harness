@@ -35,6 +35,11 @@ class HostedVersionList(HostedPageBase):
         """Heading of the Versions section."""
         return self.page.get_by_role("heading", name="Versions", exact=True)
 
+    @property
+    def access_link_heading(self) -> Locator:
+        """Heading of the 'ACCESS LINK' section, drawn in the same pass as the Versions section."""
+        return self.page.get_by_role("heading", name="ACCESS LINK", exact=True)
+
     def actions_button(self, sequence: int) -> Locator:
         """Button that opens the actions menu of one version row."""
         return self.page.get_by_role(
@@ -56,7 +61,8 @@ class HostedVersionList(HostedPageBase):
 
     @step
     def should_be_absent(self):
-        """The page shows no Versions section and no version actions."""
+        """The loaded page shows no Versions section and no version actions."""
+        expect(self.access_link_heading).to_be_visible()
         expect(self.heading).to_have_count(0)
         expect(self.action_buttons).to_have_count(0)
         return self
