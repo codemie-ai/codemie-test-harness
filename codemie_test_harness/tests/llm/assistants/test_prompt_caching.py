@@ -23,7 +23,7 @@ behaviour appends a fresh ``REQUEST_UUID`` to every prompt, which would make
 each "identical, unchanged" repeated prefix actually differ by that nonce and
 defeat provider cache reuse by test design rather than exercising it.
 
-Each test instead gets a run-unique system prompt (``_unique_system_prompt``).
+Each test instead gets a run-unique system prompt (``prompt_cache_test_data()``).
 An exact repeat of an earlier run's request is answered from the platform's
 response cache without reaching the provider, with every token count at 0, so
 the prefix must be unique per run and stable within the test.
@@ -34,6 +34,7 @@ import uuid
 import pytest
 from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
 from hamcrest import (
+    all_of,
     assert_that,
     greater_than,
     greater_than_or_equal_to,
@@ -43,9 +44,14 @@ from hamcrest import (
     only_contains,
 )
 
-from codemie_test_harness.tests.enums.model_types import ModelTypes
 from codemie_test_harness.tests.enums.tools import FileManagementTool, Toolkit
 from codemie_test_harness.tests.test_data.llm_test_data import AWS_ENVS
+from codemie_test_harness.tests.test_data.prompt_cache_test_data import (
+    PROMPT_CACHE_MODEL,
+    PROVIDER_MIN_CACHE_TOKENS,
+    SHORT_TURN_MESSAGE,
+    prompt_cache_test_data,
+)
 from codemie_test_harness.tests.utils.base_utils import (
     assert_tool_triggered,
     call_until,
@@ -55,29 +61,9 @@ from codemie_test_harness.tests.utils.env_resolver import (
     get_environment,
 )
 
-_AWS_CLAUDE_MODEL = ModelTypes.CLAUDE_4_5_SONNET
-
-# Large enough to clear the provider's per-prefix minimum token count for prompt
-# caching (1024 tokens for Claude Sonnet/Opus); its content is otherwise irrelevant.
-_STABLE_CONTEXT_BLOCK = (
-    "Reference material for this conversation, do not summarize or alter it: "
-    + "The quick brown fox jumps over the lazy dog. " * 400
-)
-
-# Individually well under the provider's per-message cache minimum; several of
-# these combined (across turns) exceed it.
-_SHORT_TURN_MESSAGE = (
-    "Please acknowledge this note and reply with just 'OK'. "
-    + "Note: context padding. " * 40
-)
-
-# The provider's minimum cacheable prefix for Claude Sonnet on Bedrock.
-_PROVIDER_MIN_CACHE_TOKENS = 1024
-
-# About 220 tokens each, so the history grows by about 220 tokens a turn: turns 1-4 stay
-# under the minimum (about 250 to 910 tokens) and turn 5 is the first over it.
-_SHORT_TURNS_BEFORE_MINIMUM = 6
-_SHORT_TURNS_BELOW_MINIMUM = 4
+# SHORT_TURN_MESSAGE turns sent at most while waiting for the history to cross the provider
+# minimum: each adds about 220 tokens, so the crossing is expected around the fifth turn.
+_MAX_SHORT_TURNS = 8
 
 # Warm-up requests sent to make sure a cache entry is readable before a disabled request.
 _MAX_WARM_UP_REQUESTS = 4
@@ -97,10 +83,6 @@ _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
 # stand about 4 in 10 single follow-ups missed. Every follow-up sends the checkpoints again,
 # so a cache read is expected within a few of them.
 _MAX_FOLLOW_UP_TURNS = 4
-
-
-def _unique_system_prompt() -> str:
-    return f"You are a helpful assistant. Run {uuid.uuid4()}."
 
 
 def _follow_up_until_cache_read(ask, conversation_utils, conversation_id: str):
@@ -123,6 +105,27 @@ def _follow_up_until_cache_read(ask, conversation_utils, conversation_id: str):
     )
 
 
+def _short_turns_until_minimum(ask, conversation_utils, conversation_id: str) -> list:
+    """Send short turns with ``ask()`` until one's input reaches the provider minimum, up to
+    ``_MAX_SHORT_TURNS``; return the conversation's assistant turns.
+
+    The crossing turn is found by its measured input tokens rather than by its position, since
+    reply lengths and the deployment's prompt overhead move it. If no turn crosses within the
+    cap, the last turn is still under the minimum and the caller's assertion on it fails.
+    """
+
+    def short_turn():
+        ask()
+        return conversation_utils.get_conversation_by_id(conversation_id).history[-1]
+
+    call_until(
+        short_turn,
+        lambda turn: (turn.inputTokens or 0) >= PROVIDER_MIN_CACHE_TOKENS,
+        _MAX_SHORT_TURNS,
+    )
+    return conversation_utils.get_conversation_by_id(conversation_id).history[1::2]
+
+
 @pytest.mark.skipif(get_environment() not in AWS_ENVS, reason=_SKIP_REASON)
 @pytest.mark.llm
 @pytest.mark.assistant
@@ -136,14 +139,12 @@ def test_repeated_stable_prefix_reuses_bedrock_claude_cache(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_001
     """
+    data = prompt_cache_test_data()
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
+        PROMPT_CACHE_MODEL, system_prompt=data.system_prompt
     )
     conversation_id = str(uuid.uuid4())
-    prompt = (
-        f"{_STABLE_CONTEXT_BLOCK}\n\n"
-        "Based on the reference material above, reply with one word: OK."
-    )
+    prompt = data.stable_prefix_question
 
     def ask():
         assistant_utils.ask_assistant(
@@ -189,44 +190,47 @@ def test_cumulative_short_turns_exceeding_minimum_get_cached(
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_002
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
+        PROMPT_CACHE_MODEL, system_prompt=prompt_cache_test_data().system_prompt
     )
     conversation_id = str(uuid.uuid4())
 
     def ask_short_turn():
         return assistant_utils.ask_assistant(
             created_assistant,
-            _SHORT_TURN_MESSAGE,
+            SHORT_TURN_MESSAGE,
             conversation_id=conversation_id,
             add_request_uuid=False,
         )
 
-    responses = [ask_short_turn() for _ in range(_SHORT_TURNS_BEFORE_MINIMUM)]
+    assistant_turns = _short_turns_until_minimum(
+        ask_short_turn, conversation_utils, conversation_id
+    )
     assert_that(
-        responses,
-        only_contains(has_length(greater_than(0))),
+        assistant_turns,
+        only_contains(has_properties(message=has_length(greater_than(0)))),
         "a turn under the provider's per-message minimum must not be "
         "rejected or skipped for caching eligibility purely for being short",
     )
-
-    assistant_turns = conversation_utils.get_conversation_by_id(
-        conversation_id
-    ).history[1::2]
+    # Every turn before the last stayed under the minimum; the run must have had at least
+    # one, so both sides of the threshold are exercised.
     assert_that(
-        assistant_turns[:_SHORT_TURNS_BELOW_MINIMUM],
-        only_contains(
-            has_properties(
-                inputTokens=less_than(_PROVIDER_MIN_CACHE_TOKENS),
-                cacheCreationInputTokens=0,
-                cacheReadInputTokens=0,
-            )
+        assistant_turns[:-1],
+        all_of(
+            has_length(greater_than(0)),
+            only_contains(
+                has_properties(
+                    inputTokens=less_than(PROVIDER_MIN_CACHE_TOKENS),
+                    cacheCreationInputTokens=0,
+                    cacheReadInputTokens=0,
+                )
+            ),
         ),
         "a prefix under the provider minimum must report no cache write or read",
     )
     assert_that(
-        assistant_turns[_SHORT_TURNS_BELOW_MINIMUM],
+        assistant_turns[-1],
         has_properties(
-            inputTokens=greater_than_or_equal_to(_PROVIDER_MIN_CACHE_TOKENS),
+            inputTokens=greater_than_or_equal_to(PROVIDER_MIN_CACHE_TOKENS),
             cacheCreationInputTokens=greater_than(0),
         ),
         "the first short turn that takes the prefix over the minimum must be cached",
@@ -258,14 +262,12 @@ def test_cache_control_applied_identically_for_stream_and_non_stream(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_003
     """
+    data = prompt_cache_test_data()
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL, system_prompt=_unique_system_prompt()
+        PROMPT_CACHE_MODEL, system_prompt=data.system_prompt
     )
     conversation_id = str(uuid.uuid4())
-    prompt = (
-        f"{_STABLE_CONTEXT_BLOCK}\n\n"
-        "Based on the reference material above, reply with one word: OK."
-    )
+    prompt = data.stable_prefix_question
 
     assistant_utils.ask_assistant(
         created_assistant,
@@ -305,6 +307,7 @@ def test_tool_loop_turns_create_and_reuse_the_cache(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_011
     """
+    data = prompt_cache_test_data()
     code_executor = [
         ToolKitDetails(
             toolkit=Toolkit.FILE_MANAGEMENT,
@@ -312,12 +315,11 @@ def test_tool_loop_turns_create_and_reuse_the_cache(
         )
     ]
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL,
+        PROMPT_CACHE_MODEL,
         toolkits=code_executor,
         system_prompt=(
-            f"{_unique_system_prompt()} You MUST call the code_executor tool to "
-            "compute any arithmetic, then answer with the number only.\n\n"
-            f"{_STABLE_CONTEXT_BLOCK}"
+            "You MUST call the code_executor tool to compute any arithmetic, "
+            f"then answer with the number only.\n\n{data.cacheable_system_prompt}"
         ),
     )
     conversation_id = str(uuid.uuid4())
@@ -390,8 +392,8 @@ def test_chat_request_with_disable_cache_true_neither_reads_nor_writes_the_cache
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_010
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL,
-        system_prompt=f"{_unique_system_prompt()}\n\n{_STABLE_CONTEXT_BLOCK}",
+        PROMPT_CACHE_MODEL,
+        system_prompt=prompt_cache_test_data().cacheable_system_prompt,
     )
 
     warm_up = call_until(
@@ -437,8 +439,8 @@ def test_chat_request_with_disable_cache_false_writes_the_cache(
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_010
     """
     created_assistant = assistant_factory.create(
-        _AWS_CLAUDE_MODEL,
-        system_prompt=f"{_unique_system_prompt()}\n\n{_STABLE_CONTEXT_BLOCK}",
+        PROMPT_CACHE_MODEL,
+        system_prompt=prompt_cache_test_data().cacheable_system_prompt,
     )
 
     enabled_turn = _chat_turn(

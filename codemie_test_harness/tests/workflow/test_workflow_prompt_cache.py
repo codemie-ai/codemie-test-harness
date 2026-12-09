@@ -31,47 +31,15 @@ import pytest
 from codemie_sdk.models.workflow import ExecutionStatus
 from hamcrest import assert_that, equal_to, greater_than, has_entries, only_contains
 
-from codemie_test_harness.tests.enums.model_types import ModelTypes
 from codemie_test_harness.tests.test_data.llm_test_data import AWS_ENVS
+from codemie_test_harness.tests.test_data.prompt_cache_test_data import (
+    claude_agent_workflow,
+    prompt_cache_test_data,
+)
 from codemie_test_harness.tests.utils.base_utils import call_until
 from codemie_test_harness.tests.utils.env_resolver import get_environment
-from codemie_test_harness.tests.utils.yaml_utils import (
-    AssistantModel,
-    StateModel,
-    WorkflowYamlModel,
-)
 
 _SKIP_REASON = "Needs a Bedrock environment (AWS_ENVS in llm_test_data.py)"
-
-_AGENT_STATE = "answer"
-
-# Over the 1024-token minimum Claude Sonnet needs before a prefix is cached.
-_STABLE_CONTEXT_BLOCK = (
-    "Reference material, do not repeat it: "
-    + "The quick brown fox jumps over the lazy dog. " * 400
-)
-
-
-def _claude_agent_workflow(interrupt_before: bool = False) -> WorkflowYamlModel:
-    """One Claude agent state; with ``interrupt_before`` the run pauses before it."""
-    return WorkflowYamlModel(
-        enable_summarization_node=False,
-        assistants=[
-            AssistantModel(
-                id="claude_agent",
-                model=ModelTypes.CLAUDE_4_5_SONNET.value,
-                system_prompt=f"Run {uuid.uuid4()}.\n\n{_STABLE_CONTEXT_BLOCK}",
-            )
-        ],
-        states=[
-            StateModel(
-                id=_AGENT_STATE,
-                assistant_id="claude_agent",
-                task="Reply with the word OK.",
-                interrupt_before=interrupt_before or None,
-            )
-        ],
-    )
 
 
 # input_tokens > 0 shows the agent reached the provider rather than a response cache.
@@ -159,7 +127,7 @@ def test_workflow_execution_with_disable_cache_true_ignores_a_warm_cache(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_009
     """
-    workflow = yaml_workflow(_claude_agent_workflow())
+    workflow = yaml_workflow(claude_agent_workflow(prompt_cache_test_data()))
     _warm_up(lambda: _run(workflow_utils, workflow, disable_cache=False))
 
     assert_that(
@@ -181,7 +149,7 @@ def test_workflow_execution_with_disable_cache_false_writes_the_cache(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_009
     """
-    workflow = yaml_workflow(_claude_agent_workflow())
+    workflow = yaml_workflow(claude_agent_workflow(prompt_cache_test_data()))
 
     assert_that(
         _run(workflow_utils, workflow, disable_cache=False),
@@ -202,7 +170,9 @@ def test_resume_with_disable_cache_true_ignores_a_warm_cache_of_an_enabled_run(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_005
     """
-    workflow = yaml_workflow(_claude_agent_workflow(interrupt_before=True))
+    workflow = yaml_workflow(
+        claude_agent_workflow(prompt_cache_test_data(), interrupt_before=True)
+    )
     _warm_up(
         lambda: _run_with_resume(
             workflow_utils,
@@ -238,7 +208,9 @@ def test_resume_with_disable_cache_false_writes_the_cache_of_a_disabled_run(
 
     # @case claude-prompt-cache-callback-removes-checkpoints_TC_005
     """
-    workflow = yaml_workflow(_claude_agent_workflow(interrupt_before=True))
+    workflow = yaml_workflow(
+        claude_agent_workflow(prompt_cache_test_data(), interrupt_before=True)
+    )
 
     assert_that(
         _run_with_resume(
