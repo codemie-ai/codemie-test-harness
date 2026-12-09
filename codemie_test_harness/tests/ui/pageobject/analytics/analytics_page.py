@@ -25,6 +25,7 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
+from hamcrest import assert_that, contains_exactly, equal_to
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
@@ -151,6 +152,30 @@ class AnalyticsPage(BasePage):
         end = datetime.fromisoformat(query["end_date"][0].replace("Z", "+00:00"))
         return start, end
 
+    @property
+    def end_date_input(self) -> Locator:
+        """End date picker of the filter sidebar (empty while no end date is set)."""
+        return self.page.get_by_placeholder("Select end date and time")
+
+    @property
+    def query_params(self) -> dict[str, list[str]]:
+        """The current URL's query string parsed into a dict (empty values kept)."""
+        return parse_qs(urlparse(self.page.url).query, keep_blank_values=True)
+
+    @property
+    def local_month_start_iso(self) -> str:
+        """First day of the current month, 00:00 in the browser's time zone, as ISO UTC.
+
+        Computed in the page, with the same Date fields the app uses, so the value follows
+        the browser's time zone and not the runner's or UTC.
+        """
+        return self.page.evaluate(
+            """() => {
+                const now = new Date();
+                return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).toISOString();
+            }"""
+        )
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -255,6 +280,34 @@ class AnalyticsPage(BasePage):
         assert age <= end_tolerance_seconds, (
             f"Analytics end_date {end.isoformat()} is not close to now "
             f"({now.isoformat()}, {age:.0f}s away)"
+        )
+        return self
+
+    @step
+    def should_open_from_local_month_start_for_project(self, project_name: str):
+        """Verify the page opened as 'View analytics' of a project without a budget does.
+
+        The route query holds only that project and a start_date equal to the first of
+        the current month 00:00 in the browser's time zone. It has no end_date and no
+        time_period preset, and the end date picker is empty.
+        """
+        expect(self.page).to_have_url(re.compile(r"[?&]start_date="))
+        expect(self.end_date_input).to_have_value("")
+        query = self.query_params
+        assert_that(query["projects"], contains_exactly(project_name), "projects")
+        assert_that(
+            query["start_date"],
+            contains_exactly(self.local_month_start_iso),
+            "start_date is the local first of the month 00:00",
+        )
+        # An empty value counts as absent: the app treats it as no filter.
+        assert_that(
+            query.get("end_date", [""]), contains_exactly(equal_to("")), "end_date"
+        )
+        assert_that(
+            query.get("time_period", [""]),
+            contains_exactly(equal_to("")),
+            "time_period",
         )
         return self
 
