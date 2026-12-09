@@ -68,9 +68,11 @@
       "search": true,
       "defects": {
         "filing": "allowed",
-        "source_relation": {
-          "mode": "subtask"
-        }
+        "issue_type": "Bug",
+        "required_fields": ["summary"],
+        "fields": { "priority": "priority", "components": "components" },
+        "severity_map": { "critical": "Critical", "major": "Major", "minor": "Minor" },
+        "source_relation": { "mode": "subtask", "subtask_type": "Sub-bug" }
       },
       "tracking": {
         "enabled": true,
