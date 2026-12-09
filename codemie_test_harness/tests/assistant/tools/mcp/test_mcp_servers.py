@@ -12,9 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import ast
-import json
-import logging
 from copy import deepcopy
 
 from codemie_test_harness.tests.conftest import COMMON_ASSISTANT_SYSTEM_PROMPT
@@ -42,9 +39,6 @@ from codemie_test_harness.tests.test_data.mcp_server_test_data import (
     fetch_server_prompt,
     mcp_server_assistant_test_data,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 @pytest.mark.assistant
@@ -133,80 +127,6 @@ def test_assistant_with_mcp_server(
     similarity_check.check_similarity(response, expected_response)
 
 
-@pytest.fixture
-def conversation(isolated_user):
-    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every conversation is
-    deleted at teardown."""
-    conversation_utils = isolated_user.conversation_utils
-    created = []
-
-    def _create(assistant_id: str) -> str:
-        conversation_id = conversation_utils.create_conversation(
-            initial_assistant_id=assistant_id, folder=""
-        ).get("id")
-        created.append(conversation_id)
-        return conversation_id
-
-    yield _create
-    for conversation_id in created:
-        try:
-            conversation_utils.delete_conversation(conversation_id)
-        except Exception as e:
-            logger.warning(f"Failed to delete conversation '{conversation_id}': {e}")
-
-
-def mcp_tool_thoughts(conversation_utils, conversation_id: str, tool) -> list:
-    """Every thought the given MCP tool left in the saved conversation, in call order.
-
-    The thought author is the tool's display name, matched the way ``assert_tool_triggered``
-    matches it (the tool name, or the name with spaces for underscores)."""
-    names = (tool.value.lower(), tool.value.replace("_", " ").lower())
-    history = conversation_utils.get_conversation_by_id(conversation_id).history
-    return [
-        thought
-        for item in history
-        for thought in item.thoughts or []
-        if any(name in (thought.author_name or "").lower() for name in names)
-    ]
-
-
-def mcp_tool_output(conversation_utils, conversation_id: str, tool) -> str:
-    """Every message the given MCP tool left in the saved conversation thoughts, joined."""
-    return "\n".join(
-        thought.message or ""
-        for thought in mcp_tool_thoughts(conversation_utils, conversation_id, tool)
-    )
-
-
-def parse_tool_arguments(raw: str | None) -> dict:
-    """The arguments object a tool-call thought's ``input_text`` records.
-
-    The backend writes ``input_text`` as the string form of the tool input the model
-    supplied, and reads it back with ``json.loads`` first and ``ast.literal_eval`` second
-    (``_safe_parse_tool_args`` in codemie ``agents/callbacks/callback_utils.py``). Both
-    forms are accepted here the same way: a JSON object, or a Python dict repr."""
-    for parser in (json.loads, ast.literal_eval):
-        try:
-            parsed = parser(raw or "")
-        except (ValueError, SyntaxError, TypeError, RecursionError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    raise AssertionError(
-        f"The tool call's recorded input is not an arguments object: {raw!r}"
-    )
-
-
-def mcp_tool_input(conversation_utils, conversation_id: str, tool) -> dict:
-    """The arguments the model supplied to the given MCP tool, from its single call's thought."""
-    thoughts = mcp_tool_thoughts(conversation_utils, conversation_id, tool)
-    assert len(thoughts) == 1, (
-        f"Expected exactly one {tool.value} call in the conversation, found "
-        f"{len(thoughts)}: {[thought.input_text for thought in thoughts]!r}"
-    )
-    return parse_tool_arguments(thoughts[0].input_text)
-
-
 @pytest.mark.assistant
 @pytest.mark.mcp
 @pytest.mark.api
@@ -216,7 +136,7 @@ def mcp_tool_input(conversation_utils, conversation_id: str, tool) -> dict:
     ids=MCP_TOOL_ARGUMENTS_CASE_IDS,
 )
 def test_mcp_tool_arguments_reach_the_server(
-    isolated_user, isolated_assistant, conversation, build_case
+    isolated_user, isolated_assistant, isolated_conversation, build_case
 ):
     """
     Arguments the model sends to an MCP tool reach the server, whatever the tool's
@@ -245,7 +165,7 @@ def test_mcp_tool_arguments_reach_the_server(
         mcp_servers=[ARGUMENTS_ECHO_MCP_SERVER],
         system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
     )
-    conversation_id = conversation(assistant.id)
+    conversation_id = isolated_conversation(assistant.id)
 
     _, triggered_tools = isolated_user.assistant_utils.ask_assistant(
         assistant,
@@ -256,11 +176,11 @@ def test_mcp_tool_arguments_reach_the_server(
 
     assert_tool_triggered(arguments_case.tool, triggered_tools)
     conversation_utils = isolated_user.conversation_utils
-    supplied_arguments = mcp_tool_input(
-        conversation_utils, conversation_id, arguments_case.tool
+    supplied_arguments = conversation_utils.get_tool_call_arguments(
+        conversation_id, arguments_case.tool
     )
     assert_that(
-        mcp_tool_output(conversation_utils, conversation_id, arguments_case.tool),
+        conversation_utils.get_tool_output(conversation_id, arguments_case.tool),
         contains_string(echo_marker(supplied_arguments)),
         "The fixture MCP server did not receive the arguments object the model supplied "
         "(an argument was stripped, renamed, retyped or split in forwarding)",

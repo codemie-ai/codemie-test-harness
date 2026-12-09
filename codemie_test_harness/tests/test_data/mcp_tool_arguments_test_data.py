@@ -28,20 +28,12 @@ changes the marker, and an empty call is answered with an explicit MISSING text.
 import inspect
 import json
 from dataclasses import dataclass
-from enum import Enum
 from typing import Any, Callable, Dict, List
 
 from codemie_sdk.models.assistant import MCPServerDetails, MCPServerConfig
 
+from codemie_test_harness.tests.enums.tools import McpArgumentsEchoTool
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-
-
-class McpArgumentsEchoTool(str, Enum):
-    """Tool names published by the arguments-echo fixture MCP server."""
-
-    EMPTY_SCHEMA = "echo_empty_schema"
-    DESCRIPTION_ONLY_PROPERTY = "echo_description_only_property"
-    TYPED_PROPERTY = "echo_typed_property"
 
 
 def echo_marker(arguments):
