@@ -18,9 +18,11 @@ import pytest
 from hamcrest import assert_that, equal_to, is_not
 
 from codemie_test_harness.tests.test_data.budget_member_override_test_data import (
-    MEMBER_OVERRIDE_EDITED_MAX,
     MEMBER_OVERRIDE_MAX,
     MEMBER_OVERRIDE_SOFT,
+)
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
+    MEMBER_OVERRIDE_EDITED_MAX,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,

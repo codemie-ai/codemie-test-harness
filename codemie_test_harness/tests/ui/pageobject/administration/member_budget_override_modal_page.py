@@ -23,7 +23,7 @@ from playwright.sync_api import expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
-from codemie_test_harness.tests.test_data.budget_member_override_test_data import (
+from codemie_test_harness.tests.ui.test_data.budget_member_override_ui_test_data import (
     RESETS_ON_SAVE_NOTE,
     RESETS_ON_SAVE_NOTE_PATTERN,
 )
@@ -183,7 +183,8 @@ class MemberBudgetOverrideModalPage(BasePage):
 
     @step
     def should_note_reset_on_save_of(self, categories: str):
-        """Verify the note names exactly ``categories`` (e.g. 'Platform and CLI') as reset on save."""
+        """Verify the note is shown and names exactly ``categories`` (e.g. 'Platform and CLI')."""
+        expect(self.resets_on_save_note).to_be_visible()
         expect(self.resets_on_save_note).to_have_text(
             RESETS_ON_SAVE_NOTE.format(categories=categories)
         )
