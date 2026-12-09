@@ -691,6 +691,7 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
 
 # @case safari-chat-composer-remains-disabled_TC_001
 @pytest.mark.chat
+@pytest.mark.ui_login_as("isolated_user")
 @pytest.mark.ui
 @pytest.mark.parametrize(
     "failure_mode",
@@ -702,13 +703,23 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     ids=["stream_fails_on_first_read", "stream_fails_mid_reply", "http_500"],
 )
 def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
-    page, navigate_to_new_chat_page, create_new_conversation, failure_mode
+    page, isolated_user_new_conversation, failure_mode
 ):
     """When the response to the first message of a new chat fails, the turn shows the
     error, the composer is usable again without a page reload, the failed turn survives
-    the chat being re-read from the server, and a second message is sent."""
-    chat_id = create_new_conversation.get("id")
-    chat_page = navigate_to_new_chat_page(page)
+    the chat being re-read from the server, and a second message is sent.
+
+    The browser signs in as isolated_user and the chat is its own. The composer is checked
+    in place, before the chat is left: a Send that stays disabled until the chat is reopened
+    fails here. The second message is sent only after the reopen: the failed turn never
+    reached the server, and the server copy replaces the local history once the last turn
+    has succeeded, so the reopen is the check of the failed turn.
+    """
+    chat_id = isolated_user_new_conversation.get("id")
+    chat_page = ChatPage(page)
+    page.set_viewport_size({"width": 1920, "height": 980})
+    chat_page.navigate_to(chat_id)
+    chat_page.model_selector_button.wait_for(state="visible", timeout=15000)
     chat_page.dismiss_guided_tour_if_shown()
     chat_page.install_message_failure_injector()
     chat_page.arm_message_failure(failure_mode)
@@ -718,6 +729,9 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
 
     chat_page.should_have_message_composer_enabled()
+    chat_page.type_message_without_sending(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_send_button_enabled()
+    chat_page.clear_chat_input()
 
     chat_page.reopen_chat_from_sidebar(chat_id)
     chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
@@ -727,3 +741,7 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     chat_page.should_send_message_to_server(RECOVERY_SECOND_MESSAGE)
     chat_page.should_have_message_sent(RECOVERY_SECOND_MESSAGE)
     chat_page.should_have_assistant_message_count(2)
+    # Checked again once the reopened chat has answered: the failed turn is still listed,
+    # not only in a render from before the refetch was applied.
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
