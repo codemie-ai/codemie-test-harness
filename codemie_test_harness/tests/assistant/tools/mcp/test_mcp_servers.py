@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ast
+import json
 import logging
 from copy import deepcopy
 
@@ -23,7 +25,7 @@ from codemie_test_harness.tests.enums.tools import (
 )
 
 import pytest
-from hamcrest import assert_that, contains_string
+from hamcrest import assert_that, contains_string, equal_to
 
 from codemie_test_harness.tests.test_data.mcp_tool_arguments_test_data import (
     ARGUMENTS_ECHO_MCP_SERVER,
@@ -153,19 +155,56 @@ def conversation(isolated_user):
             logger.warning(f"Failed to delete conversation '{conversation_id}': {e}")
 
 
-def mcp_tool_output(conversation_utils, conversation_id: str, tool) -> str:
-    """Every message the given MCP tool left in the saved conversation thoughts, joined.
+def mcp_tool_thoughts(conversation_utils, conversation_id: str, tool) -> list:
+    """Every thought the given MCP tool left in the saved conversation, in call order.
 
     The thought author is the tool's display name, matched the way ``assert_tool_triggered``
     matches it (the tool name, or the name with spaces for underscores)."""
     names = (tool.value.lower(), tool.value.replace("_", " ").lower())
     history = conversation_utils.get_conversation_by_id(conversation_id).history
-    return "\n".join(
-        thought.message or ""
+    return [
+        thought
         for item in history
         for thought in item.thoughts or []
         if any(name in (thought.author_name or "").lower() for name in names)
+    ]
+
+
+def mcp_tool_output(conversation_utils, conversation_id: str, tool) -> str:
+    """Every message the given MCP tool left in the saved conversation thoughts, joined."""
+    return "\n".join(
+        thought.message or ""
+        for thought in mcp_tool_thoughts(conversation_utils, conversation_id, tool)
     )
+
+
+def parse_tool_arguments(raw: str | None) -> dict:
+    """The arguments object a tool-call thought's ``input_text`` records.
+
+    The backend writes ``input_text`` as the string form of the tool input the model
+    supplied, and reads it back with ``json.loads`` first and ``ast.literal_eval`` second
+    (``_safe_parse_tool_args`` in codemie ``agents/callbacks/callback_utils.py``). Both
+    forms are accepted here the same way: a JSON object, or a Python dict repr."""
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            parsed = parser(raw or "")
+        except (ValueError, SyntaxError, TypeError, RecursionError):
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raise AssertionError(
+        f"The tool call's recorded input is not an arguments object: {raw!r}"
+    )
+
+
+def mcp_tool_input(conversation_utils, conversation_id: str, tool) -> dict:
+    """The arguments the model supplied to the given MCP tool, from its single call's thought."""
+    thoughts = mcp_tool_thoughts(conversation_utils, conversation_id, tool)
+    assert len(thoughts) == 1, (
+        f"Expected exactly one {tool.value} call in the conversation, found "
+        f"{len(thoughts)}: {[thought.input_text for thought in thoughts]!r}"
+    )
+    return parse_tool_arguments(thoughts[0].input_text)
 
 
 @pytest.mark.assistant
@@ -192,10 +231,13 @@ def test_mcp_tool_arguments_reach_the_server(
     - As a fresh isolated user, ask its assistant, in a saved conversation, to call one
       tool with unique typed arguments
     - Verify the tool was triggered
-    - Verify the tool's recorded output contains the marker of the full expected arguments
-      object (names, JSON types, nesting). The marker is not in the prompt, and it changes
-      if an argument is stripped, renamed, retyped or split, so only arguments that
-      travelled through the server unchanged produce it
+    - Forwarding layer: the tool's recorded output contains the marker of the arguments
+      object the model supplied (read from the tool call's saved thought). The marker is
+      not in the prompt, and it changes if an argument is stripped, renamed, retyped or
+      split on the way, so it fails only when forwarding changed the payload
+    - Model layer, asserted separately: the arguments the model supplied equal the
+      requested ones (names, JSON types, nesting), so a model or prompt change is not
+      mistaken for a forwarding fault
     """
     arguments_case = build_case()
     assistant = isolated_assistant(
@@ -212,11 +254,19 @@ def test_mcp_tool_arguments_reach_the_server(
     )
 
     assert_tool_triggered(arguments_case.tool, triggered_tools)
+    conversation_utils = isolated_user.conversation_utils
+    supplied_arguments = mcp_tool_input(
+        conversation_utils, conversation_id, arguments_case.tool
+    )
     assert_that(
-        mcp_tool_output(
-            isolated_user.conversation_utils, conversation_id, arguments_case.tool
-        ),
-        contains_string(echo_marker(arguments_case.arguments)),
-        "The fixture MCP server did not receive the full expected arguments object "
-        "(an argument was stripped, renamed, retyped or split before reaching the server)",
+        mcp_tool_output(conversation_utils, conversation_id, arguments_case.tool),
+        contains_string(echo_marker(supplied_arguments)),
+        "The fixture MCP server did not receive the arguments object the model supplied "
+        "(an argument was stripped, renamed, retyped or split in forwarding)",
+    )
+    assert_that(
+        supplied_arguments,
+        equal_to(arguments_case.arguments),
+        "The model sent a different arguments object than requested (a model or prompt "
+        "change, not a forwarding fault)",
     )
