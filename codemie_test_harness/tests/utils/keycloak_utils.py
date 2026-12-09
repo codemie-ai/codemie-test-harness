@@ -84,11 +84,25 @@ class KeycloakUtils:
         }
 
     def create_test_user(
-        self, email: str, project_name: str, username: str | None = None
+        self,
+        email: str,
+        project_name: str,
+        username: str | None = None,
+        project_only: bool = False,
     ) -> str:
-        """Create a platform admin; the login name is the e-mail unless `username` is given."""
+        """Create a platform admin; the login name is the e-mail unless `username` is given.
+
+        The user's ``applications`` attribute is the e-mail plus `project_name`. With
+        `project_only` it is `project_name` alone, so that project is created first and the
+        personal project takes its spelling (the backend matches names ignoring case).
+        """
+        extra = {"applications": [project_name]} if project_only else None
         return self._create_user(
-            email, project_name, role_names=("developer", "admin"), username=username
+            email,
+            None if project_only else project_name,
+            role_names=("developer", "admin"),
+            username=username,
+            extra_attributes=extra,
         )
 
     def create_platform_user(self, email: str) -> str:

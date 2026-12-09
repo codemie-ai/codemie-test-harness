@@ -43,8 +43,13 @@ class LocalUserUtils:
         return "".join(chars)
 
     def create_test_user(
-        self, email: str, project_name: str, username: str | None = None
+        self,
+        email: str,
+        project_name: str,
+        username: str | None = None,
+        project_only: bool = False,
     ) -> str:
+        """`project_name` and `project_only` have no effect here: the backend alone names projects."""
         password = self._generate_password()
         self._client.admin.create_local_user(
             email=email, username=username or email, password=password, is_admin=True
