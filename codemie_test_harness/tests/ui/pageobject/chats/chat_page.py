@@ -62,6 +62,61 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     MCP_SERVER_UNAVAILABLE_SUBTITLE,
 )
 
+# Request the chat sends a message on: POST v1/conversations/{id}/messages, answered with
+# an application/x-ndjson stream (src/store/chatGeneration.ts, src/utils/api.ts stream()).
+_SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
+
+# Wraps window.fetch so that, while window.__messageFailure.mode is set, the send-message
+# request is answered in the page with a failure and is not forwarded to the server:
+# "first_read" = the NDJSON stream errors on its first read, "mid_stream" = one partial
+# NDJSON line then the stream errors, "http_500" = HTTP 500 with a JSON body (the api
+# client throws buildStreamError). With no mode set every request goes through unchanged.
+# The api client calls the global fetch at request time (src/utils/api.ts), so wrapping it
+# in the loaded document is enough.
+_MESSAGE_FAILURE_SCRIPT = r"""
+(() => {
+  if (window.__messageFailure) return;
+  const encoder = new TextEncoder();
+  const nativeFetch = window.fetch.bind(window);
+  const state = { mode: null, injected: [] };
+  window.__messageFailure = state;
+  const isSendMessage = (input, init) => {
+    const url = String(typeof input === 'string' ? input : (input && input.url) || input);
+    const method = String((init && init.method) || (input && input.method) || 'GET');
+    return method.toUpperCase() === 'POST'
+      && /\/conversations\/[^/]+\/messages(?:\?.*)?$/.test(url);
+  };
+  window.fetch = (input, init) => {
+    const mode = state.mode;
+    if (!mode || !isSendMessage(input, init)) return nativeFetch(input, init);
+    state.injected.push(mode);
+    if (mode === 'http_500') {
+      return Promise.resolve(new Response(JSON.stringify({ detail: 'injected failure' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    let reads = 0;
+    const body = new ReadableStream({
+      pull(controller) {
+        reads += 1;
+        if (mode === 'mid_stream' && reads === 1) {
+          const line = { time_elapsed: null, generated_chunk: 'par', generated: null,
+            thought: null, context: null, last: false };
+          controller.enqueue(encoder.encode(JSON.stringify(line) + '\n'));
+          return;
+        }
+        controller.error(new Error('injected stream failure'));
+      },
+    });
+    return Promise.resolve(new Response(body, {
+      status: 200,
+      headers: { 'Content-Type': 'application/x-ndjson' },
+    }));
+  };
+})();
+"""
+
 
 # noinspection PyArgumentList
 class ChatPage(BasePage):
@@ -2701,6 +2756,121 @@ class ChatPage(BasePage):
         self.page.route(
             f"**/v1/conversations/{conversation_id}", handle_get_conversation
         )
+        return self
+
+    # ==================== FAILED RESPONSE RECOVERY ====================
+
+    @property
+    def message_composer_container(self) -> Locator:
+        """Quill container of the message composer; carries ``ql-disabled`` while the editor is read-only."""
+        return self.page.locator('[data-onboarding="chat-input"] .ql-container:visible')
+
+    @property
+    def message_composer_editor(self) -> Locator:
+        """Quill editor of the message composer, whatever its contenteditable state.
+
+        In a new chat the element is replaced at Send, so it is always re-queried.
+        """
+        return self.page.locator('[data-onboarding="chat-input"] .ql-editor:visible')
+
+    @property
+    def new_chat_button_exact(self) -> Locator:
+        """'New Chat' button (exact name, so 'New Chat with Same Assistant' is not matched)."""
+        return self.page.get_by_role("button", name="New Chat", exact=True)
+
+    def sidebar_chat_name(self, chat_id: str) -> Locator:
+        """Name button of the chat in the sidebar list (id ``chat-name-<chat id>``, ChatListItem.tsx)."""
+        return self.page.locator(f"#chat-name-{chat_id}")
+
+    @step
+    def install_message_failure_injector(self):
+        """Wrap window.fetch in the loaded page so a sent message's response can be made to fail.
+
+        Nothing fails until arm_message_failure is called.
+        """
+        self.page.evaluate(_MESSAGE_FAILURE_SCRIPT)
+        return self
+
+    @step
+    def arm_message_failure(self, mode: str):
+        """Answer the next sent messages in the page with the failure ``mode``.
+
+        Args:
+            mode: "first_read", "mid_stream" or "http_500" (see _MESSAGE_FAILURE_SCRIPT).
+        """
+        self.page.evaluate("mode => { window.__messageFailure.mode = mode; }", mode)
+        return self
+
+    @step
+    def disarm_message_failure(self):
+        """Let sent messages reach the server again."""
+        self.page.evaluate("() => { window.__messageFailure.mode = null; }")
+        return self
+
+    @step
+    def should_have_injected_message_failure(self, mode: str):
+        """Verify exactly one sent message was answered in the page with ``mode`` (test-rig check)."""
+        self.page.wait_for_function(
+            "() => window.__messageFailure.injected.length > 0", timeout=15000
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.injected"),
+            equal_to([mode]),
+            "The sent message was not answered with the armed failure",
+        )
+        return self
+
+    @step
+    def should_have_message_composer_enabled(self):
+        """Verify the composer is interactive: no ``ql-disabled`` on the Quill container and
+        the editor is ``contenteditable="true"`` (src/components/Editor/Editor.tsx)."""
+        expect(self.message_composer_container).not_to_have_class(
+            re.compile(r"\bql-disabled\b")
+        )
+        expect(self.message_composer_editor).to_have_attribute(
+            "contenteditable", "true"
+        )
+        return self
+
+    @step
+    def reopen_chat_from_sidebar(self, chat_id: str):
+        """Leave the chat for a new one and open it again from the sidebar, without a page reload.
+
+        Opening the chat re-reads it from the server (GET v1/conversations/{id},
+        ChatPage.tsx -> chatsStore.getChat), so the history shown afterwards is the one
+        setOpenChat keeps after that refetch.
+        """
+        self.new_chat_button_exact.click()
+        expect(self.page).not_to_have_url(re.compile(re.escape(chat_id)))
+        chat_url = re.compile(rf"/v1/conversations/{re.escape(chat_id)}(?:\?.*)?$")
+        with self.page.expect_response(
+            lambda response: response.request.method == "GET"
+            and bool(chat_url.search(response.url)),
+            timeout=30000,
+        ):
+            self.sidebar_chat_name(chat_id).click()
+        return self
+
+    @step
+    def should_send_message_to_server(self, message: str):
+        """Send ``message`` and verify the server accepted it (send-message request answered 200)."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and bool(_SEND_MESSAGE_URL.search(response.url)),
+            timeout=30000,
+        ) as response_info:
+            self.send_message(message)
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "The send-message request was not accepted by the server",
+        )
+        return self
+
+    @step
+    def should_have_assistant_message_count(self, count: int, timeout: int = 60000):
+        """Verify the chat shows exactly ``count`` assistant messages."""
+        expect(self.assistant_message).to_have_count(count, timeout=timeout)
         return self
 
     # ==================== MCP AUTH GATE (discovery/sign-in failure prompts) ====================

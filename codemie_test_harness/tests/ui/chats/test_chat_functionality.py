@@ -55,8 +55,14 @@ from codemie_test_harness.tests.ui.pageobject.components.external_host_traffic i
 )
 from codemie_test_harness.tests.ui.test_data.chat_test_data import (
     BUNDLED_AI_RUN_ICON_FILES,
+    CHAT_ERROR_MESSAGE,
     CHATBOT_ASSISTANT_SLUG,
     CHATBOT_ICON_FILE,
+    FAILED_FIRST_MESSAGE,
+    MESSAGE_FAILURE_FIRST_READ,
+    MESSAGE_FAILURE_HTTP_500,
+    MESSAGE_FAILURE_MID_STREAM,
+    RECOVERY_SECOND_MESSAGE,
     FAQ_ASSISTANT_SLUG,
     FAQ_ICON_FILE,
     bundled_icon_stem,
@@ -681,3 +687,43 @@ def test_prebuilt_assistant_icons_come_from_the_app_bundle(
     )
     chats_sidebar.menu.should_have_no_broken_assistant_icons()
     traffic.should_not_have_requested_files(BUNDLED_AI_RUN_ICON_FILES)
+
+
+# @case safari-chat-composer-remains-disabled_TC_001
+@pytest.mark.chat
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "failure_mode",
+    [
+        MESSAGE_FAILURE_FIRST_READ,
+        MESSAGE_FAILURE_MID_STREAM,
+        MESSAGE_FAILURE_HTTP_500,
+    ],
+    ids=["stream_fails_on_first_read", "stream_fails_mid_reply", "http_500"],
+)
+def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
+    page, navigate_to_new_chat_page, create_new_conversation, failure_mode
+):
+    """When the response to the first message of a new chat fails, the turn shows the
+    error, the composer is usable again without a page reload, the failed turn survives
+    the chat being re-read from the server, and a second message is sent."""
+    chat_id = create_new_conversation.get("id")
+    chat_page = navigate_to_new_chat_page(page)
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.install_message_failure_injector()
+    chat_page.arm_message_failure(failure_mode)
+
+    chat_page.send_message(FAILED_FIRST_MESSAGE)
+    chat_page.should_have_injected_message_failure(failure_mode)
+    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
+
+    chat_page.should_have_message_composer_enabled()
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+    chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
+    chat_page.should_show_assistant_text(CHAT_ERROR_MESSAGE)
+
+    chat_page.disarm_message_failure()
+    chat_page.should_send_message_to_server(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_message_sent(RECOVERY_SECOND_MESSAGE)
+    chat_page.should_have_assistant_message_count(2)
