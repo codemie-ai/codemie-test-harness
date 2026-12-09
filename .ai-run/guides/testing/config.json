@@ -67,7 +67,15 @@
       "method": "skill:codemie-jira-assistant",
       "search": true,
       "defects": {
-        "filing": "not-allowed"
+        "filing": "allowed",
+        "source_relation": {
+          "mode": "subtask"
+        }
+      },
+      "tracking": {
+        "enabled": true,
+        "tested_label": "stlc-factory-tested",
+        "created_label": "stlc-factory-created"
       }
     },
     "test_management": {
