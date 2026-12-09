@@ -27,12 +27,16 @@ from urllib.parse import parse_qs, quote, urlparse
 from playwright.sync_api import expect
 from reportportal_client import step
 
+from codemie_test_harness.tests.ui.pageobject.analytics.analytics_page import (
+    AnalyticsPage,
+)
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.components.options_menu import (
     OptionsMenu,
 )
 from codemie_test_harness.tests.ui.test_data.project_members_service_accounts_test_data import (
     SERVICE_ACCOUNT_BADGE,
+    SERVICE_ACCOUNT_OPTION,
     VIEW_ANALYTICS_ITEM,
 )
 
@@ -64,8 +68,11 @@ class ProjectMembersAccountsSection(BasePage):
 
     @property
     def account_type_panel(self):
-        """Option panel of the open multi-select."""
-        return self.page.locator(".p-multiselect-panel")
+        """Option panel of the open 'Account type' multi-select, found by its options so another
+        open multi-select panel on the page is not matched."""
+        return self.page.locator(".p-multiselect-panel").filter(
+            has=self.page.get_by_text(SERVICE_ACCOUNT_OPTION, exact=True)
+        )
 
     @property
     def service_account_badges(self):
@@ -137,7 +144,8 @@ class ProjectMembersAccountsSection(BasePage):
 
     @step
     def should_be_on_analytics_for_member(self, project_name: str, user_id: str):
-        """Verify the Analytics page opened on the Insights tab for this project and member."""
+        """Verify the Analytics page opened on the Insights tab for this project and member and
+        its dashboard rendered."""
         expect(self.page).to_have_url(
             re.compile(
                 r"/analytics\?"
@@ -147,6 +155,7 @@ class ProjectMembersAccountsSection(BasePage):
             ),
             timeout=30000,
         )
+        AnalyticsPage(self.page).should_be_on_analytics_page()
         return self
 
     @step
