@@ -68,9 +68,12 @@ _SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
 
 # Wraps window.fetch so that, while window.__messageFailure.mode is set, the send-message
 # request is answered in the page with a failure and is not forwarded to the server:
-# "first_read" = the NDJSON stream errors on its first read, "mid_stream" = one partial
-# NDJSON line then the stream errors, "http_500" = HTTP 500 with a JSON body (the api
-# client throws buildStreamError). With no mode set every request goes through unchanged.
+# "first_read" = the NDJSON stream errors on its first read, "mid_stream" = one NDJSON line
+# whose generated_chunk is window.__messageFailure.partialReply, then the stream stays open
+# until window.__messageFailure.release() errors it, "http_500" = HTTP 500 with a JSON body
+# (the api client throws buildStreamError). With no mode set every request goes through
+# unchanged. A generated_chunk is pushed to the turn's Stream, which ChatAiMessage renders
+# while the turn streams (src/store/chatGeneration.ts _applyFrames, ChatAiMessage.tsx).
 # The api client calls the global fetch at request time (src/utils/api.ts), so wrapping it
 # in the loaded document is enough.
 _MESSAGE_FAILURE_SCRIPT = r"""
@@ -78,7 +81,7 @@ _MESSAGE_FAILURE_SCRIPT = r"""
   if (window.__messageFailure) return;
   const encoder = new TextEncoder();
   const nativeFetch = window.fetch.bind(window);
-  const state = { mode: null, injected: [] };
+  const state = { mode: null, partialReply: null, injected: [], release: null };
   window.__messageFailure = state;
   const isSendMessage = (input, init) => {
     const url = String(typeof input === 'string' ? input : (input && input.url) || input);
@@ -97,16 +100,32 @@ _MESSAGE_FAILURE_SCRIPT = r"""
       }));
     }
     let reads = 0;
+    const partialReply = state.partialReply;
+    let releaseHeld = null;
+    const held = new Promise((resolve) => { releaseHeld = resolve; });
     const body = new ReadableStream({
+      start(controller) {
+        if (mode !== 'mid_stream') return;
+        state.release = () => {
+          state.release = null;
+          controller.error(new Error('injected stream failure'));
+          releaseHeld();
+        };
+      },
       pull(controller) {
         reads += 1;
-        if (mode === 'mid_stream' && reads === 1) {
-          const line = { time_elapsed: null, generated_chunk: 'par', generated: null,
-            thought: null, context: null, last: false };
-          controller.enqueue(encoder.encode(JSON.stringify(line) + '\n'));
-          return;
+        if (mode === 'mid_stream') {
+          if (reads === 1) {
+            const line = { time_elapsed: null, generated_chunk: partialReply, generated: null,
+              thought: null, context: null, last: false };
+            controller.enqueue(encoder.encode(JSON.stringify(line) + '\n'));
+            return undefined;
+          }
+          // Held open: no further line and no error until release() is called.
+          return held;
         }
         controller.error(new Error('injected stream failure'));
+        return undefined;
       },
     });
     return Promise.resolve(new Response(body, {
@@ -2806,13 +2825,50 @@ class ChatPage(BasePage):
         return self
 
     @step
-    def arm_message_failure(self, mode: str):
+    def arm_message_failure(self, mode: str, partial_reply: str | None = None):
         """Answer the next sent messages in the page with the failure ``mode``.
 
         Args:
             mode: "first_read", "mid_stream" or "http_500" (see _MESSAGE_FAILURE_SCRIPT).
+            partial_reply: The text "mid_stream" streams before it holds the stream open
+                for release_message_failure; ignored by the other modes.
         """
-        self.page.evaluate("mode => { window.__messageFailure.mode = mode; }", mode)
+        self.page.evaluate(
+            "([mode, partialReply]) => {"
+            " window.__messageFailure.mode = mode;"
+            " window.__messageFailure.partialReply = partialReply; }",
+            [mode, partial_reply],
+        )
+        return self
+
+    @step
+    def release_message_failure(self):
+        """Error the "mid_stream" response the page is holding open after its partial reply."""
+        released = self.page.evaluate(
+            "() => { const release = window.__messageFailure.release;"
+            " if (!release) return false; release(); return true; }"
+        )
+        assert_that(
+            released,
+            equal_to(True),
+            "No mid-stream response was held open to fail",
+        )
+        return self
+
+    @step
+    def should_show_partial_reply_then_release_failure(
+        self, partial_reply: str | None, timeout: int = 30000
+    ):
+        """For a "mid_stream" failure, verify the first assistant turn shows the streamed
+        ``partial_reply`` and only then make the held stream fail.
+
+        ``partial_reply`` is None for the failure modes that stream no text: nothing to
+        check, and their response has already failed.
+        """
+        if partial_reply is None:
+            return self
+        self.should_show_text_in_assistant_turn(1, partial_reply, timeout=timeout)
+        self.release_message_failure()
         return self
 
     @step
@@ -2861,8 +2917,13 @@ class ChatPage(BasePage):
             lambda response: response.request.method == "GET"
             and bool(chat_url.search(response.url)),
             timeout=30000,
-        ):
+        ) as response_info:
             self.sidebar_chat_name(chat_id).click()
+        assert_that(
+            response_info.value.status,
+            equal_to(200),
+            "Reopening the chat did not re-read it from the server",
+        )
         return self
 
     @step

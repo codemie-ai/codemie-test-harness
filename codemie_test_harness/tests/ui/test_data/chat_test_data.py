@@ -160,6 +160,9 @@ MESSAGE_FAILURE_FIRST_READ = "first_read"
 MESSAGE_FAILURE_MID_STREAM = "mid_stream"
 MESSAGE_FAILURE_HTTP_500 = "http_500"
 
+# Text the "mid_stream" failure streams into the first assistant turn before the stream fails.
+MESSAGE_FAILURE_PARTIAL_REPLY = "Partial reply streamed before the failure"
+
 FAILED_FIRST_MESSAGE = "Message whose response fails"
 RECOVERY_SECOND_MESSAGE = "Hello again after the failed response"
 
