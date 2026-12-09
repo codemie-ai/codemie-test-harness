@@ -60,7 +60,8 @@ from codemie_test_harness.tests.test_data.output_schema_test_data import output_
 from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
     assert_tool_triggered,
-    xfail_if_email_tool_answered_for_image,
+    is_image_file,
+    xfail_if_email_tool_ran_for_image,
 )
 from codemie_test_harness.tests.enums.tools import Default
 from codemie_test_harness.tests.utils.constants import FILES_PATH
@@ -370,22 +371,31 @@ def test_create_assistant_and_prompt_with_file(
 
     conversation_id = str(uuid.uuid4())
 
+    # Failed tool calls are kept only for images: the email-tool call there fails,
+    # and the expected tools of other file types must still have succeeded.
+    with_failed_tools = is_image_file(file_name)
+
     response, triggered_tools = assistant_utils.ask_assistant(
         assistant,
         prompt,
         file_urls=[file_url],
         conversation_id=conversation_id,
         minimal_response=False,
+        extract_failed_tools=with_failed_tools,
     )
     assert_tool_triggered(expected_tool, triggered_tools)
-    xfail_if_email_tool_answered_for_image(file_name, response)
+    xfail_if_email_tool_ran_for_image(file_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
 
     response, triggered_tools = assistant_utils.ask_assistant(
-        assistant, prompt, conversation_id=conversation_id, minimal_response=False
+        assistant,
+        prompt,
+        conversation_id=conversation_id,
+        minimal_response=False,
+        extract_failed_tools=with_failed_tools,
     )
     assert_tool_triggered(expected_tool, triggered_tools)
-    xfail_if_email_tool_answered_for_image(file_name, response)
+    xfail_if_email_tool_ran_for_image(file_name, triggered_tools)
     similarity_check.check_similarity(response, expected_response)
 
 
