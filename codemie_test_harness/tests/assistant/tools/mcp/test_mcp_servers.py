@@ -15,6 +15,7 @@
 import logging
 from copy import deepcopy
 
+from codemie_test_harness.tests.conftest import COMMON_ASSISTANT_SYSTEM_PROMPT
 from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
 from codemie_test_harness.tests.enums.tools import (
     McpServerTime,
@@ -131,8 +132,10 @@ def test_assistant_with_mcp_server(
 
 
 @pytest.fixture
-def conversation(conversation_utils):
-    """Factory ``(assistant_id) -> conversation id``; every conversation is deleted at teardown."""
+def conversation(isolated_user):
+    """Factory ``(assistant_id) -> conversation id`` of isolated_user; every conversation is
+    deleted at teardown."""
+    conversation_utils = isolated_user.conversation_utils
     created = []
 
     def _create(assistant_id: str) -> str:
@@ -174,7 +177,7 @@ def mcp_tool_output(conversation_utils, conversation_id: str, tool) -> str:
     ids=MCP_TOOL_ARGUMENTS_CASE_IDS,
 )
 def test_mcp_tool_arguments_reach_the_server(
-    assistant_utils, conversation_utils, assistant, conversation, build_case
+    isolated_user, isolated_assistant, conversation, build_case
 ):
     """
     Arguments the model sends to an MCP tool reach the server, whatever the tool's
@@ -186,8 +189,8 @@ def test_mcp_tool_arguments_reach_the_server(
     - Attach a fixture MCP server whose tools publish an empty schema, a property with
       only a description, and a typed declared property; each tool answers with one marker
       derived from the whole arguments object it received (never the values themselves)
-    - Ask the assistant, in a saved conversation, to call one tool with unique typed
-      arguments
+    - As a fresh isolated user, ask its assistant, in a saved conversation, to call one
+      tool with unique typed arguments
     - Verify the tool was triggered
     - Verify the tool's recorded output contains the marker of the full expected arguments
       object (names, JSON types, nesting). The marker is not in the prompt, and it changes
@@ -195,10 +198,13 @@ def test_mcp_tool_arguments_reach_the_server(
       travelled through the server unchanged produce it
     """
     arguments_case = build_case()
-    assistant = assistant(mcp_server=ARGUMENTS_ECHO_MCP_SERVER)
+    assistant = isolated_assistant(
+        mcp_servers=[ARGUMENTS_ECHO_MCP_SERVER],
+        system_prompt=COMMON_ASSISTANT_SYSTEM_PROMPT,
+    )
     conversation_id = conversation(assistant.id)
 
-    _, triggered_tools = assistant_utils.ask_assistant(
+    _, triggered_tools = isolated_user.assistant_utils.ask_assistant(
         assistant,
         arguments_case.prompt,
         minimal_response=False,
@@ -207,7 +213,9 @@ def test_mcp_tool_arguments_reach_the_server(
 
     assert_tool_triggered(arguments_case.tool, triggered_tools)
     assert_that(
-        mcp_tool_output(conversation_utils, conversation_id, arguments_case.tool),
+        mcp_tool_output(
+            isolated_user.conversation_utils, conversation_id, arguments_case.tool
+        ),
         contains_string(echo_marker(arguments_case.arguments)),
         "The fixture MCP server did not receive the full expected arguments object "
         "(an argument was stripped, renamed, retyped or split before reaching the server)",
