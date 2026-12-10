@@ -465,7 +465,9 @@ def spending_user(keycloak_utils, user_utils, lite_llm_budget_utils):
     Built like ``personal_budget_user`` of tests/ui/budgets/conftest.py. After the user is
     deleted, the LiteLLM customers its spending created are removed, best effort.
     """
-    with new_logged_in_user(keycloak_utils, user_email("budget"), admin=True) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("budget"), admin=True, admin_users=user_utils
+    ) as user:
         user_utils.update_admin_user(user.user_id, is_admin=True)
         email = user.email
         yield user
