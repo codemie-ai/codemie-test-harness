@@ -23,7 +23,7 @@ Covers:
     TC-009  Pagination controls work: limit, offset, and total are consistent (merged)
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from hamcrest import (
@@ -284,8 +284,6 @@ def test_date_range_filter_and_sort_direction_control_results(
     user_id = admin_user.user_id
 
     # Record timestamps bracketing the user.created event that admin_user produced
-    from datetime import timedelta
-
     now = datetime.now(timezone.utc)
 
     # (a) Date range filter: all returned created_at must fall within range
@@ -357,8 +355,14 @@ def test_date_range_filter_and_sort_direction_control_results(
 @pytest.mark.api
 def test_pagination_controls_limit_offset_and_total_are_consistent(activity_utils):
     """TC-009: limit, offset, and total pagination controls work correctly."""
+    # Parallel tests write activity events between the two requests, which shifts
+    # the offset window. Both pages read only events older than a fixed cutoff.
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
     # (a) limit=5: at most 5 items, pagination.per_page=5
-    page_a = activity_utils.list_activity_events(limit=5)
+    page_a = activity_utils.list_activity_events(limit=5, to_dt=cutoff)
 
     assert_that(
         len(page_a.data),
@@ -374,7 +378,7 @@ def test_pagination_controls_limit_offset_and_total_are_consistent(activity_util
     # (b) offset=5: returned IDs should be disjoint from page (a)
     # CR-007: assert page_b is non-empty before the disjointness check to avoid
     # a vacuous pass when total events < 6
-    page_b = activity_utils.list_activity_events(limit=5, offset=5)
+    page_b = activity_utils.list_activity_events(limit=5, offset=5, to_dt=cutoff)
 
     ids_a = {e.id for e in page_a.data}
     ids_b = {e.id for e in page_b.data}
