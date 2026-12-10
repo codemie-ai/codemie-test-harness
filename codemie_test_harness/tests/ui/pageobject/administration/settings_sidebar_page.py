@@ -82,6 +82,19 @@ class SettingsSidebarPage(BasePage):
         """'Model management' navigation button in the Administration section."""
         return self.page.get_by_role("button", name="Model management")
 
+    @property
+    def sidebar_sections(self):
+        """Top-level sidebar sections (Profile, Administration), each an
+        ``li[data-onboarding="sidebar-nav-<section>"]``."""
+        return self.page.locator('li[data-onboarding^="sidebar-nav-"]')
+
+    @property
+    def sidebar_items(self):
+        """Every page item of the sidebar: the Profile button and the item buttons of each
+        section. A section header such as 'Administration' is an ``<a role="button">`` and is
+        left out."""
+        return self.sidebar_sections.locator("button")
+
     def _sidebar_item(self, item_name: str):
         """Locate a sidebar navigation button by its exact label."""
         return self.page.get_by_role("button", name=item_name)
@@ -117,6 +130,18 @@ class SettingsSidebarPage(BasePage):
             expect(self.customer_configuration_item).to_be_visible(timeout=5000)
         return self
 
+    @step
+    def open_with_administration_expanded(self):
+        """Open the Settings page and expand Administration, so every item it holds is in the
+        DOM: a collapsed section leaves its items out, which an absence check would pass on."""
+        self.navigate_to()
+        btn = self.administration_section_button
+        expect(btn).to_be_visible(timeout=10000)
+        if btn.get_attribute("aria-expanded") == "false":
+            btn.click()
+        expect(btn).to_have_attribute("aria-expanded", "true")
+        return self
+
     # ── Assertions ────────────────────────────────────────────────────────────
 
     @step
@@ -137,6 +162,29 @@ class SettingsSidebarPage(BasePage):
             item: Exact label of the sidebar button.
         """
         expect(self._sidebar_item(item)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_sidebar_items(self, items: list[str]):
+        """Each of ``items`` is a visible sidebar item. Matched inside the sidebar sections by
+        exact label, so the left menu's own Profile button does not count."""
+        for item in items:
+            expect(
+                self.sidebar_items.filter(
+                    has_text=re.compile(rf"^\s*{re.escape(item)}\s*$")
+                )
+            ).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def should_have_no_item_outside(self, known_items: list[str]):
+        """Every sidebar item is one of ``known_items``: a new item fails the check.
+
+        Run after navigate_to, which waits for the role-dependent items. Section headers
+        are not items."""
+        known = re.compile(rf"^\s*({'|'.join(map(re.escape, known_items))})\s*$")
+        expect(self.sidebar_items.first).to_be_visible(timeout=10000)
+        expect(self.sidebar_items.filter(has_not_text=known)).to_have_count(0)
         return self
 
     @step
