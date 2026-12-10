@@ -31,6 +31,11 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 
 
+def _exact(labels: list[str]) -> re.Pattern:
+    """Pattern matching an element whose whole text is one of ``labels``."""
+    return re.compile(rf"^\s*({'|'.join(map(re.escape, labels))})\s*$")
+
+
 class SettingsSidebarPage(BasePage):
     """Settings sidebar shared component — Administration navigation items."""
 
@@ -94,6 +99,13 @@ class SettingsSidebarPage(BasePage):
         section. A section header such as 'Administration' is an ``<a role="button">`` and is
         left out."""
         return self.sidebar_sections.locator("button")
+
+    @property
+    def sidebar_groups(self):
+        """Expandable group headers of the sidebar sections, such as 'Administration'
+        (``<a role="button" aria-expanded>``). A collapsed group keeps its pages out of the
+        DOM, so the groups are checked on their own."""
+        return self.sidebar_sections.locator("[aria-expanded]")
 
     def _sidebar_item(self, item_name: str):
         """Locate a sidebar navigation button by its exact label."""
@@ -177,14 +189,22 @@ class SettingsSidebarPage(BasePage):
         return self
 
     @step
-    def should_have_no_item_outside(self, known_items: list[str]):
-        """Every sidebar item is one of ``known_items``: a new item fails the check.
+    def should_have_no_item_outside(
+        self, known_items: list[str], known_groups: list[str]
+    ):
+        """Every sidebar item is one of ``known_items`` and every expandable group is one of
+        ``known_groups``: a new item or a new group fails the check.
 
-        Run after navigate_to, which waits for the role-dependent items. Section headers
-        are not items."""
-        known = re.compile(rf"^\s*({'|'.join(map(re.escape, known_items))})\s*$")
+        A new group is rejected by its header, because its pages are not in the DOM while
+        it is collapsed. Run after open_with_administration_expanded."""
         expect(self.sidebar_items.first).to_be_visible(timeout=10000)
-        expect(self.sidebar_items.filter(has_not_text=known)).to_have_count(0)
+        expect(self.sidebar_items.filter(has_not_text=_exact(known_items))).to_have_count(
+            0
+        )
+        expect(self.sidebar_groups.first).to_be_visible(timeout=10000)
+        expect(
+            self.sidebar_groups.filter(has_not_text=_exact(known_groups))
+        ).to_have_count(0)
         return self
 
     @step

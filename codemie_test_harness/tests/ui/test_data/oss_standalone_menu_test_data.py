@@ -26,6 +26,9 @@ OSS_LEFT_MENU_ITEMS = ["Integrations", "Analytics"]
 # Settings sidebar items of OSS standalone for a platform admin, in display order.
 OSS_SETTINGS_ITEMS = ["Profile", "Projects management", "Users management"]
 
+# Expandable Settings groups of OSS standalone; the full platform has the same one.
+OSS_SETTINGS_GROUPS = ["Administration"]
+
 # Settings sidebar items the full platform adds; none of them belongs on OSS standalone.
 FULL_PLATFORM_SETTINGS_ITEMS = [
     "Activity events",

@@ -34,6 +34,7 @@ from codemie_test_harness.tests.ui.pageobject.navigation.navigation_menu_page im
 from codemie_test_harness.tests.ui.test_data.oss_standalone_menu_test_data import (
     FULL_PLATFORM_SETTINGS_ITEMS,
     OSS_LEFT_MENU_ITEMS,
+    OSS_SETTINGS_GROUPS,
     OSS_SETTINGS_ITEMS,
 )
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
@@ -91,9 +92,9 @@ def test_settings_menu_hides_full_platform_item(page, item):
 
 @pytest.mark.oss_standalone
 @pytest.mark.ui
-def test_settings_menu_has_no_unknown_item(page):
+def test_settings_menu_has_no_unknown_item_or_group(page):
     sidebar = SettingsSidebarPage(page).open_with_administration_expanded()
 
     sidebar.should_have_no_item_outside(
-        OSS_SETTINGS_ITEMS + FULL_PLATFORM_SETTINGS_ITEMS
+        OSS_SETTINGS_ITEMS + FULL_PLATFORM_SETTINGS_ITEMS, OSS_SETTINGS_GROUPS
     )
