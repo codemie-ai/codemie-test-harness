@@ -31,7 +31,11 @@ Cleanup strategy: create via API → verify via UI → clean up via API.
 """
 
 import pytest
+from hamcrest import assert_that, close_to, greater_than, not_none
 
+from codemie_test_harness.tests.test_data.budget_test_data import (
+    budget_chat_prompt_biggest,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.cost_center_details_page import (
     CostCenterDetailsPage,
     NOT_ASSIGNED_TEXT,
@@ -49,6 +53,15 @@ from codemie_test_harness.tests.ui.test_data.cost_center_rollup_test_data import
     SECOND_PLATFORM_BUDGET,
     TOTAL_BUDGET,
 )
+from codemie_test_harness.tests.ui.utils.money import MONEY_TOLERANCE
+from codemie_test_harness.tests.utils.cost_center_budget_projects import (
+    collect_platform_budget_items,
+    generate_platform_spend,
+)
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
+
+# How long the project-budgets list may trail the spend the projects API already shows.
+_LIST_SPEND_WAIT = 180
 
 
 @pytest.mark.budget
@@ -290,3 +303,134 @@ def test_expanded_project_row_opens_the_budgets_page_of_that_project(
     project_page = linked.click_view_project_budget(project_name)
 
     project_page.should_be_on_budgets_tab(project_name)
+
+
+# @case cost-center-detail-per-project_TC_011
+@pytest.mark.budget
+@pytest.mark.ui
+@pytest.mark.timeout(1200)
+def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
+    page,
+    spending_user,
+    spending_assistant,
+    cost_center,
+    cost_center_budget_projects,
+    cost_center_utils,
+    project_utils,
+    lite_llm_budget_utils,
+):
+    # Steps:
+    # 1. Link two projects with a platform budget of one reset window to a cost center
+    # 2. Wait until both budgets are usable
+    # 3. Chat in project A until its platform key holds visible spend
+    # 4. Chat in project B until its platform key holds visible spend
+    # 5. Read each project's own platform spend from the admin projects API
+    # 6. Wait until the project-budgets API lists that spend, then open the page
+    # 7. Collapsed rows: each Budgets cell platform line shows the project's own spend
+    # 8. Collapsed rows: each tooltip 'Spend: <amount>' shows the same spend
+    # 9. Expanded rows: each platform card 'Spend / hard limit' shows the same spend
+    # 10. Budget rollup card: Summary 'Spend' and platform 'Spend' equal the sum
+
+    # Step 1: link the projects. The spending user creates both, so each has it as its only
+    # member.
+    cc_id = cost_center()
+    creator = ProjectUtils(spending_user.client)
+    budget_a = cost_center_budget_projects.create(
+        cc_id,
+        PLATFORM_ONLY_CATEGORIES,
+        budget_duration=PLATFORM_ONLY_DURATION,
+        creator_utils=creator,
+        track_members=True,
+    )
+    budget_b = cost_center_budget_projects.create(
+        cc_id,
+        PLATFORM_ONLY_CATEGORIES,
+        budget_duration=PLATFORM_ONLY_DURATION,
+        creator_utils=creator,
+        track_members=True,
+    )
+
+    # Step 2: the budgets are usable
+    cost_center_budget_projects.wait_until_budgets_usable(budget_a, budget_b)
+
+    # Step 3: spend in project A
+    assistant_a, assistant_utils = spending_assistant(budget_a.project_name)
+    generate_platform_spend(
+        lambda: assistant_utils.ask_assistant(
+            assistant_a, budget_chat_prompt_biggest()
+        ),
+        lite_llm_budget_utils,
+        budget_a,
+    )
+
+    # Step 4: spend in project B
+    assistant_b, _ = spending_assistant(budget_b.project_name)
+    generate_platform_spend(
+        lambda: assistant_utils.ask_assistant(
+            assistant_b, budget_chat_prompt_biggest()
+        ),
+        lite_llm_budget_utils,
+        budget_b,
+    )
+
+    # Step 5: the projects' own spend, as the admin projects API reports it
+    item_a, item_b = collect_platform_budget_items(
+        project_utils, lite_llm_budget_utils, budget_a, budget_b
+    )
+    spend_a = float(item_a.current_spending)
+    spend_b = float(item_b.current_spending)
+    own_spend = {budget_a.project_name: spend_a, budget_b.project_name: spend_b}
+    assert_that(spend_a, greater_than(0))
+    assert_that(spend_b, greater_than(0))
+
+    # Step 6: the page shows what the project-budgets API lists, so the API is read first
+    summaries = cost_center_utils.wait_until_spend_listed(
+        cc_id, own_spend, MONEY_TOLERANCE, timeout=_LIST_SPEND_WAIT
+    )
+    for name, own in own_spend.items():
+        summary = cost_center_utils.project_summary(summaries, name)
+        platform = None if summary is None else cost_center_utils.platform_item(summary)
+        assert_that(platform, not_none(), f"{name} has no platform item in the list.")
+        assert_that(
+            platform.current_spending,
+            not_none(),
+            f"The project-budgets API hides the platform spend of {name} (the projects "
+            f"API shows {own}), so the page cannot show it.",
+        )
+        assert_that(
+            float(platform.current_spending),
+            close_to(own, MONEY_TOLERANCE),
+            f"The project-budgets API must list the own platform spend of {name}.",
+        )
+    details_page = CostCenterDetailsPage(page)
+    details_page.navigate_to(cc_id)
+    linked = details_page.linked_projects
+    linked.should_list_project(budget_a.project_name)
+    linked.should_list_project(budget_b.project_name)
+
+    # Step 7: Budgets cell lines of the collapsed rows
+    linked.should_show_budget_category_spend(
+        budget_a.project_name, PLATFORM_LABEL, spend_a
+    )
+    linked.should_show_budget_category_spend(
+        budget_b.project_name, PLATFORM_LABEL, spend_b
+    )
+
+    # Step 8: tooltips of the collapsed rows
+    linked.should_show_tooltip_spend(budget_a.project_name, PLATFORM_LABEL, spend_a)
+    linked.should_show_tooltip_spend(budget_b.project_name, PLATFORM_LABEL, spend_b)
+
+    # Step 9: platform cards of the expanded rows
+    linked.expand_project(budget_a.project_name)
+    linked.expand_project(budget_b.project_name)
+    linked.should_show_expanded_category_spend(
+        budget_a.project_name, PLATFORM_LABEL, spend_a
+    )
+    linked.should_show_expanded_category_spend(
+        budget_b.project_name, PLATFORM_LABEL, spend_b
+    )
+
+    # Step 10: the cost center total on the page is the sum of the two projects
+    details_page.should_show_budget_rollup()
+    details_page.should_have_summary_spend(spend_a + spend_b)
+    details_page.should_have_category_spend(PLATFORM_LABEL, spend_a + spend_b)

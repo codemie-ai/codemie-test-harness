@@ -50,7 +50,10 @@ from hamcrest import (
     not_none,
 )
 
-from codemie_test_harness.tests.test_data.budget_test_data import budget_chat_prompt
+from codemie_test_harness.tests.test_data.budget_test_data import (
+    budget_chat_prompt,
+    budget_chat_prompt_biggest,
+)
 from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
     AMOUNT_TOLERANCE,
     DEFAULT_RESET_WINDOW,
@@ -66,51 +69,21 @@ from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
     SPEND_ROUNDING_TOLERANCE,
     SPENDING_PLATFORM_ONLY,
 )
+from codemie_test_harness.tests.utils.base_utils import poll_until
+from codemie_test_harness.tests.utils.cost_center_budget_projects import (
+    collect_platform_budget_items as _collect_platform_budget_items,
+)
+from codemie_test_harness.tests.utils.cost_center_budget_projects import (
+    generate_platform_spend,
+)
 from codemie_test_harness.tests.utils.cost_center_utils import CostCenterUtils
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 logger = logging.getLogger(__name__)
 
-_SPENDING_PROPAGATION_WAIT = 600
-
-
-def _collect_platform_budget_items(
-    admin_project_utils, lite_llm_budget_utils, *budgets
-):
-    """Wait for each project's platform key spend, collect it, and return the projects' own
-    platform budget items (in the order of ``budgets``) as the projects API reports them."""
-    key_spends = []
-    for budget in budgets:
-        logger.info(
-            "Waiting for platform key spend (alias=%s)", budget.alias("platform")
-        )
-        key_info = lite_llm_budget_utils.wait_for_key_alias_spending(
-            budget.alias("platform")
-        )
-        assert_that(
-            key_info,
-            not_none(),
-            f"LiteLLM platform key spend not recorded for {budget.project_name}.",
-        )
-        assert_that(float(key_info["spend"]), greater_than(0))
-        key_spends.append(float(key_info["spend"]))
-
-    items = []
-    for budget, key_spend in zip(budgets, key_spends):
-        item = admin_project_utils.wait_for_project_budget_spending_above(
-            budget.project_name,
-            "platform",
-            key_spend - 0.0001,
-            timeout=_SPENDING_PROPAGATION_WAIT,
-        )
-        assert_that(
-            item,
-            not_none(),
-            f"Platform spend of {budget.project_name} did not reach the projects API.",
-        )
-        assert_that(float(item.current_spending), greater_than(0))
-        items.append(item)
-    return items
+# How long the project-budgets list and the rollup may trail the spend the projects API
+# already shows (they read the same ledger, but a read can land on a pod with a cold cache).
+_LIST_SPEND_WAIT = 180
 
 
 @pytest.mark.budget
@@ -539,4 +512,181 @@ def test_auditor_reads_project_budgets_list_of_cost_center(
             has_properties(project_name=project_name, budget_state="unassigned")
         ),
         "The auditor must get the linked project's summary.",
+    )
+
+
+# @case cost-center-detail-per-project_TC_010
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.timeout(1200)
+@pytest.mark.api
+def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_their_sum(
+    keycloak_user,
+    user_client,
+    user_assistant,
+    user_assistant_utils,
+    cost_center,
+    cost_center_budget_projects,
+    cost_center_utils,
+    admin_project_utils,
+    lite_llm_budget_utils,
+):
+    # Steps:
+    # 1. Link two projects with a platform budget of one reset window to a cost center
+    # 2. Wait until both budgets are usable
+    # 3. Chat in project A until its platform key holds visible spend
+    # 4. Chat in project B until its platform key holds visible spend
+    # 5. Read each project's own platform spend from the admin projects API
+    # 6. GET project-budgets once both projects show their spend
+    # 7. Each project summary shows its own spend, and does not flag it as hidden
+    # 8. Each platform item of the list shows its own spend, and does not flag it as hidden
+    # 9. GET budget-rollup once it shows the spend
+    # 10. Overall and platform spend of the rollup equal the sum of the two projects
+
+    # Step 1: link the projects. The user creates both, so each has it as its only member.
+    cc_id = cost_center()
+    user_projects = ProjectUtils(user_client)
+    budget_a = cost_center_budget_projects.create(
+        cc_id,
+        SPENDING_PLATFORM_ONLY,
+        creator_utils=user_projects,
+        track_members=True,
+    )
+    budget_b = cost_center_budget_projects.create(
+        cc_id,
+        SPENDING_PLATFORM_ONLY,
+        creator_utils=user_projects,
+        track_members=True,
+    )
+
+    # Step 2: the budgets are usable
+    cost_center_budget_projects.wait_until_budgets_usable(budget_a, budget_b)
+
+    # Step 3: spend in project A (a project delete removes its assistants)
+    assistant_a = user_assistant(project_name=budget_a.project_name)
+    generate_platform_spend(
+        lambda: user_assistant_utils.ask_assistant(
+            assistant_a, budget_chat_prompt_biggest()
+        ),
+        lite_llm_budget_utils,
+        budget_a,
+    )
+
+    # Step 4: spend in project B
+    assistant_b = user_assistant(project_name=budget_b.project_name)
+    generate_platform_spend(
+        lambda: user_assistant_utils.ask_assistant(
+            assistant_b, budget_chat_prompt_biggest()
+        ),
+        lite_llm_budget_utils,
+        budget_b,
+    )
+
+    # Step 5: the projects' own spend, as the admin projects API reports it
+    item_a, item_b = _collect_platform_budget_items(
+        admin_project_utils, lite_llm_budget_utils, budget_a, budget_b
+    )
+    own_spend = {
+        budget_a.project_name: float(item_a.current_spending),
+        budget_b.project_name: float(item_b.current_spending),
+    }
+
+    # Step 6: the list, read again while it trails the spend the projects API shows
+    summaries = cost_center_utils.wait_until_spend_listed(
+        cc_id, own_spend, SPEND_ROUNDING_TOLERANCE, timeout=_LIST_SPEND_WAIT
+    )
+
+    # Step 7: the summary of each project
+    list_summaries = {}
+    for name, own in own_spend.items():
+        summary = cost_center_utils.project_summary(summaries, name)
+        assert_that(summary, not_none(), f"{name} is not in the project-budgets list.")
+        hidden = (
+            f"The list hides the spend of {name}: the admin projects API shows {own}, "
+            f"the summary shows {summary.current_spending} "
+            f"(spend_unavailable={summary.spend_unavailable}, "
+            f"spend_partial={summary.spend_partial})."
+        )
+        assert_that(summary.current_spending, not_none(), hidden)
+        assert_that(float(summary.current_spending), greater_than(0), hidden)
+        assert_that(summary.spend_unavailable, is_(False), hidden)
+        assert_that(summary.spend_partial, is_(False), hidden)
+        assert_that(
+            float(summary.current_spending),
+            close_to(own, SPEND_ROUNDING_TOLERANCE),
+            f"The summary spend of {name} must equal its own spend from the "
+            "admin projects API.",
+        )
+        list_summaries[name] = summary
+
+    # Step 8: the platform item of each project
+    platform_spend = {}
+    for name, own in own_spend.items():
+        platform = cost_center_utils.platform_item(list_summaries[name])
+        assert_that(platform, not_none(), f"{name} has no platform item in the list.")
+        hidden = (
+            f"The list hides the platform spend of {name}: the admin projects API shows "
+            f"{own}, the platform item shows {platform.current_spending} "
+            f"(spend_unavailable={platform.spend_unavailable}, "
+            f"spend_partial={platform.spend_partial})."
+        )
+        assert_that(platform.current_spending, not_none(), hidden)
+        assert_that(float(platform.current_spending), greater_than(0), hidden)
+        assert_that(platform.spend_unavailable, is_(False), hidden)
+        assert_that(platform.spend_partial, is_(False), hidden)
+        assert_that(
+            float(platform.current_spending),
+            close_to(own, SPEND_ROUNDING_TOLERANCE),
+            f"The platform spend of {name} in the list must equal its own spend "
+            "from the admin projects API.",
+        )
+        platform_spend[name] = float(platform.current_spending)
+
+    # Step 9: the rollup, read again while it trails the list
+    summary_sum = sum(float(s.current_spending) for s in list_summaries.values())
+    platform_sum = sum(platform_spend.values())
+    rollup = poll_until(
+        lambda: cost_center_utils.get_budget_rollup(cc_id),
+        lambda current: (
+            current.current_spending is not None
+            and abs(float(current.current_spending) - summary_sum)
+            <= SPEND_ROUNDING_TOLERANCE
+        ),
+        timeout=_LIST_SPEND_WAIT,
+        interval=5.0,
+    )
+    rollup_platform = cost_center_utils.rollup_category(rollup, "platform")
+
+    # Step 10: the rollup equals the sum of the project cards
+    assert_that(rollup_platform, not_none(), "The rollup has no platform category.")
+    assert_that(
+        rollup.current_spending,
+        not_none(),
+        f"The rollup hides the cost center spend: the list shows {summary_sum} "
+        f"(spend_unavailable={rollup.spend_unavailable}, "
+        f"spend_partial={rollup.spend_partial}).",
+    )
+    assert_that(rollup.spend_unavailable, is_(False), "Rollup spend is unavailable.")
+    assert_that(rollup.spend_partial, is_(False), "Rollup spend is partial.")
+    assert_that(
+        float(rollup.current_spending),
+        close_to(summary_sum, SPEND_ROUNDING_TOLERANCE),
+        "Overall rollup spend must equal the sum of the two projects' list spend.",
+    )
+    assert_that(
+        rollup_platform.current_spending,
+        not_none(),
+        f"The rollup hides the platform spend: the list shows {platform_sum} "
+        f"(spend_unavailable={rollup_platform.spend_unavailable}, "
+        f"spend_partial={rollup_platform.spend_partial}).",
+    )
+    assert_that(
+        rollup_platform.spend_unavailable, is_(False), "Platform spend unavailable."
+    )
+    assert_that(rollup_platform.spend_partial, is_(False), "Platform spend is partial.")
+    assert_that(
+        float(rollup_platform.current_spending),
+        close_to(platform_sum, SPEND_ROUNDING_TOLERANCE),
+        "Platform rollup spend must equal the sum of the two projects' platform "
+        "spend in the list.",
     )
