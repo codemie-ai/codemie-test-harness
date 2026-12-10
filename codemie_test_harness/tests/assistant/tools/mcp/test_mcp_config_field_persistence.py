@@ -88,17 +88,24 @@ def created_mcp_config_ids(client):
 
 
 @pytest.mark.mcp
-@pytest.mark.api
-@pytest.mark.xfail(
-    strict=True,
-    reason="Create stores is_public=True whatever the request says; known product defect",
+@pytest.mark.parametrize(
+    "is_public",
+    [False, True],
+    ids=["private", "public"],
 )
-def test_create_mcp_config_keeps_is_public_false(client, created_mcp_config_ids):
-    """A config created with is_public=False is stored private; only update applies it today."""
-    created = client.mcp_configs.create(catalog_entry_create_request(is_public=False))
+@pytest.mark.api
+def test_create_mcp_config_keeps_requested_is_public(
+    client, created_mcp_config_ids, is_public
+):
+    """Create stores the is_public the request names, in the response and on read."""
+    created = client.mcp_configs.create(
+        catalog_entry_create_request(is_public=is_public)
+    )
     created_mcp_config_ids.append(created.id)
 
-    assert_that(created.is_public, equal_to(False), "create response")
+    assert_that(created.is_public, equal_to(is_public), "create response")
     assert_that(
-        client.mcp_configs.get(created.id).is_public, equal_to(False), "stored value"
+        client.mcp_configs.get(created.id).is_public,
+        equal_to(is_public),
+        "stored value",
     )
