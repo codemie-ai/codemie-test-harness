@@ -386,7 +386,11 @@ class ProjectDetailsPage(BasePage):
 
     @step
     def click_view_analytics(self) -> "AnalyticsPage":
-        """Click 'View analytics'; navigates to the separate /analytics page."""
+        """Click 'View analytics'; navigates to the separate /analytics page.
+
+        The button needs no wait for budgets: with no budget (or none loaded yet) it opens
+        Analytics from the first of the current month, otherwise from the budget period.
+        """
         expect(self.view_analytics_button).to_be_visible(timeout=15000)
         self.view_analytics_button.click()
         analytics_page = AnalyticsPage(self.page)
@@ -644,8 +648,8 @@ class ProjectDetailsPage(BasePage):
         """Wait until the Financial summary shows `period` (e.g. '30d').
 
         The field reads the same budgets the 'View analytics' button builds its
-        dates from, so once it shows the period the button no longer falls back
-        to `time_period=last_30_days`.
+        dates from, so once it shows the period the button no longer uses its
+        no-budget fallback (the first of the current month, no end date).
         """
         expect(self.reset_period_value).to_have_text(period, timeout=30000)
         return self
