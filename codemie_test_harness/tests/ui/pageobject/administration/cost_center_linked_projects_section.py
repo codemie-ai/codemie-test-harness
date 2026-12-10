@@ -73,8 +73,8 @@ class CostCenterLinkedProjectsSection(BasePage):
 
     @property
     def budget_tooltip(self):
-        """The single tooltip popup the page shows on hover."""
-        return self.page.locator("#react-tooltip")
+        """The single tooltip popup the page shows on hover (react-tooltip, role 'tooltip')."""
+        return self.page.get_by_role("tooltip")
 
     def project_row(self, project_name: str):
         """The table row of a project: the row holding the button with its name."""
@@ -202,13 +202,11 @@ class CostCenterLinkedProjectsSection(BasePage):
         return self
 
     def _dismiss_budget_tooltip(self):
-        """Move the pointer off the cell and wait for the popup to close, so it does not
-        cover the next cell hovered. Checks the show class: a fading popup is still
-        visible to Playwright."""
+        """Move the pointer off the cell and wait for the popup to be hidden, so it does not
+        cover the next cell hovered. Relies on react-tooltip removing the popup once it has
+        faded: a fading popup still counts as visible to Playwright."""
         self.page.mouse.move(0, 0)
-        expect(self.page.locator("#react-tooltip.react-tooltip__show")).to_have_count(
-            0, timeout=15000
-        )
+        expect(self.budget_tooltip).to_be_hidden(timeout=15000)
 
     @step
     def should_show_expanded_category_budget(
