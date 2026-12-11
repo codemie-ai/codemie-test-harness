@@ -30,9 +30,6 @@ PAGE_URL = "/schedulers"
 RUN_NOW_REQUEST_URL = "**/v1/schedulers/*/run"
 # The Schedulers list, with or without its filter query, and no deeper page.
 LIST_URL_PATTERN = re.compile(r"/schedulers/?(\?[^/]*)?$")
-# The first click on a row's actions button right after the list renders sometimes opens
-# nothing; the menu is given this long before the click is repeated.
-ROW_MENU_FIRST_OPEN_TIMEOUT_MS = 3000
 
 
 # noinspection PyArgumentList
@@ -87,15 +84,16 @@ class SchedulersPage(BasePage):
 
     @step
     def open_row_actions(self, name: str):
-        """Open the actions menu of the scheduler's row."""
+        """Open the actions menu of the scheduler's row.
+
+        On narrow viewports the Actions cell sits outside the table's horizontally
+        scrolling container. A click there scrolls the container, and the menu closes
+        on any ancestor scroll, so the button is scrolled into view before the click.
+        """
         expect(self.scheduler_row(name)).to_be_visible(timeout=30000)
-        self.row_actions_button(name).click()
-        try:
-            expect(self.row_menu.menu).to_be_visible(
-                timeout=ROW_MENU_FIRST_OPEN_TIMEOUT_MS
-            )
-        except AssertionError:
-            self.row_actions_button(name).click()
+        actions_button = self.row_actions_button(name)
+        actions_button.scroll_into_view_if_needed()
+        actions_button.click()
         self.row_menu.should_be_open()
         return self
 
