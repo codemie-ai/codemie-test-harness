@@ -166,6 +166,7 @@ def test_service_account_is_rejected_when_default_project_has_no_budget(
     _assert_blocked(skill_instructions.value.response, "Skill instruction generation")
     _assert_blocked(marketplace_chat.value.response, "Marketplace assistant chat")
     _assert_blocked(cli_response, "CLI request without a project header")
+    lite_llm_budget_utils.wait_for_no_charge(before, keys, customers)
     assert_that(
         lite_llm_budget_utils.get_spends(keys, customers),
         equal_to(before),
@@ -489,6 +490,7 @@ def test_own_key_requests_of_service_account_in_budgeted_project_are_not_blocked
         greater_than(web_spend),
         "The CLI request must be charged to the key as well",
     )
+    lite_llm_budget_utils.wait_for_no_charge(before, keys, customers)
     assert_that(
         lite_llm_budget_utils.get_spends(keys, customers),
         equal_to(before),
