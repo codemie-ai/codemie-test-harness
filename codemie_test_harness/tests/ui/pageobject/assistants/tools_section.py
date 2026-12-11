@@ -22,6 +22,7 @@ in the Create/Edit Assistant page, including Available Tools and External Tools 
 import re
 
 from playwright.sync_api import Locator, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -177,15 +178,20 @@ class ToolsSection(BasePage):
         )
 
     @step
-    def tool_state_checkbox(self, tool: str) -> Locator:
+    def tool_state_checkbox(self, tool: str, exact: bool = False) -> Locator:
         """Checkbox of a tool row in an open toolkit group, found by the tool label.
 
         Args:
             tool: The tool label (e.g. "Search Knowledge Base")
+            exact: Match only the row whose label starts with the tool name. The
+                default role match is by substring, so "List Branches In Repo" also
+                finds "Create Branch", whose description mentions it.
 
         Returns:
             Locator: The checkbox whose accessible name holds the tool label
         """
+        if exact:
+            return self.tool_label_spans_under_toolkit(tool).get_by_role("checkbox")
         return self.page.get_by_role("checkbox", name=tool)
 
     @step
@@ -260,6 +266,90 @@ class ToolsSection(BasePage):
         if tool_locator.count() > 0:
             tool_locator.click()
         # Tool not found - skip silently (it might not be available in this environment)
+        return self
+
+    @step
+    def wait_for_tool_rows(self, timeout: int = 3000) -> bool:
+        """
+        Wait once for the open toolkit group to render any tool row.
+
+        Call it after opening a toolkit and before ``is_tool_listed`` /
+        ``is_tool_disabled``, so one wait covers every tool of the group instead of
+        one wait for each tool that is not listed.
+
+        Args:
+            timeout: Milliseconds to wait for the first row to attach
+
+        Returns:
+            bool: True when at least one tool row is attached
+        """
+        try:
+            self.page.locator("label:has(span.whitespace-nowrap)").first.wait_for(
+                state="attached", timeout=timeout
+            )
+        except PlaywrightTimeoutError:
+            return False
+        return True
+
+    @step
+    def is_tool_listed(self, tool: str) -> bool:
+        """
+        Tell whether a tool row is rendered in the open toolkit group.
+
+        Reads the page once and does not wait. Call ``wait_for_tool_rows`` after
+        opening the toolkit so a row that has not rendered yet is not mistaken for
+        a tool that is not listed in this environment.
+
+        Args:
+            tool: Name of the tool to look for
+
+        Returns:
+            bool: True when the row is attached to the page
+        """
+        return self.tool_label_spans_under_toolkit(tool).count() > 0
+
+    @step
+    def is_tool_disabled(self, tool: str) -> bool:
+        """
+        Tell whether a listed tool cannot be selected right now.
+
+        The form disables an unselected tool that needs a datasource the assistant
+        does not have. A tool that is not listed in this environment is not
+        reported as disabled. Call ``wait_for_tool_rows`` first. Use
+        ``should_have_tool_disabled`` to assert.
+
+        Args:
+            tool: Name of the tool to check
+
+        Returns:
+            bool: True when the tool is listed and its checkbox is disabled
+        """
+        if not self.is_tool_listed(tool):
+            return False
+        # Prefer the checkbox inside the exact row: the role locator matches by
+        # substring, so "Update File" would also find "Update File Diff".
+        row_checkbox = self.tool_state_checkbox(tool, exact=True)
+        checkbox = (
+            row_checkbox.first
+            if row_checkbox.count()
+            else self.tool_state_checkbox(tool).first
+        )
+        return checkbox.is_disabled()
+
+    @step
+    def should_have_tool_disabled(self, tool: str):
+        """Verify a tool row in an open toolkit group is listed and disabled."""
+        checkbox = self.tool_state_checkbox(tool, exact=True)
+        expect(checkbox).to_be_visible()
+        expect(checkbox).to_be_disabled()
+        return self
+
+    @step
+    def should_have_tool_enabled(self, tool: str):
+        """Verify a tool row in an open toolkit group is listed and enabled."""
+        checkbox = self.tool_state_checkbox(tool, exact=True)
+        expect(checkbox).to_be_visible()
+        expect(checkbox).to_be_enabled()
         return self
 
     @step
@@ -409,17 +499,19 @@ class ToolsSection(BasePage):
         return self
 
     @step
-    def should_have_tool_checked(self, tool: str):
+    def should_have_tool_checked(self, tool: str, exact: bool = False):
         """Verify a tool row in an open toolkit group is listed and checked.
 
         Args:
             tool: The tool label (e.g. "Search Knowledge Base")
+            exact: Match only the row whose label starts with the tool name
 
         Returns:
             self: Returns the page object for method chaining
         """
-        expect(self.tool_state_checkbox(tool)).to_be_visible()
-        expect(self.tool_state_checkbox(tool)).to_be_checked()
+        checkbox = self.tool_state_checkbox(tool, exact=exact)
+        expect(checkbox).to_be_visible()
+        expect(checkbox).to_be_checked()
         return self
 
     @step
