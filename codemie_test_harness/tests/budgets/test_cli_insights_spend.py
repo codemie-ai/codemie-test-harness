@@ -457,24 +457,35 @@ def test_two_users_in_one_project_add_up_and_rank_by_cost(
     all_users = analytics_utils.get_cli_insights_rows(
         "get_cli_insights_users", both_users, project_name
     )
+    names = [row["user_name"] for row in all_users]
+    assert_that(
+        sorted(names),
+        equal_to(sorted([first_name, later_name])),
+        "All Users must list each of the two users exactly once",
+    )
     pages = [
         analytics_utils.get_cli_insights_rows(
             "get_cli_insights_users", both_users, project_name, per_page=1, page=page
         )
         for page in (0, 1)
     ]
+    paged_names = [row["user_name"] for page in pages for row in page]
     assert_that(
-        [row["user_name"] for page in pages for row in page],
-        contains_exactly(*[row["user_name"] for row in all_users]),
+        sorted(paged_names),
+        equal_to(sorted([first_name, later_name])),
+        "Pages of one row must show each of the two users exactly once",
+    )
+    assert_that(
+        paged_names,
+        contains_exactly(*names),
         "Pages of one row must show the users one by one in the order of the full list",
     )
 
-    # Step 7: the order of All Users.
-    with known_defect(
-        ALL_USERS_ORDER_DEFECT, "All Users must list the users alphabetically"
-    ):
+    # Step 7: the order of All Users. Both users are listed once by now, so the only failure
+    # taken as the known defect is the order of the spend: the user who paid more comes first.
+    with known_defect(ALL_USERS_ORDER_DEFECT, f"item 0: was '{later_name}'"):
         assert_that(
-            [row["user_name"] for row in all_users],
+            names,
             contains_exactly(first_name, later_name),
             "All Users must list the users alphabetically",
         )
