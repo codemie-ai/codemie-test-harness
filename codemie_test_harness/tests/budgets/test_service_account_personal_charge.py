@@ -321,6 +321,7 @@ def test_platform_only_project_pays_web_premium_and_cli_requests_of_service_acco
     )
 
     logger.info("Requests that fall to the personal project")
+    before_rejected = lite_llm_budget_utils.get_spends(keys, customers)
     with pytest.raises(HTTPError) as personal_chat:
         service_account_assistant_utils.ask_assistant(
             service_account_personal_assistant, budget_chat_prompt()
@@ -332,6 +333,7 @@ def test_platform_only_project_pays_web_premium_and_cli_requests_of_service_acco
         personal_chat.value.response, "Web chat with a personal-project assistant"
     )
     _assert_blocked(personal_cli, "CLI request with the personal-project header")
+    lite_llm_budget_utils.wait_for_no_charge(before_rejected, keys, customers)
 
 
 # ── TC-005 ─────────────────────────────────────────────────────────────────────
@@ -400,10 +402,12 @@ def test_joining_a_budgeted_project_blocks_personal_charge_and_leaving_restores_
         budgeted, account_id, is_project_admin=False
     )
     sleep(BUDGET_CACHE_DELAY)
+    before_blocked = lite_llm_budget_utils.get_spends(keys, customers)
     _assert_blocked(
         _cli_request(service_account_proxy_utils, default_llm.base_name, project1),
         "CLI request after joining a budgeted project",
     )
+    lite_llm_budget_utils.wait_for_no_charge(before_blocked, keys, customers)
 
     logger.info("Phase 3: the account leaves the budgeted project")
     user1_project_utils.remove_user_from_project(budgeted, account_id)
@@ -472,6 +476,7 @@ def test_own_key_requests_of_service_account_in_budgeted_project_are_not_blocked
         model=default_llm.base_name,
         messages=[{"role": "user", "content": budget_chat_prompt()}],
         integration_id=service_account_litellm_integration.id,
+        extra_headers=CLI_CLIENT_HEADER,
     )
     assert_that(
         response.status_code,
@@ -508,11 +513,16 @@ def test_own_key_requests_of_service_account_in_budgeted_project_are_not_blocked
 @pytest.mark.timeout(1500)
 @pytest.mark.api
 def test_blocked_service_account_token_counting_and_model_listing_are_not_rejected(
+    budget_service_account,
     blocked_service_account_setup,
     service_account_proxy_utils,
     default_llm,
+    lite_llm_budget_utils,
 ):
-    blocked_service_account_setup()
+    budgeted, _ = blocked_service_account_setup()
+    keys = {"budgeted_project": project_key_alias(budgeted)}
+    customers = personal_customers(budget_service_account.email)
+    before = lite_llm_budget_utils.get_spends(keys, customers)
 
     logger.info(
         "A chat request of the blocked account, then two requests that charge nothing"
@@ -544,6 +554,7 @@ def test_blocked_service_account_token_counting_and_model_listing_are_not_reject
     )
     # The list is `{"data": [<model>, ...]}`; an entry is OpenAI-style (`object: model`) or
     # Anthropic-style (`type: model`, `display_name`), and both carry the model `id`.
+    lite_llm_budget_utils.wait_for_no_charge(before, keys, customers)
     models = models_response.json()
     assert_that(models, has_key("data"))
     assert_that(
@@ -571,11 +582,14 @@ def test_service_account_with_personal_default_project_is_rejected_with_personal
     service_account_skills_utils,
     service_account_proxy_utils,
     default_llm,
+    lite_llm_budget_utils,
 ):
     email = budget_service_account.email
     account_id = budget_service_account.user_id
-    budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
+    budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
     sleep(BUDGET_CACHE_DELAY)
+    keys = {"budgeted_project": project_key_alias(budgeted)}
+    customers = personal_customers(email)
 
     assert_that(
         user_utils.get_default_project_names(account_id),
@@ -586,10 +600,12 @@ def test_service_account_with_personal_default_project_is_rejected_with_personal
     logger.info(
         "CLI request without a project header, then skill instruction generation"
     )
+    before = lite_llm_budget_utils.get_spends(keys, customers)
     cli_response = _cli_request(service_account_proxy_utils, default_llm.base_name)
     with pytest.raises(HTTPError) as skill_instructions:
         service_account_skills_utils.generate_instructions(budget_skill_description())
     generation_response = skill_instructions.value.response
+    lite_llm_budget_utils.wait_for_no_charge(before, keys, customers)
 
     assert_that(cli_response.status_code, equal_to(FORBIDDEN), cli_response.text[:300])
     assert_that(
@@ -681,6 +697,8 @@ def test_only_the_budgeted_project_can_pay_for_service_account(
     )
 
     logger.info("Negative legs: the project without a budget and the personal project")
+    rejected_keys = {**keys, "no_budget_project": project_key_alias(no_budget)}
+    before_rejected = lite_llm_budget_utils.get_spends(rejected_keys, customers)
     cli_no_budget = _cli_request(
         service_account_proxy_utils, default_llm.base_name, no_budget
     )
@@ -713,6 +731,7 @@ def test_only_the_budgeted_project_can_pay_for_service_account(
         personal_chat.value.response, "Web chat with a personal-project assistant"
     )
     _assert_blocked(cli_personal, "CLI request with the personal-project header")
+    lite_llm_budget_utils.wait_for_no_charge(before_rejected, rejected_keys, customers)
 
 
 # ── TC-020 ─────────────────────────────────────────────────────────────────────
@@ -790,6 +809,7 @@ def test_each_budgeted_project_pays_for_itself_for_service_account(
     assert_that(charged2, equal_to({"project2"}), "Project 2 must pay its CLI request")
 
     logger.info("Negative legs: the personal project")
+    before_rejected = lite_llm_budget_utils.get_spends(keys, customers)
     with pytest.raises(HTTPError) as personal_chat:
         service_account_assistant_utils.ask_assistant(
             service_account_personal_assistant, budget_chat_prompt()
@@ -801,3 +821,4 @@ def test_each_budgeted_project_pays_for_itself_for_service_account(
         personal_chat.value.response, "Web chat with a personal-project assistant"
     )
     _assert_blocked(cli_personal, "CLI request with the personal-project header")
+    lite_llm_budget_utils.wait_for_no_charge(before_rejected, keys, customers)
