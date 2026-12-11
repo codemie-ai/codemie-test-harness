@@ -108,7 +108,8 @@ from codemie_test_harness.tests.utils.cli_insights_utils import (
     cli_session_proxy_headers,
     expected_cli_insights,
     ingest_cli_session,
-    known_defect,
+    KnownDefectSymptom,
+    known_symptom,
     world_sessions,
 )
 
@@ -436,6 +437,7 @@ def test_cli_insights_shows_no_data_for_a_user_without_cli_activity(
 # @case analytics-cli-insights-page-tests_TC_010
 @pytest.mark.analytics
 @pytest.mark.timeout(600)
+@pytest.mark.xfail(raises=KnownDefectSymptom, strict=True, reason=AVG_SESSION_DEFECT)
 @pytest.mark.ui
 def test_cli_insights_dialog_shows_avg_session_in_minutes(
     cli_insights_tab, cli_insights_world
@@ -453,7 +455,7 @@ def test_cli_insights_dialog_shows_avg_session_in_minutes(
     cli_insights_tab.open_for([user.user_id], [world.project])
     cli_insights_tab.open_user_detail(ALL_USERS, user.client.users.about_me().name)
     cli_insights_tab.should_show_user_dialog(user.email)
-    with known_defect(AVG_SESSION_DEFECT, f"it shows '{minutes * 60:g}m'"):
+    with known_symptom(f"it shows '{minutes * 60:g}m'"):
         cli_insights_tab.should_show_dialog_avg_session(minutes)
 
 
@@ -495,6 +497,9 @@ def test_cli_insights_filters_narrow_the_page_to_the_chosen_users(
 # @case analytics-cli-insights-page-tests_TC_017
 @pytest.mark.analytics
 @pytest.mark.timeout(600)
+@pytest.mark.xfail(
+    raises=KnownDefectSymptom, strict=True, reason=SIGNAL_STRENGTH_DEFECT
+)
 @pytest.mark.ui
 def test_cli_insights_dialog_shows_workflow_intent_and_its_signal_strength_in_percent(
     cli_insights_tab, cli_insights_world
@@ -513,5 +518,5 @@ def test_cli_insights_dialog_shows_workflow_intent_and_its_signal_strength_in_pe
     cli_insights_tab.open_user_detail(ALL_USERS, user.client.users.about_me().name)
     cli_insights_tab.should_show_user_dialog(user.email)
     cli_insights_tab.should_show_dialog_primary_intent(intent)
-    with known_defect(SIGNAL_STRENGTH_DEFECT, f"it shows '{strength:.2f}%'"):
+    with known_symptom(f"it shows '{strength:.2f}%'"):
         cli_insights_tab.should_show_dialog_signal_strength(strength * 100)

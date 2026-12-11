@@ -28,7 +28,6 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 from uuid import uuid4
 
-import pytest
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     CLI_VERSION_HEADER,
@@ -398,20 +397,28 @@ def seed_cli_insights_world(
     return CliInsightsWorld(project, users, sent)
 
 
-@contextmanager
-def known_defect(reason: str, evidence: str):
-    """Run the checks of a defect that is reported and not fixed yet.
+class KnownDefectSymptom(AssertionError):
+    """The exact symptom of a known defect: the only failure a test marked
+    ``xfail(raises=KnownDefectSymptom, strict=True)`` expects."""
 
-    When one of them fails with a message that contains ``evidence`` (the symptom of the defect),
-    the test ends as an expected failure with ``reason``. Any other failure is a real failure, and
-    when the checks pass the defect is fixed, the test passes, and the wrapper can go.
+
+@contextmanager
+def known_symptom(evidence: str):
+    """Run the checks that show a known defect.
+
+    A failure whose message contains ``evidence`` (the symptom) is raised as
+    ``KnownDefectSymptom``; any other failure stays a plain failure. The test carries
+    ``@pytest.mark.xfail(raises=KnownDefectSymptom, strict=True, reason=...)``, so a fixed defect
+    is reported as an unexpected pass and the marker has to go.
     """
     try:
         yield
+    except KnownDefectSymptom:
+        raise
     except AssertionError as error:
-        if evidence not in str(error):
-            raise
-        pytest.xfail(reason)
+        if evidence in str(error):
+            raise KnownDefectSymptom(str(error)) from error
+        raise
 
 
 def cli_session_proxy_headers(session: CliInsightsSession, model: str) -> dict:

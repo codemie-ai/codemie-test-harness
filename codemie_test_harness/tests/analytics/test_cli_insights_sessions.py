@@ -56,7 +56,8 @@ from codemie_test_harness.tests.utils.analytics_utils import (
 )
 from codemie_test_harness.tests.utils.cli_insights_utils import (
     expected_cli_insights,
-    known_defect,
+    KnownDefectSymptom,
+    known_symptom,
 )
 
 WEEKDAY_PATTERN = "get_cli_insights_weekday_pattern"
@@ -283,6 +284,7 @@ def test_user_detail_sections_match_the_sessions_of_a_user(
 # @case analytics-cli-insights-page-tests_TC_010
 @pytest.mark.analytics
 @pytest.mark.timeout(900)
+@pytest.mark.xfail(raises=KnownDefectSymptom, strict=True, reason=AVG_SESSION_DEFECT)
 @pytest.mark.api
 def test_avg_session_of_the_key_metrics_is_in_the_unit_of_the_user_detail(
     cli_insights_world, analytics_utils
@@ -321,7 +323,7 @@ def test_avg_session_of_the_key_metrics_is_in_the_unit_of_the_user_detail(
     card = analytics_utils.get_cli_insights_user_sections(
         user.email, user.user_id, sections=("key_metrics",)
     )["key_metrics"]["avg_session_duration_min"]
-    with known_defect(AVG_SESSION_DEFECT, f"got {expected_minutes * 60}"):
+    with known_symptom(f"got {expected_minutes * 60}"):
         assert_figures_close_to(
             {"card": card},
             {"card": expected_minutes},

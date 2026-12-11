@@ -44,7 +44,15 @@ from datetime import datetime, timedelta, timezone
 from time import sleep
 
 import pytest
-from hamcrest import assert_that, contains_exactly, empty, equal_to, greater_than, not_
+from hamcrest import (
+    assert_that,
+    has_length,
+    contains_exactly,
+    empty,
+    equal_to,
+    greater_than,
+    not_,
+)
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_MONEY_TOLERANCE,
@@ -81,7 +89,8 @@ from codemie_test_harness.tests.utils.cli_insights_utils import (
     CliInsightsSession,
     cli_session_proxy_headers,
     ingest_cli_session,
-    known_defect,
+    KnownDefectSymptom,
+    known_symptom,
 )
 from codemie_test_harness.tests.utils.budget_usage_utils import (
     send_cli_request,
@@ -337,6 +346,9 @@ def test_cli_request_is_shown_under_the_project_that_was_charged(
 @pytest.mark.analytics
 @pytest.mark.enterprise
 @pytest.mark.timeout(1200)
+@pytest.mark.xfail(
+    raises=KnownDefectSymptom, strict=True, reason=ALL_USERS_ORDER_DEFECT
+)
 @pytest.mark.api
 def test_two_users_in_one_project_add_up_and_rank_by_cost(
     keycloak_user_1,
@@ -469,6 +481,10 @@ def test_two_users_in_one_project_add_up_and_rank_by_cost(
         )
         for page in (0, 1)
     ]
+    for number, page in enumerate(pages):
+        assert_that(
+            page, has_length(1), f"Page {number} of one row must hold exactly one user"
+        )
     paged_names = [row["user_name"] for page in pages for row in page]
     assert_that(
         sorted(paged_names),
@@ -483,7 +499,7 @@ def test_two_users_in_one_project_add_up_and_rank_by_cost(
 
     # Step 7: the order of All Users. Both users are listed once by now, so the only failure
     # taken as the known defect is the order of the spend: the user who paid more comes first.
-    with known_defect(ALL_USERS_ORDER_DEFECT, f"item 0: was '{later_name}'"):
+    with known_symptom(f"item 0: was '{later_name}'"):
         assert_that(
             names,
             contains_exactly(first_name, later_name),

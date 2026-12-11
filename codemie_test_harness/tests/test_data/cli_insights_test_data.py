@@ -85,11 +85,16 @@ ENRICHMENT_ENDPOINTS = {
     "get_cli_insights_by_enriched_user_job_title_group": "job_title_group",
 }
 
-# Defects that are reported and not fixed: the reason an expected failure carries.
-AVG_SESSION_DEFECT = 'User key metrics "avg_session_duration_min" returns seconds instead of minutes (120 vs 2)'
+# Defects that are reported and not fixed: the reason of the strict expected failure.
+AVG_SESSION_DEFECT = (
+    "known bug: cli-insights-avg-session-in-seconds - User key metrics "
+    '"avg_session_duration_min" returns seconds instead of minutes (120 vs 2)'
+)
 SIGNAL_STRENGTH_DEFECT = (
-    'CLI Insights user detail: "Signal Strength" shows 0.42% instead of 41.67%'
+    "known bug: cli-insights-signal-strength-percent - CLI Insights user detail: "
+    '"Signal Strength" shows 0.42% instead of 41.67%'
 )
 ALL_USERS_ORDER_DEFECT = (
-    "CLI Insights: All Users table is sorted by spend instead of alphabetically"
+    "known bug: cli-insights-all-users-order - CLI Insights: All Users table is sorted "
+    "by spend instead of alphabetically"
 )
