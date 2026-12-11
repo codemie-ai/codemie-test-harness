@@ -72,6 +72,9 @@ from codemie_test_harness.tests.test_data.fixture_generator import (
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
 )
+from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
+    scheduler_credential_values,
+)
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
 from codemie_test_harness.tests.utils.admin_project_budget_utils import (
@@ -125,6 +128,7 @@ from codemie_test_harness.tests.utils.hosted_application_utils import (
 from codemie_test_harness.tests.utils.hosted_sharing_utils import HostedPeople
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
@@ -541,6 +545,12 @@ def integration_utils(client):
 @pytest.fixture(scope="session")
 def datasource_utils(client):
     return DataSourceUtils(client)
+
+
+@pytest.fixture(scope="session")
+def scheduler_utils(client):
+    """Scheduler and scheduler-run helpers of the harness account."""
+    return SchedulerUtils(client)
 
 
 @pytest.fixture
@@ -1113,6 +1123,29 @@ def scoped_integrations():
     factory = ScopedIntegrationFactory()
     yield factory
     factory.delete_all()
+
+
+@pytest.fixture
+def personal_scheduler(integration_utils, scoped_integrations):
+    """Factory: a USER scheduler of the harness account in the default project.
+
+    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
+    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    """
+
+    def _create(resource_type, resource_id, prompt=None, **credentials):
+        return scoped_integrations.create(
+            integration_utils,
+            IntegrationType.USER,
+            PROJECT,
+            get_random_name(),
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=scheduler_credential_values(
+                resource_type, resource_id, prompt, **credentials
+            ),
+        )
+
+    return _create
 
 
 @pytest.fixture
