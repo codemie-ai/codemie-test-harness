@@ -57,6 +57,8 @@ from codemie_test_harness.tests.ui.test_data.workflow_node_state_settings_test_d
     RETRY_POLICY_ATTEMPTS_CASES,
     SEEDED_OUTPUT_SCHEMA,
     SEEDED_TASK,
+    UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS,
+    WORKFLOW_RETRY_MAX_ATTEMPTS,
     CustomNodeType,
     NodeKind,
 )
@@ -302,4 +304,72 @@ def test_node_retry_attempts_placeholder_inherits_workflow_max_attempts(
         (state.get("retry_policy") or {}).get("max_attempts"),
         equal_to(case.expected_stored_node_max_attempts),
         "stored node retry_policy.max_attempts after saving the node and the workflow",
+    )
+
+
+@pytest.mark.workflow
+@pytest.mark.ui
+def test_node_retry_attempts_placeholder_follows_applied_workflow_max_attempts(
+    page, create_node_workflow, workflow_utils
+):
+    # @case workflow-editor-node-level-retry-policy_TC_002
+    """The node Attempts placeholder ignores unsaved Workflow Config input, follows the
+    workflow Max Attempts once the Workflow Config panel is saved, and saving the node
+    and the workflow stores the new workflow value but none on the node."""
+    workflow = create_node_workflow(
+        NodeKind.ASSISTANT, workflow_max_attempts=WORKFLOW_RETRY_MAX_ATTEMPTS
+    )
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    panel = edit_page.open_node_config_panel(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts("", str(WORKFLOW_RETRY_MAX_ATTEMPTS))
+
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.open_retry_policy_settings()
+    config_panel.should_have_retry_max_attempts(WORKFLOW_RETRY_MAX_ATTEMPTS)
+    config_panel.fill_retry_max_attempts(UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS)
+    config_panel.should_have_retry_max_attempts(UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS)
+
+    panel = edit_page.open_node_config_panel_discarding_unsaved_changes(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts("", str(WORKFLOW_RETRY_MAX_ATTEMPTS))
+
+    config_panel = edit_page.open_workflow_config_panel()
+    config_panel.open_retry_policy_settings()
+    config_panel.fill_retry_max_attempts(UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS)
+    config_panel.save_configuration()
+
+    panel = edit_page.open_node_config_panel(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts("", str(UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS))
+
+    panel.click_save()
+    edit_page.click_save()
+    edit_page.wait_for_save_redirect()
+
+    saved = workflow_utils.get_workflow(workflow.id)
+    assert_that(saved.yaml_config, not_none(), "yaml_config missing after save")
+    stored = yaml.safe_load(saved.yaml_config)
+    assert_that(
+        (stored.get("retry_policy") or {}).get("max_attempts"),
+        equal_to(UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS),
+        "stored workflow retry_policy.max_attempts after the Workflow Config save",
+    )
+    state = next(
+        (s for s in stored.get("states", []) if s.get("id") == NODE_STATE_ID), None
+    )
+    assert_that(
+        state,
+        not_none(),
+        f"State '{NODE_STATE_ID}' not found in the workflow YAML after save",
+    )
+    assert_that(
+        (state.get("retry_policy") or {}).get("max_attempts"),
+        equal_to(None),
+        "node retry_policy.max_attempts must stay unset after saving the node",
     )

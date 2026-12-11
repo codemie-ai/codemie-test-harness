@@ -63,6 +63,8 @@ STATE_PROCESSOR_REQUIRED_FIELD_LABEL = "Output Template"
 # sets none (frontend CommonStateFields.tsx placeholder, DEFAULT_RETRY_MAX_ATTEMPTS = 10).
 WORKFLOW_RETRY_MAX_ATTEMPTS = 3
 NODE_RETRY_MAX_ATTEMPTS = 5
+# Workflow Max Attempts typed into Workflow Config > Advanced > Retry Policy.
+UPDATED_WORKFLOW_RETRY_MAX_ATTEMPTS = 7
 DEFAULT_RETRY_MAX_ATTEMPTS = 10
 
 
