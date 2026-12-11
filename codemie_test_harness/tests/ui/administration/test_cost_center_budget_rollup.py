@@ -31,14 +31,22 @@ Cleanup strategy: create via API → verify via UI → clean up via API.
 """
 
 import pytest
-from hamcrest import assert_that, close_to, greater_than, not_none
+from hamcrest import (
+    assert_that,
+    close_to,
+    equal_to,
+    greater_than,
+    greater_than_or_equal_to,
+    is_not,
+    not_none,
+)
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
     budget_chat_prompt_biggest,
 )
 from codemie_test_harness.tests.ui.pageobject.administration.cost_center_details_page import (
-    CostCenterDetailsPage,
     NOT_ASSIGNED_TEXT,
+    CostCenterDetailsPage,
 )
 from codemie_test_harness.tests.ui.test_data.cost_center_rollup_test_data import (
     CLI_BUDGET,
@@ -53,10 +61,12 @@ from codemie_test_harness.tests.ui.test_data.cost_center_rollup_test_data import
     SECOND_PLATFORM_BUDGET,
     TOTAL_BUDGET,
 )
-from codemie_test_harness.tests.ui.utils.money import MONEY_TOLERANCE
+from codemie_test_harness.tests.ui.utils.money import MONEY_TOLERANCE, format_money
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
+    MIN_PROJECT_SPEND_GAP,
     collect_platform_budget_items,
     generate_platform_spend,
+    spend_target_clearly_above,
 )
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
@@ -323,13 +333,15 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
     # 1. Link two projects with a platform budget of one reset window to a cost center
     # 2. Wait until both budgets are usable
     # 3. Chat in project A until its platform key holds visible spend
-    # 4. Chat in project B until its platform key holds visible spend
+    # 4. Chat in project B until its platform key spend is clearly above project A's
     # 5. Read each project's own platform spend from the admin projects API
-    # 6. Wait until the project-budgets API lists that spend, then open the page
-    # 7. Collapsed rows: each Budgets cell platform line shows the project's own spend
-    # 8. Collapsed rows: each tooltip 'Spend: <amount>' shows the same spend
-    # 9. Expanded rows: each platform card 'Spend / hard limit' shows the same spend
-    # 10. Budget rollup card: Summary 'Spend' and platform 'Spend' equal the sum
+    # 6. The two projects' spend differs by at least the required gap, also as shown in
+    #    cents
+    # 7. Wait until the project-budgets API lists that spend, then open the page
+    # 8. Collapsed rows: each Budgets cell platform line shows the project's own spend
+    # 9. Collapsed rows: each tooltip 'Spend: <amount>' shows the same spend
+    # 10. Expanded rows: each platform card 'Spend / hard limit' shows the same spend
+    # 11. Budget rollup card: Summary 'Spend' and platform 'Spend' equal the sum
 
     # Step 1: link the projects. The spending user creates both, so each has it as its only
     # member.
@@ -355,7 +367,7 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
 
     # Step 3: spend in project A
     assistant_a, assistant_utils = spending_assistant(budget_a.project_name)
-    generate_platform_spend(
+    key_spend_a = generate_platform_spend(
         lambda: assistant_utils.ask_assistant(
             assistant_a, budget_chat_prompt_biggest()
         ),
@@ -363,7 +375,9 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
         budget_a,
     )
 
-    # Step 4: spend in project B
+    # Step 4: spend in project B, target A's spend plus 0.031. A message costs 0.04 to 0.07
+    # (preview), so B may need up to 5 messages; if the target is not reached the helper
+    # fails with its diagnostic.
     assistant_b, _ = spending_assistant(budget_b.project_name)
     generate_platform_spend(
         lambda: assistant_utils.ask_assistant(
@@ -371,6 +385,7 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
         ),
         lite_llm_budget_utils,
         budget_b,
+        minimum=spend_target_clearly_above(key_spend_a),
     )
 
     # Step 5: the projects' own spend, as the admin projects API reports it
@@ -383,7 +398,22 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
     assert_that(spend_a, greater_than(0))
     assert_that(spend_b, greater_than(0))
 
-    # Step 6: the page shows what the project-budgets API lists, so the API is read first
+    # Step 6: the two spends can be told apart
+    assert_that(
+        spend_b - spend_a,
+        greater_than_or_equal_to(MIN_PROJECT_SPEND_GAP),
+        "Both projects must have clearly different spend or a swapped figure would pass: "
+        f"the projects API shows {own_spend}, project B must be at least "
+        f"{MIN_PROJECT_SPEND_GAP} above project A.",
+    )
+    assert_that(
+        format_money(spend_b),
+        is_not(equal_to(format_money(spend_a))),
+        "Both projects must have clearly different spend or a swapped figure would pass: "
+        f"the page would show {format_money(spend_a)} for both.",
+    )
+
+    # Step 7: the page shows what the project-budgets API lists, so the API is read first
     summaries = cost_center_utils.wait_until_spend_listed(
         cc_id, own_spend, MONEY_TOLERANCE, timeout=_LIST_SPEND_WAIT
     )
@@ -408,7 +438,7 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
     linked.should_list_project(budget_a.project_name)
     linked.should_list_project(budget_b.project_name)
 
-    # Step 7: Budgets cell lines of the collapsed rows
+    # Step 8: Budgets cell lines of the collapsed rows
     linked.should_show_budget_category_spend(
         budget_a.project_name, PLATFORM_LABEL, spend_a
     )
@@ -416,11 +446,11 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
         budget_b.project_name, PLATFORM_LABEL, spend_b
     )
 
-    # Step 8: tooltips of the collapsed rows
+    # Step 9: tooltips of the collapsed rows
     linked.should_show_tooltip_spend(budget_a.project_name, PLATFORM_LABEL, spend_a)
     linked.should_show_tooltip_spend(budget_b.project_name, PLATFORM_LABEL, spend_b)
 
-    # Step 9: platform cards of the expanded rows
+    # Step 10: platform cards of the expanded rows
     linked.expand_project(budget_a.project_name)
     linked.expand_project(budget_b.project_name)
     linked.should_show_expanded_category_spend(
@@ -430,7 +460,7 @@ def test_linked_projects_table_and_rollup_card_show_real_spend_of_each_project(
         budget_b.project_name, PLATFORM_LABEL, spend_b
     )
 
-    # Step 10: the cost center total on the page is the sum of the two projects
+    # Step 11: the cost center total on the page is the sum of the two projects
     details_page.should_show_budget_rollup()
     details_page.should_have_summary_spend(spend_a + spend_b)
     details_page.should_have_category_spend(PLATFORM_LABEL, spend_a + spend_b)

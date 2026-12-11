@@ -71,10 +71,12 @@ from codemie_test_harness.tests.test_data.cost_center_rollup_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
-    collect_platform_budget_items as _collect_platform_budget_items,
+    MIN_PROJECT_SPEND_GAP,
+    generate_platform_spend,
+    spend_target_clearly_above,
 )
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
-    generate_platform_spend,
+    collect_platform_budget_items as _collect_platform_budget_items,
 )
 from codemie_test_harness.tests.utils.cost_center_utils import CostCenterUtils
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
@@ -535,13 +537,14 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     # 1. Link two projects with a platform budget of one reset window to a cost center
     # 2. Wait until both budgets are usable
     # 3. Chat in project A until its platform key holds visible spend
-    # 4. Chat in project B until its platform key holds visible spend
+    # 4. Chat in project B until its platform key spend is clearly above project A's
     # 5. Read each project's own platform spend from the admin projects API
-    # 6. GET project-budgets once both projects show their spend
-    # 7. Each project summary shows its own spend, and does not flag it as hidden
-    # 8. Each platform item of the list shows its own spend, and does not flag it as hidden
-    # 9. GET budget-rollup once it shows the spend
-    # 10. Overall and platform spend of the rollup equal the sum of the two projects
+    # 6. The two projects' spend differs by at least the required gap
+    # 7. GET project-budgets once both projects show their spend
+    # 8. Each project summary shows its own spend, and does not flag it as hidden
+    # 9. Each platform item of the list shows its own spend, and does not flag it as hidden
+    # 10. GET budget-rollup once it shows the spend
+    # 11. Overall and platform spend of the rollup equal the sum of the two projects
 
     # Step 1: link the projects. The user creates both, so each has it as its only member.
     cc_id = cost_center()
@@ -564,7 +567,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
 
     # Step 3: spend in project A (a project delete removes its assistants)
     assistant_a = user_assistant(project_name=budget_a.project_name)
-    generate_platform_spend(
+    key_spend_a = generate_platform_spend(
         lambda: user_assistant_utils.ask_assistant(
             assistant_a, budget_chat_prompt_biggest()
         ),
@@ -572,7 +575,9 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         budget_a,
     )
 
-    # Step 4: spend in project B
+    # Step 4: spend in project B, target A's spend plus 0.031. A message costs 0.04 to 0.07
+    # (preview), so B may need up to 5 messages; if the target is not reached the helper
+    # fails with its diagnostic.
     assistant_b = user_assistant(project_name=budget_b.project_name)
     generate_platform_spend(
         lambda: user_assistant_utils.ask_assistant(
@@ -580,6 +585,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         ),
         lite_llm_budget_utils,
         budget_b,
+        minimum=spend_target_clearly_above(key_spend_a),
     )
 
     # Step 5: the projects' own spend, as the admin projects API reports it
@@ -591,12 +597,21 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         budget_b.project_name: float(item_b.current_spending),
     }
 
-    # Step 6: the list, read again while it trails the spend the projects API shows
+    # Step 6: the two spends can be told apart
+    assert_that(
+        own_spend[budget_b.project_name] - own_spend[budget_a.project_name],
+        greater_than_or_equal_to(MIN_PROJECT_SPEND_GAP),
+        "Both projects must have clearly different spend or a swapped figure would pass: "
+        f"the projects API shows {own_spend}, project B must be at least "
+        f"{MIN_PROJECT_SPEND_GAP} above project A.",
+    )
+
+    # Step 7: the list, read again while it trails the spend the projects API shows
     summaries = cost_center_utils.wait_until_spend_listed(
         cc_id, own_spend, SPEND_ROUNDING_TOLERANCE, timeout=_LIST_SPEND_WAIT
     )
 
-    # Step 7: the summary of each project
+    # Step 8: the summary of each project
     list_summaries = {}
     for name, own in own_spend.items():
         summary = cost_center_utils.project_summary(summaries, name)
@@ -619,7 +634,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         )
         list_summaries[name] = summary
 
-    # Step 8: the platform item of each project
+    # Step 9: the platform item of each project
     platform_spend = {}
     for name, own in own_spend.items():
         platform = cost_center_utils.platform_item(list_summaries[name])
@@ -642,7 +657,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         )
         platform_spend[name] = float(platform.current_spending)
 
-    # Step 9: the rollup, read again while it trails the list
+    # Step 10: the rollup, read again while it trails the list
     summary_sum = sum(float(s.current_spending) for s in list_summaries.values())
     platform_sum = sum(platform_spend.values())
     rollup = poll_until(
@@ -657,7 +672,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     )
     rollup_platform = cost_center_utils.rollup_category(rollup, "platform")
 
-    # Step 10: the rollup equals the sum of the project cards
+    # Step 11: the rollup equals the sum of the project cards
     assert_that(rollup_platform, not_none(), "The rollup has no platform category.")
     assert_that(
         rollup.current_spending,

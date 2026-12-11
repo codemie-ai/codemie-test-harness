@@ -45,6 +45,25 @@ _INACTIVE_SYNC_STATUSES = ("pending", "failed")
 # Upper bound for the projects API to show spend the LiteLLM key already holds.
 SPENDING_PROPAGATION_WAIT = 600
 
+# How far apart the spend of two projects of one test must be: more than twice the tolerance
+# of an amount (0.0051) and of one cent step on a page, so a figure swapped between the two
+# projects fails every check that compares a figure with its own project's spend.
+MIN_PROJECT_SPEND_GAP = 0.03
+# Extra the second project aims at, so the gap still holds when the projects API reads a
+# hair below the key spend.
+_SPEND_GAP_HEADROOM = 0.001
+
+
+def spend_target_clearly_above(first_spend: float) -> float:
+    """The key spend the second project must reach so that it is ``MIN_PROJECT_SPEND_GAP``
+    above ``first_spend``, the settled spend of the first project.
+
+    The spend per message varies (0.04 to 0.07 observed on preview), so the second project
+    may need up to five messages, the most the helper sends; when the target is not reached
+    the helper fails with its diagnostic.
+    """
+    return first_spend + MIN_PROJECT_SPEND_GAP + _SPEND_GAP_HEADROOM
+
 
 class CostCenterBudgetProjects:
     """Creates projects with a budget group, linked to a cost center.
@@ -254,13 +273,17 @@ def collect_platform_budget_items(admin_project_utils, lite_llm_budget_utils, *b
     return items
 
 
-def generate_platform_spend(ask, lite_llm_budget_utils, budget) -> float:
+def generate_platform_spend(
+    ask, lite_llm_budget_utils, budget, minimum: float | None = None
+) -> float:
     """Chat until the project's platform key holds spend big enough to show in dollars and
     cents, and return the settled key spend.
 
     ``ask`` sends one message to an assistant of the project and returns its reply (see
-    ``generate_visible_spend``: it sends more only while the settled spend is below the
-    visible minimum, at most five). The spend is read from the project's LiteLLM platform
+    ``generate_visible_spend``: it sends more only while the settled spend is below
+    ``minimum``, at most five). ``minimum`` is the visible minimum of
+    ``generate_visible_spend`` when omitted; pass ``spend_target_clearly_above(...)`` to make
+    the spend of this project clearly higher than another's. The spend is read from the project's LiteLLM platform
     key, which does not lag. The key must exist before the first message, and a failure
     says what the key holds and what the assistant answered last.
     """
@@ -305,11 +328,19 @@ def generate_platform_spend(ask, lite_llm_budget_utils, budget) -> float:
             ]
         )
 
-    ledger, _ = generate_visible_spend(
+    options = {} if minimum is None else {"minimum": minimum}
+    ledger, sent = generate_visible_spend(
         send,
         lambda: lite_llm_budget_utils.get_key_spend_by_alias(alias),
         f"Chat in project {budget.project_name}",
         diagnostics=diagnostics,
+        **options,
+    )
+    logger.info(
+        "Platform spend of project %s settled at %s after %s messages",
+        budget.project_name,
+        ledger,
+        sent,
     )
     return ledger
 
