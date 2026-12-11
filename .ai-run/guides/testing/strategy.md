@@ -153,6 +153,7 @@ A few legacy tests still contain some of these (`wait_for_timeout`, `pytest.fail
 - **Turned on by:** `--reportportal`
 - **Settings:** `RP_ENDPOINT`, `RP_PROJECT`, `RP_API_KEY` — names only; values come from AWS Parameter Store `<parameter path>`
 - **Regression command:** `pytest -n <N> --reportportal`
+- **Skipped tests:** `rp_is_skipped_an_issue` is off in both pytest configs, so a skipped test reaches ReportPortal without a "To Investigate" defect; only failures need triage. Set it in the ini files or with `-o rp_is_skipped_an_issue=...`, not with the `RP_IS_SKIPPED_AN_ISSUE` environment variable: pytest-reportportal does not convert that value to a boolean, so `False` still counts as on. A launch with skipped tests can still show the status FAILED (ReportPortal calculates it on the server); read the failed count, not the status
 - **Factory runs:** do not report; `Run one test` and `Run suite` never carry `--reportportal`
 
 ## Known-failure policy
