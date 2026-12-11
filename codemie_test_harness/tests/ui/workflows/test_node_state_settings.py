@@ -28,6 +28,10 @@ node Save validation select:
 
 Values stored in a field the panel hides must survive editing another setting.
 
+The Retry Policy Attempts input of the Assistant, Custom, Tool and Sub-workflow panels shows
+the workflow-level Max Attempts (or 10) as its placeholder while empty, shows an explicit
+node value, and saving the node writes no inherited value into the node.
+
 Only the Input contract and Save validation depend on ``features:workflowContracts``;
 the test that checks them is gated on it, the rest run on every stand.
 """
@@ -50,6 +54,7 @@ from codemie_test_harness.tests.ui.test_data.workflow_node_state_settings_test_d
     NODE_STATE_ID,
     NON_CUSTOM_NODE_VISIBILITY_CASES,
     RENAMED_NODE_STATE_ID,
+    RETRY_POLICY_ATTEMPTS_CASES,
     SEEDED_OUTPUT_SCHEMA,
     SEEDED_TASK,
     CustomNodeType,
@@ -250,3 +255,51 @@ def test_custom_node_save_blocked_when_required_config_is_missing(
 
     panel.should_show_required_field_error()
     panel.should_remain_open()
+
+
+@pytest.mark.workflow
+@pytest.mark.ui
+@pytest.mark.parametrize(
+    "case",
+    RETRY_POLICY_ATTEMPTS_CASES,
+    ids=[case.case_id for case in RETRY_POLICY_ATTEMPTS_CASES],
+)
+def test_node_retry_attempts_placeholder_inherits_workflow_max_attempts(
+    page, create_node_workflow, workflow_utils, case
+):
+    # @case workflow-editor-node-level-retry-policy_TC_001
+    """An empty node Attempts input shows the workflow Max Attempts (10 without one) as its
+    placeholder, an explicit node value is shown as the value, and saving the node and the
+    workflow stores no inherited max_attempts on the node."""
+    workflow = create_node_workflow(
+        case.node_kind,
+        case.custom_node_type,
+        workflow_max_attempts=case.workflow_max_attempts,
+        node_max_attempts=case.node_max_attempts,
+    )
+    edit_page = EditWorkflowPage(page)
+    edit_page.navigate_to(workflow.id)
+
+    panel = edit_page.open_node_config_panel(NODE_STATE_ID)
+    panel.should_be_visible()
+    panel.expand_retry_policy()
+    panel.should_have_retry_attempts(case.expected_value, case.expected_placeholder)
+
+    panel.click_save()
+    edit_page.click_save()
+    edit_page.wait_for_save_redirect()
+
+    saved = workflow_utils.get_workflow(workflow.id)
+    assert_that(saved.yaml_config, not_none(), "yaml_config missing after save")
+    states = yaml.safe_load(saved.yaml_config).get("states", [])
+    state = next((s for s in states if s.get("id") == NODE_STATE_ID), None)
+    assert_that(
+        state,
+        not_none(),
+        f"State '{NODE_STATE_ID}' not found in the workflow YAML after save",
+    )
+    assert_that(
+        (state.get("retry_policy") or {}).get("max_attempts"),
+        equal_to(case.expected_stored_node_max_attempts),
+        "stored node retry_policy.max_attempts after saving the node and the workflow",
+    )
