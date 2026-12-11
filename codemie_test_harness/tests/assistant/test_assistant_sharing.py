@@ -62,6 +62,7 @@ from codemie_test_harness.tests.utils.base_utils import (
 )
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
+from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     LoggedInUser,
     new_logged_in_user,
@@ -139,7 +140,7 @@ class PersonalProjectRecipient(NamedTuple):
 
 
 @pytest.fixture
-def personal_project_recipient(request, keycloak_utils):
+def personal_project_recipient(request, keycloak_utils, user_utils):
     """A fresh user whose personal project name is `request.param(<stored e-mail>)`.
 
     Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The auth server attaches
@@ -149,12 +150,15 @@ def personal_project_recipient(request, keycloak_utils):
     """
     email = user_email("casing")
     project_name = request.param(email)
+    if project_name != email and EnvironmentResolver.uses_local_auth():
+        pytest.skip("local auth cannot set the personal project name's letter case")
     with new_logged_in_user(
         keycloak_utils,
         email,
         admin=True,
         project_name=project_name,
         project_only=True,
+        admin_users=user_utils,
     ) as user:
         profile = user.client.users.about_me()
         assert_that(
@@ -553,7 +557,7 @@ def test_shared_assistant_findable_under_recipient_personal_project(
 def test_shared_assistant_listed_under_personal_project_filter_visible_to_me(
     assistant_factory, client, personal_project_recipient, personal_project_assistant
 ):
-    # @case TC-001
+    # @case personal-project-filter-email-casing_TC_001
     assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
     recipient = personal_project_recipient.user
     project_name = personal_project_recipient.project_name
@@ -591,7 +595,7 @@ def test_shared_assistant_listed_under_personal_project_filter_visible_to_me(
 def test_shared_assistant_listed_under_personal_project_filter_with_marketplace(
     assistant_factory, client, personal_project_recipient
 ):
-    # @case TC-002
+    # @case personal-project-filter-email-casing_TC_002
     assistant = assistant_factory.create()  # lives in PROJECT, not the personal project
     recipient = personal_project_recipient.user
 
@@ -619,7 +623,7 @@ def test_shared_assistant_listed_under_personal_project_filter_with_marketplace(
 def test_other_users_personal_project_filter_adds_no_named_share(
     assistant_factory, client, regular_client, platform_user, scope, other_email_casing
 ):
-    # @case TC-003
+    # @case personal-project-filter-email-casing_TC_003
     assistant = assistant_factory.create()
     recipient_id = regular_client.users.about_me().user_id
 
