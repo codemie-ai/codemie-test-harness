@@ -330,8 +330,54 @@ def pytest_configure(config):
         pytest.exit(str(e), returncode=2)
 
     # Reads GET /v1/config once; exits with code 2 before any test when it fails.
-    capability_gate.FETCHER = _fetch_capabilities
+    # Not on a CLI preview run (CLI_STAND=preview and only cli_agents tests selected): no harness
+    # client can sign in there, and the CLI agent specs declare no capability.
+    config._cli_preview_run = _is_cli_preview_run(config)
+    if config._cli_preview_run:
+        config.pluginmanager.register(_CliPreviewGuard(), "cli_preview_guard")
+    else:
+        capability_gate.FETCHER = _fetch_capabilities
     capability_gate.pytest_configure(config)
+
+
+def _is_cli_preview_run(config) -> bool:
+    """True for ``CLI_STAND=preview`` when the command line selects cli_agents tests.
+
+    The shared-stand bypasses (capability gate, project bootstrap, session cleanup) apply only
+    then; ``_CliPreviewGuard`` aborts the run with a usage error if a non-cli_agents item is
+    still selected after ``-m`` / ``-k`` (a cli_agents path next to another one), so the bypass
+    can never hide a harness-client failure of another test. A preview run that names no
+    cli_agents path and no ``-m`` expression with ``cli_agents`` keeps the unchanged behaviour.
+    """
+    from codemie_test_harness.tests.utils.cli_preview_utils import is_preview_stand
+
+    if not is_preview_stand():
+        return False
+    markexpr = config.getoption("markexpr", default="") or ""
+    if re.search(r"\bcli_agents\b", markexpr) and not re.search(
+        r"\bnot\s+cli_agents\b", markexpr
+    ):
+        return True  # a stray selection is refused later by _CliPreviewGuard
+    args = [str(arg).split("::")[0] for arg in config.args]
+    return any("cli_agents" in Path(arg).parts for arg in args)
+
+
+class _CliPreviewGuard:
+    """Aborts a CLI preview run that selected a test other than a cli_agents one.
+
+    A separate plugin with ``trylast``, so it sees only the items left after the ``-m`` / ``-k``
+    deselection (``-m cli_agents`` over the whole suite is valid); the harness-client bypasses
+    must never hide the failure of another test.
+    """
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        stray = [i.nodeid for i in items if not i.get_closest_marker("cli_agents")]
+        if stray:
+            raise pytest.UsageError(
+                "CLI_STAND=preview bypasses the harness-client bootstrap and is only valid when "
+                f"every selected test is a cli_agents test; also selected: {stray[:3]}"
+            )
 
 
 def _fetch_capabilities() -> dict[str, bool]:
@@ -962,8 +1008,11 @@ def categories_utils(client):
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_test_project(admin_utils):
+def ensure_test_project(request):
     """Ensure the test project exists before running tests"""
+    if getattr(request.config, "_cli_preview_run", False):
+        return  # CLI preview run: no harness client to create it with
+    admin_utils = request.getfixturevalue("admin_utils")
     logger.info(f"Ensuring test project '{PROJECT}' exists...")
     filtered_projects = admin_utils.list_projects(PROJECT)
     if PROJECT not in filtered_projects:
@@ -3258,6 +3307,11 @@ def pytest_sessionfinish(session):
         _release_marketplace_core_gates()
 
     if CredentialsManager.get_parameter("CLEANUP_DATA", "true").lower() != "true":
+        return
+
+    # CLI preview run (CLI_STAND=preview, only cli_agents tests): no harness client exists there,
+    # and the CLI agent specs create nothing through it, so there is no prefix-scoped data to sweep.
+    if getattr(session.config, "_cli_preview_run", False):
         return
 
     logger.info("Starting session cleanup...")

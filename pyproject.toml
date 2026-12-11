@@ -127,6 +127,7 @@ markers = [
     "budget: Budget and spending tests",
     "user: User management admin API tests",
     "cli_analytics: CLI Analytics tests",
+    "cli_agents: CodeMie CLI agent (codemie-opencode, codemie-pi) subprocess tests",
     "project: Project management tests",
     "hosted_applications: Hosted applications (upload, share, view) tests",
     "prod_regression: UI tests safe to run on PROD (regular user or admin, not a maintainer)",
