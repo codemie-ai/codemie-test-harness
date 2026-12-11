@@ -33,12 +33,18 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_details_pag
     ProjectDetailsPage,
 )
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
-from codemie_test_harness.tests.ui.utils.money import format_money
+from codemie_test_harness.tests.ui.utils.money import (
+    assert_money_close,
+    format_money,
+    wait_money_close,
+)
 
 NOT_ASSIGNED_TEXT = "— not assigned —"
 LOAD_ERROR_TEXT = "Failed to load project budgets. Please try again later."
 EMPTY_TABLE_TEXT = "No data available"
 NO_BUDGET_CELL_TEXT = "-"
+TOOLTIP_SPEND_LABEL = "Spend:"
+TOOLTIP_SPEND_RE = re.compile(r"Spend:\s*([^·\n]*)")
 
 PROJECT_BUDGETS_URL = re.compile(r"/v1/admin/cost-centers/[^/]+/project-budgets")
 RESET_TEXT = re.compile("reset", re.IGNORECASE)
@@ -199,6 +205,56 @@ class CostCenterLinkedProjectsSection(BasePage):
             f"Duration: {duration}", timeout=15000
         )
         self._dismiss_budget_tooltip()
+        return self
+
+    @step
+    def should_show_budget_category_spend(
+        self, project_name: str, category_label: str, spend: float
+    ):
+        """Verify a project's Budgets cell line '<label> <spend> / <hard limit>' shows the
+        project's own spend (the line shows '-' where the spend is hidden)."""
+        line = self.budgets_cell_category(project_name, category_label)
+        expect(line).to_be_visible(timeout=15000)
+        wait_money_close(
+            line.inner_text,
+            spend,
+            f"The Budgets cell of {project_name} ({category_label} line)",
+        )
+        return self
+
+    @step
+    def should_show_tooltip_spend(
+        self, project_name: str, category_label: str, spend: float
+    ):
+        """Hover a category line of a project's Budgets cell and verify its tooltip
+        'Spend: <amount>' shows the project's own spend."""
+        self.hover_budget_category(project_name, category_label)
+        expect(self.budget_tooltip).to_contain_text(TOOLTIP_SPEND_LABEL, timeout=15000)
+        match = TOOLTIP_SPEND_RE.search(self.budget_tooltip.inner_text())
+        shown = match.group(1).strip() if match else self.budget_tooltip.inner_text()
+        self._dismiss_budget_tooltip()
+        assert_money_close(
+            shown,
+            spend,
+            f"The tooltip of the Budgets cell of {project_name} ({category_label} line)",
+        )
+        return self
+
+    @step
+    def should_show_expanded_category_spend(
+        self, project_name: str, category_label: str, spend: float
+    ):
+        """Verify the 'Spend / hard limit' metric of a category card in an expanded row shows
+        the project's own spend (an em dash where the spend is hidden)."""
+        metric = self.expanded_card_metric(
+            project_name, category_label, "Spend / hard limit"
+        )
+        expect(metric).to_be_visible(timeout=15000)
+        wait_money_close(
+            metric.inner_text,
+            spend,
+            f"The expanded {category_label} card of {project_name}",
+        )
         return self
 
     def _dismiss_budget_tooltip(self):
