@@ -1754,9 +1754,15 @@ def user_model_assistant(user_assistant_utils):
 
 
 def _delete_personal_customers(lite_llm_budget_utils, email: str) -> None:
-    """Remove the LiteLLM customers the personal budgets created for the user."""
+    """Remove the LiteLLM customers the personal budgets created for the user.
+
+    Each deletion is attempted on its own: a failure is logged and the others still run.
+    """
     for customer_id in personal_customers(email).values():
-        lite_llm_budget_utils.delete_customer(customer_id)
+        try:
+            lite_llm_budget_utils.delete_customer(customer_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete LiteLLM customer {customer_id}: {e}")
 
 
 @pytest.fixture(scope="function")
@@ -1767,43 +1773,49 @@ def budget_service_account(keycloak_utils, user_utils, lite_llm_budget_utils):
     It, its backend record and its LiteLLM customers are deleted after the test.
     """
     email = user_email("budgetsvc")
-    with new_service_account(
-        keycloak_utils, email, user_utils, personal_project=True
-    ) as account:
-        assert_that(
-            user_utils.get_user_project_names(account.user_id),
-            has_item(email),
-            f"The service account {email} must have its personal project",
-        )
-        yield account
-    _delete_personal_customers(lite_llm_budget_utils, email)
+    try:
+        with new_service_account(
+            keycloak_utils, email, user_utils, personal_project=True
+        ) as account:
+            assert_that(
+                user_utils.get_user_project_names(account.user_id),
+                has_item(email),
+                f"The service account {email} must have its personal project",
+            )
+            yield account
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
 
 
 @pytest.fixture(scope="function")
 def budget_external_user(keycloak_utils, user_utils, lite_llm_budget_utils):
     """A signed-in external user that has its personal project, the contrast to a service account."""
     email = user_email("budgetext")
-    with new_user(keycloak_utils, email, admin=False, external=True) as password:
-        user_id = None
-        try:
-            user_client = get_client(username=email, password=password)
-            user_id = user_client.users.about_me().user_id
-            assert_that(
-                user_utils.get_admin_user(user_id).user_type,
-                equal_to("external"),
-                f"{email} must be stored as an external user",
-            )
-            yield LoggedInUser(email, password, user_id, user_client)
-        finally:
-            delete_user_records(
-                keycloak_utils,
-                email,
-                user_utils,
-                user_id,
-                identity=False,
-                kind="external user",
-            )
-    _delete_personal_customers(lite_llm_budget_utils, email)
+    try:
+        with new_user(keycloak_utils, email, admin=False, external=True) as password:
+            user_id = None
+            try:
+                user_client = get_client(username=email, password=password)
+                user_id = user_client.users.about_me().user_id
+                assert_that(
+                    user_utils.get_admin_user(user_id).user_type,
+                    equal_to("external"),
+                    f"{email} must be stored as an external user",
+                )
+                yield LoggedInUser(email, password, user_id, user_client)
+            finally:
+                delete_user_records(
+                    keycloak_utils,
+                    email,
+                    user_utils,
+                    user_id,
+                    identity=False,
+                    kind="external user",
+                )
+    finally:
+        # The sign-in provisions the customers, so they go even when the setup check failed.
+        _delete_personal_customers(lite_llm_budget_utils, email)
 
 
 @pytest.fixture(scope="function")

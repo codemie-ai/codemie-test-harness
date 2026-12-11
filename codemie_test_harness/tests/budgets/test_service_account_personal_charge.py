@@ -43,8 +43,9 @@ from hamcrest import (
     contains_string,
     equal_to,
     greater_than,
+    has_key,
+    has_length,
     not_none,
-    is_not,
 )
 from requests import HTTPError
 
@@ -526,13 +527,32 @@ def test_blocked_service_account_token_counting_and_model_listing_are_not_reject
     _assert_blocked(chat_response, "Chat request of the account")
     assert_that(
         count_tokens_response.status_code,
-        is_not(equal_to(FORBIDDEN)),
+        equal_to(OK),
         f"Token counting charges no budget: {count_tokens_response.text[:300]}",
+    )
+    count_tokens = count_tokens_response.json()
+    assert_that(count_tokens, has_key("input_tokens"))
+    assert_that(
+        count_tokens["input_tokens"],
+        greater_than(0),
+        "Token counting must return the number of input tokens",
     )
     assert_that(
         models_response.status_code,
-        is_not(equal_to(FORBIDDEN)),
+        equal_to(OK),
         f"Model listing charges no budget: {models_response.text[:300]}",
+    )
+    # The list is `{"data": [<model>, ...]}`; an entry is OpenAI-style (`object: model`) or
+    # Anthropic-style (`type: model`, `display_name`), and both carry the model `id`.
+    models = models_response.json()
+    assert_that(models, has_key("data"))
+    assert_that(
+        models["data"], has_length(greater_than(0)), "The model list must not be empty"
+    )
+    assert_that(
+        models["data"][0],
+        has_key("id"),
+        "A listed model must carry its id",
     )
 
 
