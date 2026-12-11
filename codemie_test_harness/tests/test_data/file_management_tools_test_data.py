@@ -194,6 +194,21 @@ code_tools_test_data = [
         id=f"{FileManagementTool.CODE_EXECUTOR}_generate_plot",
         marks=[pytest.mark.code_executor],
     ),
+    # @case deprecate-remove-sandbox-shared-mode_TC_002
+    # Appended last: test_sub_assistants reads code_tools_test_data[1] by index.
+    pytest.param(
+        FileManagementTool.CODE_EXECUTOR,
+        """
+            Use the code executor to run exactly this Python code: print("hi")
+            Reply with the output of the run.
+        """,
+        """
+            The code ran successfully and the output is: hi
+        """,
+        False,  # expect_file_generation
+        id=f"{FileManagementTool.CODE_EXECUTOR}_print_hi",
+        marks=[pytest.mark.code_executor],
+    ),
 ]
 
 

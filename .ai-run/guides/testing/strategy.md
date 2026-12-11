@@ -147,6 +147,14 @@ A few legacy tests still contain some of these (`wait_for_timeout`, `pytest.fail
 - UI tests need Playwright browsers (`playwright install`). The full suites (`smoke`, `api`, `ui`) contain integration tests that need their own settings; the `sanity-*` suites need none (`README.md`, "Settings").
 - To run the tests against an unreleased SDK change, install the SDK clone on top of the Poetry environment (`consume.local` of the `sdk` entry in `config.json`); `make install` returns to the pinned release. The tests then follow whatever branch that clone has checked out.
 
+## Regression reporting
+
+- **Reporter:** ReportPortal through `pytest-reportportal`
+- **Turned on by:** `--reportportal`
+- **Settings:** `RP_ENDPOINT`, `RP_PROJECT`, `RP_API_KEY` — names only; values come from AWS Parameter Store `<parameter path>`
+- **Regression command:** `pytest -n <N> --reportportal`
+- **Factory runs:** do not report; `Run one test` and `Run suite` never carry `--reportportal`
+
 ## Known-failure policy
 
 - **Policy:** Deterministic known defect: @pytest.mark.xfail(strict=True, reason="known bug: <slug>"). Intermittent known defect: no marker; inside the test, detect the defect's exact symptom and call pytest.xfail("known bug: <slug>") at runtime, keep every other assertion live; remove the runtime xfail when the ticket closes.
