@@ -20,6 +20,8 @@ import time
 from typing import Callable, List, Optional
 from uuid import UUID
 
+from requests import HTTPError
+
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
 from codemie_sdk.models.project import (
@@ -408,6 +410,38 @@ class ProjectUtils(BaseUtils):
             display_name=display_name,
             chargeback_attribution=chargeback_attribution,
             cli_analytics_enabled=cli_analytics_enabled,
+        )
+
+    def wait_until_cli_analytics_setting_writable(
+        self,
+        project_name: str,
+        consecutive: int = 4,
+        timeout: int = 120,
+        interval: int = 2,
+    ) -> None:
+        """Wait until this client's admin/maintainer role lets it change the CLI analytics setting.
+
+        The project API checks that role on its own, so the user-management probe can already
+        pass while PATCH /v1/projects/{name} still answers 403. The probe patches
+        `project_name`, which the caller created for it and deletes afterwards, so it never
+        touches a project the test does not own. It waits for several consecutive answers other
+        than 403, which makes it unlikely that one fresh replica gave them all.
+        """
+        deadline = time.monotonic() + timeout
+        streak = 0
+        status = None
+        while time.monotonic() < deadline:
+            try:
+                self.update_project(project_name, cli_analytics_enabled=True)
+                status = 200
+            except HTTPError as e:
+                status = e.response.status_code
+            streak = streak + 1 if status != 403 else 0
+            if streak >= consecutive:
+                return
+            time.sleep(interval)
+        raise TimeoutError(
+            f"CLI analytics setting did not become writable in time, last status: {status}"
         )
 
     def set_default_model(
