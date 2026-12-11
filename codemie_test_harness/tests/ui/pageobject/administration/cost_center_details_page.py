@@ -30,7 +30,7 @@ from codemie_test_harness.tests.ui.pageobject.administration.cost_center_linked_
     CostCenterLinkedProjectsSection,
 )
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
-from codemie_test_harness.tests.ui.utils.money import format_money
+from codemie_test_harness.tests.ui.utils.money import format_money, wait_money_close
 
 NOT_ASSIGNED_TEXT = "— not assigned —"
 NO_PROJECTS_LINKED_TEXT = "No projects linked"
@@ -148,6 +148,28 @@ class CostCenterDetailsPage(BasePage):
         )
         expect(self.category_metric(category_label, "Soft limit")).to_have_text(
             format_money(soft_limit), timeout=15000
+        )
+        return self
+
+    @step
+    def should_have_summary_spend(self, spend: float):
+        """Verify the rollup card's Summary 'Spend' shows ``spend`` (an em dash where hidden)."""
+        value = self.summary_value("Spend")
+        expect(value).to_be_visible(timeout=15000)
+        wait_money_close(
+            value.inner_text, spend, "The Budget rollup card Summary 'Spend'"
+        )
+        return self
+
+    @step
+    def should_have_category_spend(self, category_label: str, spend: float):
+        """Verify a category card's 'Spend / hard limit' shows ``spend`` before the slash."""
+        metric = self.category_metric(category_label, "Spend / hard limit")
+        expect(metric).to_be_visible(timeout=15000)
+        wait_money_close(
+            metric.inner_text,
+            spend,
+            f"The Budget rollup card {category_label} category 'Spend / hard limit'",
         )
         return self
 
