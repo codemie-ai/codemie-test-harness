@@ -568,6 +568,11 @@ def user2_assistant_utils(user2_client):
 
 
 @pytest.fixture(scope="function")
+def user1_proxy_utils(user1_client):
+    return ProxyUtils(user1_client)
+
+
+@pytest.fixture(scope="function")
 def user2_proxy_utils(user2_client):
     return ProxyUtils(user2_client)
 
