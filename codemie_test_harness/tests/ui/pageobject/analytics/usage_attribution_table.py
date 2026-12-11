@@ -21,6 +21,7 @@ list is empty. The table spec carries what differs: labels, placeholder, select 
 """
 
 import re
+from dataclasses import dataclass
 
 from playwright.sync_api import Locator
 from playwright.sync_api import expect
@@ -33,6 +34,20 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import (
     TableSpec,
 )
+from codemie_test_harness.tests.ui.utils.money import parse_money
+
+
+@dataclass(frozen=True)
+class PersonRow:
+    """A row of the People table: the person, and the money columns of the row."""
+
+    identity: str
+    """The e-mail of the person, or the name when the row shows no e-mail."""
+    total_spend: float
+    charged_back: float
+    production: float
+    learning_and_experiments: float
+    other: float
 
 
 class UsageAttributionTable(BasePage):
@@ -43,6 +58,8 @@ class UsageAttributionTable(BasePage):
     # The tables read the shared analysis, which a cold cache computes in up to two minutes.
     ANALYSIS_TIMEOUT = 180_000
     ROW_TIMEOUT = 5_000
+    # The user cell lists the name, the e-mail and, for an enriched user, the city and job title.
+    EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 
     def __init__(self, page, spec: TableSpec):
         super().__init__(page)
@@ -123,6 +140,73 @@ class UsageAttributionTable(BasePage):
             self.options_select.click()
             self.option(self.spec.all_rows_option).click()
         return self
+
+    @property
+    def page_size_select(self) -> Locator:
+        """The select of the paginator that sets how many rows a page lists."""
+        return self.page.locator('[data-pc-name="dropdown"]').filter(
+            has=self.page.get_by_label("Per Page", exact=True)
+        )
+
+    @property
+    def next_page_button(self) -> Locator:
+        """The paginator's button to the next page; it is disabled on the last page."""
+        return self.page.get_by_role("button", name="Next page", exact=True)
+
+    @property
+    def body_rows(self) -> Locator:
+        """The data rows of the table."""
+        return self.table.locator("tbody tr")
+
+    def listed_count(self) -> int:
+        """The N of the selected option 'All people (N)': how many rows the table lists."""
+        return int(re.search(r"\((\d+)\)", self.options_select.inner_text()).group(1))
+
+    @step
+    def show_rows_per_page(self, size: int, listed: int):
+        """Set how many rows a page lists and wait until a page holds that many (or all of them)."""
+        self.page_size_select.click()
+        self.page.get_by_role("option", name=str(size), exact=True).click()
+        expect(
+            self.body_rows,
+            f"A page of the '{self.spec.aria_label}' table should list {min(size, listed)} rows",
+        ).to_have_count(min(size, listed), timeout=self.ANALYSIS_TIMEOUT)
+        return self
+
+    def _read_person_rows(self) -> list[PersonRow]:
+        """The people of the page being shown."""
+        people = []
+        for row in self.body_rows.all():
+            cells = [text.strip() for text in row.locator("td").all_inner_texts()]
+            e_mail = self.EMAIL.search(cells[0])
+            people.append(
+                PersonRow(
+                    identity=(
+                        e_mail.group() if e_mail else cells[0].splitlines()[0]
+                    ).lower(),
+                    total_spend=parse_money(cells[1]) or 0.0,
+                    charged_back=parse_money(cells[2]) or 0.0,
+                    production=parse_money(cells[3]) or 0.0,
+                    learning_and_experiments=parse_money(cells[4]) or 0.0,
+                    other=parse_money(cells[5]) or 0.0,
+                )
+            )
+        return people
+
+    @step
+    def read_all_people(self, listed: int) -> list[PersonRow]:
+        """The ``listed`` people of the table, page after page, in the order the table lists them."""
+        people = []
+        while True:
+            first_name = self.row_name_buttons.first.inner_text()
+            people += self._read_person_rows()
+            if len(people) >= listed:
+                return people
+            self.next_page_button.click()
+            expect(
+                self.row_name_buttons.first,
+                "The next page of the table should list other people",
+            ).not_to_have_text(first_name, timeout=self.ROW_TIMEOUT * 6)
 
     @step
     def open_first_row(self, header_prefix: str) -> UsageAttributionPopup:

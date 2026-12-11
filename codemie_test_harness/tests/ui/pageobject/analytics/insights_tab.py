@@ -272,6 +272,28 @@ class InsightsTab(BasePage):
         )
         return self
 
+    @step
+    def open_for_period(self, time_period: str):
+        """Open the Insights tab for a period, for all users."""
+        self.page.goto(f"{self.PATH}?time_period={time_period}")
+        expect(self.page_heading).to_be_visible(timeout=self.LOAD_TIMEOUT)
+        expect(self.insights_tab).to_have_attribute(
+            "aria-selected", "true", timeout=self.LOAD_TIMEOUT
+        )
+        return self
+
+    @step
+    def read_money_cards(self, labels: list[str]) -> dict[str, float]:
+        """The amounts of the cards with the given labels, once each card shows an amount."""
+        amounts = {}
+        for label in labels:
+            card = self.metric_value(label)
+            expect(card, f"'{label}' should show an amount").to_have_text(
+                MONEY_TEXT, timeout=self.LOAD_TIMEOUT
+            )
+            amounts[label] = read_money(card.inner_text())[0]
+        return amounts
+
     # ── Assertions ────────────────────────────────────────────────────────────
 
     @step

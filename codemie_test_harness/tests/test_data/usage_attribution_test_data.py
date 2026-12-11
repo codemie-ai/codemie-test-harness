@@ -33,6 +33,16 @@ CLAMPED_RANGE_DAYS = 120
 
 PERIOD_LAST_30_DAYS = "last_30_days"
 
+# The cross-tab tests compare Usage Attribution with the Insights and CLI Insights tabs on the
+# stand's own data. Change the period or the tolerance here: every cross-tab test reads them.
+CROSS_TAB_TIME_PERIOD = "last_7_days"
+# The tabs read the ledger at different moments, and Usage Attribution refreshes every 15 minutes.
+CROSS_TAB_RELATIVE_TOLERANCE = 0.01
+# Under this many dollars a figure may differ by more than its share (a few cents of drift).
+CROSS_TAB_MONEY_FLOOR = 0.10
+# A figure shown in whole dollars is within half a dollar of the exact one.
+WHOLE_DOLLAR_ROUNDING = 0.5
+
 CATEGORIES = (
     "production",
     "learning",
