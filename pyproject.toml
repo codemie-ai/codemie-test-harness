@@ -112,6 +112,8 @@ addopts = "-v"
 timeout = 300
 timeout_method = "signal"
 timeout_func_only = true
+# ReportPortal: a skipped test is not a defect, so do not mark it "To Investigate"
+rp_is_skipped_an_issue = false
 filterwarnings = [
     "ignore::pytest.PytestUnknownMarkWarning",
     "ignore::urllib3.exceptions.InsecureRequestWarning",
