@@ -35,7 +35,6 @@ Covers:
 """
 
 import logging
-from time import sleep
 
 import pytest
 from hamcrest import (
@@ -45,12 +44,13 @@ from hamcrest import (
     greater_than,
     has_key,
     has_length,
+    instance_of,
     not_none,
+    starts_with,
 )
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.budget_test_data import (
-    BUDGET_CACHE_DELAY,
     CLI_CLIENT_HEADER,
     CLI_PROJECT_HEADER,
     DEFAULT_PLATFORM_BUDGET_ID,
@@ -60,6 +60,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     budget_generation_text,
     budget_skill_description,
     project_key_alias,
+    wait_for_blocked_check_cache_expiry,
 )
 from codemie_test_harness.tests.test_data.service_account_personal_charge_test_data import (
     BLOCKED_PREFIX,
@@ -100,6 +101,28 @@ def _send_and_find_charged(lite_llm_budget_utils, keys, customers, send):
     )
 
 
+def _rejection_message(response, leg):
+    """The message of a rejection, read from ``{"error": {"message", "details", "help"}}``.
+
+    That is the body of the web routes and of the CLI proxy alike: the guard's rejection is an
+    ``ExtendedHTTPException`` that the app's one handler renders in this shape. An
+    Anthropic-style error object, ``{"type": "error", "error": {"type", "message"}}``, keeps the
+    message at the same place. No other body shape is accepted.
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    assert_that(
+        message,
+        instance_of(str),
+        f"{leg}: the rejection has no error.message: {response.text[:300]}",
+    )
+    return message
+
+
 def _assert_blocked(response, leg):
     assert_that(
         response.status_code,
@@ -107,9 +130,9 @@ def _assert_blocked(response, leg):
         f"{leg} must be rejected with HTTP 403: {response.text[:300]}",
     )
     assert_that(
-        response.text,
-        contains_string(BLOCKED_PREFIX),
-        f"{leg} must be rejected with a '{BLOCKED_PREFIX}' message",
+        _rejection_message(response, leg),
+        starts_with(BLOCKED_PREFIX),
+        f"{leg} must be rejected with a message that starts with '{BLOCKED_PREFIX}'",
     )
 
 
@@ -202,10 +225,11 @@ def test_external_user_with_default_project_without_budget_is_charged_personally
 ):
     email = budget_external_user.email
     account_id = budget_external_user.user_id
-    budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
+    budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
     no_budget = budget_project_factory(None, (account_id,))
     user_utils.set_default_project(account_id, no_budget)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
+    keys = {"budgeted_project": project_key_alias(budgeted)}
     customers = personal_customers(email)
     proxy_utils = ProxyUtils(budget_external_user.client)
     skills_utils = SkillsUtils(budget_external_user.client)
@@ -213,7 +237,7 @@ def test_external_user_with_default_project_without_budget_is_charged_personally
     logger.info("Sending a CLI request of an external user in the same setup")
     response, charged = _send_and_find_charged(
         lite_llm_budget_utils,
-        {},
+        keys,
         customers,
         lambda: _cli_request(proxy_utils, default_llm.base_name),
     )
@@ -231,7 +255,7 @@ def test_external_user_with_default_project_without_budget_is_charged_personally
     logger.info("Generating skill instructions as the external user")
     _, charged = _send_and_find_charged(
         lite_llm_budget_utils,
-        {},
+        keys,
         customers,
         lambda: skills_utils.generate_instructions(budget_skill_description()),
     )
@@ -266,7 +290,7 @@ def test_platform_only_project_pays_web_premium_and_cli_requests_of_service_acco
     )
     normal_assistant = user1_shared_assistant(project)
     premium_assistant = user1_shared_assistant(project, PREMIUM_MODEL)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {"project": project_key_alias(project)}
     customers = personal_customers(email)
 
@@ -360,7 +384,7 @@ def test_joining_a_budgeted_project_blocks_personal_charge_and_leaving_restores_
     budget_project_factory(None, (account_id,))
     budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES)
     assistant = user1_shared_assistant(project1)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {"budgeted_project": project_key_alias(budgeted)}
     customers = personal_customers(email)
 
@@ -401,7 +425,7 @@ def test_joining_a_budgeted_project_blocks_personal_charge_and_leaving_restores_
     user1_project_utils.assign_user_to_project(
         budgeted, account_id, is_project_admin=False
     )
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     before_blocked = lite_llm_budget_utils.get_spends(keys, customers)
     _assert_blocked(
         _cli_request(service_account_proxy_utils, default_llm.base_name, project1),
@@ -411,7 +435,7 @@ def test_joining_a_budgeted_project_blocks_personal_charge_and_leaving_restores_
 
     logger.info("Phase 3: the account leaves the budgeted project")
     user1_project_utils.remove_user_from_project(budgeted, account_id)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     response, charged = _send_and_find_charged(
         lite_llm_budget_utils,
         keys,
@@ -456,7 +480,7 @@ def test_own_key_requests_of_service_account_in_budgeted_project_are_not_blocked
         PLATFORM_BUDGET_CATEGORIES, (budget_service_account.user_id,)
     )
     assistant = user1_shared_assistant(project)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {"project": project_key_alias(project)}
     customers = personal_customers(email)
     before = lite_llm_budget_utils.get_spends(keys, customers)
@@ -587,7 +611,7 @@ def test_service_account_with_personal_default_project_is_rejected_with_personal
     email = budget_service_account.email
     account_id = budget_service_account.user_id
     budgeted = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {"budgeted_project": project_key_alias(budgeted)}
     customers = personal_customers(email)
 
@@ -659,7 +683,7 @@ def test_only_the_budgeted_project_can_pay_for_service_account(
     no_budget = budget_project_factory(None, (account_id,))
     budgeted_assistant = user1_shared_assistant(budgeted)
     no_budget_assistant = user1_shared_assistant(no_budget)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {"budgeted_project": project_key_alias(budgeted)}
     customers = personal_customers(email)
 
@@ -758,7 +782,7 @@ def test_each_budgeted_project_pays_for_itself_for_service_account(
     project2 = budget_project_factory(PLATFORM_BUDGET_CATEGORIES, (account_id,))
     assistant1 = user1_shared_assistant(project1)
     assistant2 = user1_shared_assistant(project2)
-    sleep(BUDGET_CACHE_DELAY)
+    wait_for_blocked_check_cache_expiry()
     keys = {
         "project1": project_key_alias(project1),
         "project2": project_key_alias(project2),

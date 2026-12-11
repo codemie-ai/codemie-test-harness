@@ -58,6 +58,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     PREMIUM_MODEL,
     PROJECT_BUDGET_TRACKING_DELAY,
     project_key_alias,
+    wait_for_blocked_check_cache_expiry,
 )
 from codemie_test_harness.tests.utils.activity_utils import ActivityUtils
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
@@ -1924,7 +1925,7 @@ def blocked_service_account_setup(
             admin_project_utils.set_enforce_member_spend_limits(budgeted, False)
             admin_project_utils.set_enforce_member_spend_limits(no_budget, False)
         user_utils.set_default_project(account_id, no_budget)
-        sleep(BUDGET_CACHE_DELAY)
+        wait_for_blocked_check_cache_expiry()
         return budgeted, no_budget
 
     return _setup
