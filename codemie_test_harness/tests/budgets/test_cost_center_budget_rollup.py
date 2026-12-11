@@ -544,7 +544,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     # 8. Each project summary shows its own spend, and does not flag it as hidden
     # 9. Each platform item of the list shows its own spend, and does not flag it as hidden
     # 10. GET budget-rollup once it shows the spend
-    # 11. Overall and platform spend of the rollup equal the sum of the two projects
+    # 11. Overall and platform spend of the rollup equal the sum of the two projects' own spend
 
     # Step 1: link the projects. The user creates both, so each has it as its only member.
     cc_id = cost_center()
@@ -635,7 +635,6 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
         list_summaries[name] = summary
 
     # Step 9: the platform item of each project
-    platform_spend = {}
     for name, own in own_spend.items():
         platform = cost_center_utils.platform_item(list_summaries[name])
         assert_that(platform, not_none(), f"{name} has no platform item in the list.")
@@ -655,16 +654,16 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
             f"The platform spend of {name} in the list must equal its own spend "
             "from the admin projects API.",
         )
-        platform_spend[name] = float(platform.current_spending)
 
-    # Step 10: the rollup, read again while it trails the list
-    summary_sum = sum(float(s.current_spending) for s in list_summaries.values())
-    platform_sum = sum(platform_spend.values())
+    # Step 10: the rollup, read again while it trails the list. The rollup rounds once, after
+    # adding the unrounded spend of the projects, so it is compared with the sum of the
+    # projects' own spend, not with the sum of the list's rounded amounts.
+    own_sum = sum(own_spend.values())
     rollup = poll_until(
         lambda: cost_center_utils.get_budget_rollup(cc_id),
         lambda current: (
             current.current_spending is not None
-            and abs(float(current.current_spending) - summary_sum)
+            and abs(float(current.current_spending) - own_sum)
             <= SPEND_ROUNDING_TOLERANCE
         ),
         timeout=_LIST_SPEND_WAIT,
@@ -672,12 +671,12 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     )
     rollup_platform = cost_center_utils.rollup_category(rollup, "platform")
 
-    # Step 11: the rollup equals the sum of the project cards
+    # Step 11: the rollup equals the sum of the projects' own spend
     assert_that(rollup_platform, not_none(), "The rollup has no platform category.")
     assert_that(
         rollup.current_spending,
         not_none(),
-        f"The rollup hides the cost center spend: the list shows {summary_sum} "
+        f"The rollup hides the cost center spend: the projects' own spend adds up to {own_sum} "
         f"(spend_unavailable={rollup.spend_unavailable}, "
         f"spend_partial={rollup.spend_partial}).",
     )
@@ -685,13 +684,14 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     assert_that(rollup.spend_partial, is_(False), "Rollup spend is partial.")
     assert_that(
         float(rollup.current_spending),
-        close_to(summary_sum, SPEND_ROUNDING_TOLERANCE),
-        "Overall rollup spend must equal the sum of the two projects' list spend.",
+        close_to(own_sum, SPEND_ROUNDING_TOLERANCE),
+        "Overall rollup spend must equal the sum of the two projects' own spend from "
+        "the admin projects API.",
     )
     assert_that(
         rollup_platform.current_spending,
         not_none(),
-        f"The rollup hides the platform spend: the list shows {platform_sum} "
+        f"The rollup hides the platform spend: the projects' own spend adds up to {own_sum} "
         f"(spend_unavailable={rollup_platform.spend_unavailable}, "
         f"spend_partial={rollup_platform.spend_partial}).",
     )
@@ -701,7 +701,7 @@ def test_project_budgets_list_shows_each_projects_real_spend_and_rollup_equals_t
     assert_that(rollup_platform.spend_partial, is_(False), "Platform spend is partial.")
     assert_that(
         float(rollup_platform.current_spending),
-        close_to(platform_sum, SPEND_ROUNDING_TOLERANCE),
-        "Platform rollup spend must equal the sum of the two projects' platform "
-        "spend in the list.",
+        close_to(own_sum, SPEND_ROUNDING_TOLERANCE),
+        "Platform rollup spend must equal the sum of the two projects' own spend from "
+        "the admin projects API (both projects have only a platform budget).",
     )
