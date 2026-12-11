@@ -27,7 +27,7 @@ from codemie_test_harness.tests.test_data.assistant_project_filter_test_data imp
 def test_marketplace_list_filtered_by_several_projects_returns_each_projects_assistants(
     isolated_user, isolated_assistant
 ):
-    # @case TC-006
+    # @case personal-project-filter-email-casing_TC_006
     in_project_a = isolated_assistant()
     in_project_b = isolated_assistant(project_name=isolated_user.project_b)
 
