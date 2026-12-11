@@ -40,6 +40,7 @@ from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_PERIOD,
 )
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+from codemie_test_harness.tests.utils.analytics_utils import wait_until_stable
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.ui.test_data.analytics_insights_test_data import (
     INSIGHTS_TAB_NAME,
@@ -53,6 +54,8 @@ from codemie_test_harness.tests.ui.test_data.analytics_insights_test_data import
 MONEY_TEXT = re.compile(r"^\$[\d,]+(\.\d+)?$")
 # How often a money cell is read again while it has not reached its expected value.
 MONEY_POLL_INTERVAL = 1.0
+# Longest a card may keep changing before its amount is taken as read (s).
+MONEY_SETTLE_TIMEOUT = 30.0
 # Longest one read of a cell may take (ms); the wait as a whole is bounded by LOAD_TIMEOUT.
 MONEY_READ_TIMEOUT = 5_000
 # What a read of a cell gives when the cell cannot be read at that moment (it is being redrawn).
@@ -284,14 +287,19 @@ class InsightsTab(BasePage):
 
     @step
     def read_money_cards(self, labels: list[str]) -> dict[str, float]:
-        """The amounts of the cards with the given labels, once each card shows an amount."""
+        """The amounts of the cards with the given labels, once each card shows an amount that two reads agree on."""
         amounts = {}
         for label in labels:
             card = self.metric_value(label)
             expect(card, f"'{label}' should show an amount").to_have_text(
                 MONEY_TEXT, timeout=self.LOAD_TIMEOUT
             )
-            amounts[label] = read_money(card.inner_text())[0]
+            amounts[label] = wait_until_stable(
+                lambda: read_money(card.inner_text())[0],
+                lambda amount: amount is not None,
+                timeout=MONEY_SETTLE_TIMEOUT,
+                interval=MONEY_POLL_INTERVAL,
+            )
         return amounts
 
     # ── Assertions ────────────────────────────────────────────────────────────

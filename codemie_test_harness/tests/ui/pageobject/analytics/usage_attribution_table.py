@@ -34,20 +34,17 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import (
     TableSpec,
 )
-from codemie_test_harness.tests.ui.utils.money import parse_money
+from codemie_test_harness.tests.ui.utils.money import require_money
 
 
 @dataclass(frozen=True)
 class PersonRow:
-    """A row of the People table: the person, and the money columns of the row."""
+    """A row of the People table: the person, the Total Spend and the Charged Back of the row."""
 
     identity: str
     """The e-mail of the person, or the name when the row shows no e-mail."""
     total_spend: float
     charged_back: float
-    production: float
-    learning_and_experiments: float
-    other: float
 
 
 class UsageAttributionTable(BasePage):
@@ -58,6 +55,7 @@ class UsageAttributionTable(BasePage):
     # The tables read the shared analysis, which a cold cache computes in up to two minutes.
     ANALYSIS_TIMEOUT = 180_000
     ROW_TIMEOUT = 5_000
+    PAGE_TURN_TIMEOUT = 30_000
     # The user cell lists the name, the e-mail and, for an enriched user, the city and job title.
     EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 
@@ -158,9 +156,14 @@ class UsageAttributionTable(BasePage):
         """The data rows of the table."""
         return self.table.locator("tbody tr")
 
+    @step
     def listed_count(self) -> int:
         """The N of the selected option 'All people (N)': how many rows the table lists."""
-        return int(re.search(r"\((\d+)\)", self.options_select.inner_text()).group(1))
+        count = re.compile(r"\((\d+)\)")
+        expect(
+            self.options_select, "The select should show how many rows it lists"
+        ).to_contain_text(count, timeout=self.ANALYSIS_TIMEOUT)
+        return int(count.search(self.options_select.inner_text()).group(1))
 
     @step
     def show_rows_per_page(self, size: int, listed: int):
@@ -175,6 +178,8 @@ class UsageAttributionTable(BasePage):
 
     def _read_person_rows(self) -> list[PersonRow]:
         """The people of the page being shown."""
+        total_column = self.spec.columns.index("Total Spend")
+        charged_back_column = self.spec.columns.index("Charged Back")
         people = []
         for row in self.body_rows.all():
             cells = [text.strip() for text in row.locator("td").all_inner_texts()]
@@ -184,11 +189,10 @@ class UsageAttributionTable(BasePage):
                     identity=(
                         e_mail.group() if e_mail else cells[0].splitlines()[0]
                     ).lower(),
-                    total_spend=parse_money(cells[1]) or 0.0,
-                    charged_back=parse_money(cells[2]) or 0.0,
-                    production=parse_money(cells[3]) or 0.0,
-                    learning_and_experiments=parse_money(cells[4]) or 0.0,
-                    other=parse_money(cells[5]) or 0.0,
+                    total_spend=require_money(cells[total_column], "Total Spend"),
+                    charged_back=require_money(
+                        cells[charged_back_column], "Charged Back"
+                    ),
                 )
             )
         return people
@@ -205,8 +209,12 @@ class UsageAttributionTable(BasePage):
             self.next_page_button.click()
             expect(
                 self.row_name_buttons.first,
+                "The next page of the table should list people",
+            ).to_be_visible(timeout=self.PAGE_TURN_TIMEOUT)
+            expect(
+                self.row_name_buttons.first,
                 "The next page of the table should list other people",
-            ).not_to_have_text(first_name, timeout=self.ROW_TIMEOUT * 6)
+            ).not_to_have_text(first_name, timeout=self.PAGE_TURN_TIMEOUT)
 
     @step
     def open_first_row(self, header_prefix: str) -> UsageAttributionPopup:

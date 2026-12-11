@@ -35,9 +35,12 @@ from codemie_test_harness.tests.ui.pageobject.analytics.usage_attribution_table 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import (
     BREAKDOWN_WIDGETS,
+    CATEGORIES,
+    CATEGORY_TABLE_COLUMNS,
     CATEGORY_TABLE_LABEL,
     HOW_IT_WORKS_SECTIONS,
     HOW_IT_WORKS_TILES,
+    IDENTITY_RULES_COLUMNS,
     IDENTITY_RULES_TABLE_LABEL,
     MONEY_WIDGETS,
     PAYER_UNCLASSIFIED,
@@ -52,7 +55,7 @@ from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import 
     WHERE_THE_MONEY_GOES_WIDGET,
     WHO_PAYS_WIDGET,
 )
-from codemie_test_harness.tests.ui.utils.money import parse_money
+from codemie_test_harness.tests.ui.utils.money import parse_money, require_money
 
 
 @dataclass(frozen=True)
@@ -65,13 +68,12 @@ class PieSlice:
 
 @dataclass(frozen=True)
 class CategoryRow:
-    """A row of CLI Spend by Category (the Total row has no user count)."""
+    """The money of a row of CLI Spend by Category, and of the Total row."""
 
     spend: float
     charged_back: float
     shared_no_budget: float
     personal: float
-    users: int | None
 
 
 class UsageAttributionPage(BasePage):
@@ -154,11 +156,11 @@ class UsageAttributionPage(BasePage):
         return self.page.get_by_text(self.ANALYSED_REPOSITORIES)
 
     @property
-    def rule_repository_counts(self) -> Locator:
-        """The Repositories cell of every row of the Identity rules table (its fourth column)."""
+    def identity_rules_table(self) -> Locator:
+        """The table of How Repositories Are Identified, found by its aria-label."""
         return self.page.get_by_role(
             "table", name=IDENTITY_RULES_TABLE_LABEL, exact=True
-        ).locator("tbody tr td:nth-child(4)")
+        )
 
     # ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -203,43 +205,63 @@ class UsageAttributionPage(BasePage):
 
     @step
     def read_money_split(self) -> dict[str, PieSlice]:
-        """The legend of Where the Money Goes: the amount and the share of each slice."""
+        """The legend of Where the Money Goes: the amount and the share of each slice.
+
+        A slice the legend does not list has no money. A share under a tenth of a percent is
+        written '<0.1%' and read as 0.1.
+        """
         lines = self._legend_lines(WHERE_THE_MONEY_GOES_WIDGET, SLICE_UNCLASSIFIED)
         slices = {}
         for label in PIE_SLICES:
+            if label not in lines:
+                slices[label] = PieSlice(amount=0.0, share=0.0)
+                continue
             at = lines.index(label)
             slices[label] = PieSlice(
-                amount=parse_money(lines[at + 1]),
-                share=float(lines[at + 2].removesuffix("%")),
+                amount=require_money(lines[at + 1], f"Slice '{label}'"),
+                share=float(lines[at + 2].removeprefix("<").removesuffix("%")),
             )
         return slices
 
     @step
     def read_who_pays(self) -> dict[str, float]:
-        """The legend of Who Pays: the amount of each payer, in whole dollars."""
+        """The legend of Who Pays: the amount of each payer, in whole dollars (0 for one not listed)."""
         lines = self._legend_lines(WHO_PAYS_WIDGET, PAYER_UNCLASSIFIED)
         return {
-            label: parse_money(lines[lines.index(label) + 1]) for label in PAYERS_SHOWN
+            label: (
+                require_money(lines[lines.index(label) + 1], f"Payer '{label}'")
+                if label in lines
+                else 0.0
+            )
+            for label in PAYERS_SHOWN
         }
 
     @step
     def read_category_table(self) -> tuple[dict[str, CategoryRow], CategoryRow]:
-        """The rows of CLI Spend by Category by category name, and its Total row."""
+        """The money of CLI Spend by Category by category name (0 for a category not listed), and of its Total row."""
         footer = self.category_table.locator("tfoot tr")
         expect(footer, "CLI Spend by Category should show its Total row").to_be_visible(
             timeout=self.ANALYSIS_TIMEOUT
         )
+        spend, charged_back, shared, personal = (
+            CATEGORY_TABLE_COLUMNS.index(column)
+            for column in (
+                "CLI Spend",
+                "Charged Back",
+                "Shared Project, No Budget",
+                "Personal Project",
+            )
+        )
 
         def parse(cells: list[str]) -> CategoryRow:
             return CategoryRow(
-                spend=parse_money(cells[1]),
-                charged_back=parse_money(cells[4]),
-                shared_no_budget=parse_money(cells[5]),
-                personal=parse_money(cells[6]),
-                users=int(cells[7]) if cells[7] else None,
+                spend=require_money(cells[spend], "CLI Spend"),
+                charged_back=require_money(cells[charged_back], "Charged Back"),
+                shared_no_budget=require_money(cells[shared], "Shared Project"),
+                personal=require_money(cells[personal], "Personal Project"),
             )
 
-        rows = {}
+        rows = {name: CategoryRow(0.0, 0.0, 0.0, 0.0) for name in CATEGORIES}
         for row in self.category_table.locator("tbody tr").all():
             cells = [text.strip() for text in row.locator("td").all_inner_texts()]
             rows[cells[0]] = parse(cells)
@@ -286,11 +308,15 @@ class UsageAttributionPage(BasePage):
     @step
     def read_rule_repository_counts(self) -> list[int]:
         """The repositories each identification rule of How It Works covers."""
+        rows = self.identity_rules_table.locator("tbody tr")
         expect(
-            self.rule_repository_counts.first,
-            "How It Works should list how repositories are identified",
+            rows.first, "How It Works should list how repositories are identified"
         ).to_be_visible(timeout=self.ANALYSIS_TIMEOUT)
-        return [int(text) for text in self.rule_repository_counts.all_inner_texts()]
+        column = IDENTITY_RULES_COLUMNS.index("Repositories")
+        return [
+            int(row.get_by_role("cell").nth(column).inner_text().replace(",", ""))
+            for row in rows.all()
+        ]
 
     @step
     def open_sub_tab(self, sub_tab: SubTab):

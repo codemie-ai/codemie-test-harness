@@ -17,9 +17,9 @@
 The tests generate no spend: they read the stand's own data for the period of
 ``CROSS_TAB_TIME_PERIOD`` as the harness admin sees it, and compare the figures the tabs show.
 Money that two tabs read from the ledger at different moments is compared within
-``CROSS_TAB_RELATIVE_TOLERANCE`` (with a floor of a few cents), and a figure the page writes in
-whole dollars within the rounding of a dollar. Both are set in
-``tests/test_data/usage_attribution_test_data.py``.
+``CROSS_TAB_RELATIVE_TOLERANCE`` (with a floor of a few cents). Figures of one analysis are
+compared within the rounding of their cents, and figures the page writes in whole dollars
+within half a dollar each. The constants are in ``tests/test_data/usage_attribution_test_data.py``.
 
 Covers:
     TC_001  Total Spend, Web Platform and CLI equal the Insights cards
@@ -37,10 +37,10 @@ Covers:
 import logging
 
 import pytest
-from hamcrest import assert_that, equal_to, less_than_or_equal_to
+from hamcrest import assert_that, equal_to, greater_than, less_than_or_equal_to
 
 from codemie_test_harness.tests.test_data.usage_attribution_test_data import (
-    CROSS_TAB_RELATIVE_TOLERANCE,
+    CROSS_TAB_CENT_ROUNDING,
     CROSS_TAB_TIME_PERIOD,
     WHOLE_DOLLAR_ROUNDING,
 )
@@ -55,6 +55,7 @@ from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import 
     PAYER_CHARGED_BACK,
     PEOPLE_PAGE_SIZE,
     PEOPLE_TABLE,
+    SHARE_ROUNDING,
     SLICE_EXPERIMENTS,
     SLICE_LIKELY_PRODUCTION,
     SLICE_PRODUCTION,
@@ -74,14 +75,14 @@ from codemie_test_harness.tests.ui.test_data.usage_attribution_test_data import 
     SubTab,
 )
 from codemie_test_harness.tests.utils.analytics_utils import (
+    allowed_cross_tab_difference,
     assert_figures_agree,
     assert_figures_close_to,
+    pair_with_nearest_amounts,
+    top_amounts,
 )
 
 logger = logging.getLogger(__name__)
-
-# The share a slice of the pie shows is rounded to a tenth of a percent.
-SHARE_TOLERANCE = 0.1
 
 
 # @case analytics-usage-attribution-cross-tab-tests_TC_001
@@ -101,6 +102,9 @@ def test_usage_attribution_totals_equal_the_insights_cards(
     usage_attribution_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
     tiles = usage_attribution_tab.read_tile_amounts(
         SUMMARY_WIDGET, [TILE_TOTAL, TILE_WEB, TILE_CLI]
+    )
+    assert_that(
+        tiles[TILE_TOTAL], greater_than(0), "The period must have spend to compare"
     )
 
     # Step 2: Insights.
@@ -137,6 +141,7 @@ def test_usage_attribution_cli_equals_the_cli_insights_total_cost(
     # Step 1: Usage Attribution.
     usage_attribution_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
     tiles = usage_attribution_tab.read_tile_amounts(SUMMARY_WIDGET, [TILE_CLI])
+    assert_that(tiles[TILE_CLI], greater_than(0), "The period must have CLI spend")
 
     # Step 2: CLI Insights.
     cli_insights_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
@@ -158,7 +163,7 @@ def test_usage_attribution_cli_equals_the_cli_insights_total_cost(
 def test_usage_attribution_total_spend_is_web_platform_plus_cli(usage_attribution_tab):
     # Steps:
     # 1. UI: read Total Spend, Web Platform and CLI of the Summary.
-    # 2. Total Spend equals Web Platform plus CLI.
+    # 2. Total Spend equals Web Platform plus CLI, to the rounding of cents.
 
     # Step 1: the tiles.
     usage_attribution_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
@@ -167,10 +172,11 @@ def test_usage_attribution_total_spend_is_web_platform_plus_cli(usage_attributio
     )
 
     # Step 2: the sum.
-    assert_figures_agree(
+    assert_figures_close_to(
         {TILE_TOTAL: tiles[TILE_TOTAL]},
         {TILE_TOTAL: tiles[TILE_WEB] + tiles[TILE_CLI]},
         "Total Spend must be Web Platform plus CLI",
+        tolerance=CROSS_TAB_CENT_ROUNDING,
     )
 
 
@@ -193,13 +199,16 @@ def test_where_the_money_goes_lists_the_amounts_and_the_shares_of_the_summary(
     tiles = usage_attribution_tab.read_tile_amounts(
         SUMMARY_WIDGET, [TILE_TOTAL, TILE_WEB, TILE_PRODUCTION, TILE_EXPERIMENTS]
     )
+    assert_that(
+        tiles[TILE_TOTAL], greater_than(0), "The period must have spend to compare"
+    )
 
     # Step 2: the legend.
     slices = usage_attribution_tab.read_money_split()
 
     # Step 3: the comparison.
     amounts = {label: part.amount for label, part in slices.items()}
-    assert_figures_agree(
+    assert_figures_close_to(
         {
             SLICE_WEB: amounts[SLICE_WEB],
             SLICE_PRODUCTION: amounts[SLICE_PRODUCTION],
@@ -213,12 +222,13 @@ def test_where_the_money_goes_lists_the_amounts_and_the_shares_of_the_summary(
             TILE_TOTAL: tiles[TILE_TOTAL],
         },
         "The slices of Where the Money Goes must be the tiles of the Summary and add up to Total Spend",
+        tolerance=CROSS_TAB_CENT_ROUNDING,
     )
     assert_figures_close_to(
         {label: part.share for label, part in slices.items()},
         {label: amount / tiles[TILE_TOTAL] * 100 for label, amount in amounts.items()},
         "Each share must be the slice over Total Spend, in percent",
-        tolerance=SHARE_TOLERANCE,
+        tolerance=SHARE_ROUNDING,
     )
 
 
@@ -248,7 +258,7 @@ def test_unclassified_slice_and_tile_follow_from_the_other_cli_slices(
     likely = slices[SLICE_LIKELY_PRODUCTION].amount
 
     # Step 3: the comparison.
-    assert_figures_agree(
+    assert_figures_close_to(
         {SLICE_UNCLASSIFIED: unclassified, TILE_UNCLASSIFIED: tiles[TILE_UNCLASSIFIED]},
         {
             SLICE_UNCLASSIFIED: tiles[TILE_CLI]
@@ -258,6 +268,7 @@ def test_unclassified_slice_and_tile_follow_from_the_other_cli_slices(
             TILE_UNCLASSIFIED: unclassified + likely,
         },
         "The CLI slices must add up to the CLI tile, and CLI Unclassified hold the unclassified and the likely production",
+        tolerance=CROSS_TAB_CENT_ROUNDING,
     )
 
 
@@ -273,7 +284,7 @@ def test_who_pays_adds_up_to_total_spend_and_its_charged_back_is_the_tile(
     # 1. UI: read Total Spend and Charged Back of the Summary.
     # 2. UI: read the four payers of Who Pays, which the page writes in whole dollars.
     # 3. The payers add up to Total Spend, and Charged back is the Charged Back tile, each
-    #    within the rounding of whole dollars.
+    #    within half a dollar for every payer that is written in whole dollars.
 
     # Step 1: the tiles.
     usage_attribution_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
@@ -285,17 +296,17 @@ def test_who_pays_adds_up_to_total_spend_and_its_charged_back_is_the_tile(
     payers = usage_attribution_tab.read_who_pays()
 
     # Step 3: the comparison.
-    assert_figures_agree(
+    assert_figures_close_to(
         {TILE_TOTAL: sum(payers.values())},
         {TILE_TOTAL: tiles[TILE_TOTAL]},
         "The payers of Who Pays must add up to Total Spend",
-        floor=WHOLE_DOLLAR_ROUNDING * len(payers),
+        tolerance=WHOLE_DOLLAR_ROUNDING * len(payers) + CROSS_TAB_CENT_ROUNDING,
     )
-    assert_figures_agree(
+    assert_figures_close_to(
         {PAYER_CHARGED_BACK: payers[PAYER_CHARGED_BACK]},
         {PAYER_CHARGED_BACK: tiles[TILE_CHARGED_BACK]},
         "Charged back of Who Pays must be the Charged Back tile",
-        floor=WHOLE_DOLLAR_ROUNDING,
+        tolerance=WHOLE_DOLLAR_ROUNDING + CROSS_TAB_CENT_ROUNDING,
     )
 
 
@@ -324,7 +335,7 @@ def test_cli_spend_by_category_adds_up_to_the_cli_tile_and_the_category_tiles(
     rows, total = usage_attribution_tab.read_category_table()
 
     # Step 3: the comparison.
-    assert_figures_agree(
+    assert_figures_close_to(
         {
             "sum of the rows": sum(row.spend for row in rows.values()),
             "Total row": total.spend,
@@ -344,6 +355,7 @@ def test_cli_spend_by_category_adds_up_to_the_cli_tile_and_the_category_tiles(
             "payers of the Total row": total.spend,
         },
         "CLI Spend by Category must add up to the CLI tile and agree with the category tiles",
+        tolerance=CROSS_TAB_CENT_ROUNDING,
     )
 
 
@@ -389,7 +401,9 @@ def test_people_lists_every_person_once_and_adds_up_to_no_more_than_total_spend(
     # Step 4: the money.
     assert_that(
         sum(person.total_spend for person in people),
-        less_than_or_equal_to(tiles[TILE_TOTAL] * (1 + CROSS_TAB_RELATIVE_TOLERANCE)),
+        less_than_or_equal_to(
+            tiles[TILE_TOTAL] + allowed_cross_tab_difference(tiles[TILE_TOTAL])
+        ),
         "The people must not spend more than Total Spend",
     )
     assert_figures_agree(
@@ -410,9 +424,9 @@ def test_each_of_the_biggest_spenders_of_people_matches_a_spender_of_insights(
     # Steps:
     # 1. UI: open People, list all people, 100 to a page, and read every page.
     # 2. API: read Total Spent by User of Insights for the period.
-    # 3. Each of the ten biggest amounts of People is the amount of some spender of Insights.
-    #    The People table names an enriched person by name and job and not by e-mail, so the
-    #    amounts are matched, not the names. Insights may list spenders People leaves out.
+    # 3. Each of the ten biggest amounts of People is the amount of a different spender of
+    #    Insights. The People table names an enriched person by name and job and not by e-mail,
+    #    so the amounts are matched, not the names. Insights may list spenders People leaves out.
 
     # Step 1: the people.
     usage_attribution_tab.open_for_period(CROSS_TAB_TIME_PERIOD)
@@ -421,21 +435,19 @@ def test_each_of_the_biggest_spenders_of_people_matches_a_spender_of_insights(
     listed = people_table.listed_count()
     people_table.show_rows_per_page(PEOPLE_PAGE_SIZE, listed)
     people = people_table.read_all_people(listed)
-    people_amounts = sorted((person.total_spend for person in people), reverse=True)[
-        :TOP_SPENDERS_COMPARED
-    ]
+    people_amounts = top_amounts(
+        [person.total_spend for person in people], TOP_SPENDERS_COMPARED
+    )
 
     # Step 2: Insights.
-    costs = analytics_utils.get_user_costs_of_period(CROSS_TAB_TIME_PERIOD)
+    insights_amounts = analytics_utils.get_biggest_user_costs(CROSS_TAB_TIME_PERIOD)
 
     # Step 3: the comparison.
+    partners = pair_with_nearest_amounts(people_amounts, insights_amounts)
     assert_figures_agree(
         {f"#{rank}": amount for rank, amount in enumerate(people_amounts, 1)},
-        {
-            f"#{rank}": min(costs.values(), key=lambda cost: abs(cost - amount))
-            for rank, amount in enumerate(people_amounts, 1)
-        },
-        "Each of the biggest spenders of People must spend what a spender of Insights does",
+        {f"#{rank}": amount for rank, amount in enumerate(partners, 1)},
+        "Each of the biggest spenders of People must spend what a different spender of Insights does",
     )
 
 
@@ -475,11 +487,11 @@ def test_how_it_works_adds_up_not_in_total_and_the_repositories_of_its_rules(
         equal_to(overview_time),
         "How It Works must describe the analysis the Overview states",
     )
-    assert_figures_agree(
+    assert_figures_close_to(
         {TILE_NOT_IN_TOTAL: sum(parts)},
         {TILE_NOT_IN_TOTAL: not_in_total[TILE_NOT_IN_TOTAL]},
         "The parts of Not in Total must add up to the tile",
-        floor=WHOLE_DOLLAR_ROUNDING * len(parts),
+        tolerance=WHOLE_DOLLAR_ROUNDING * len(parts) + CROSS_TAB_CENT_ROUNDING,
     )
     assert_that(
         sum(rule_repositories),

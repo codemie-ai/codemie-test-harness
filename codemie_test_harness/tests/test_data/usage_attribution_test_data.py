@@ -42,6 +42,8 @@ CROSS_TAB_RELATIVE_TOLERANCE = 0.01
 CROSS_TAB_MONEY_FLOOR = 0.10
 # A figure shown in whole dollars is within half a dollar of the exact one.
 WHOLE_DOLLAR_ROUNDING = 0.5
+# Figures of one analysis that add up differ only by the cents each of them is rounded to.
+CROSS_TAB_CENT_ROUNDING = 0.05
 
 CATEGORIES = (
     "production",

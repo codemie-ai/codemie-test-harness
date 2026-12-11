@@ -297,6 +297,36 @@ def assert_figures_close_to(
     )
 
 
+def allowed_cross_tab_difference(
+    expected: float, floor: float = CROSS_TAB_MONEY_FLOOR
+) -> float:
+    """How far a figure may be from the one of another tab: the larger of ``floor`` and the relative tolerance."""
+    return max(floor, CROSS_TAB_RELATIVE_TOLERANCE * abs(expected))
+
+
+def top_amounts(amounts: list[float], count: int) -> list[float]:
+    """The ``count`` biggest amounts, the biggest first."""
+    return sorted(amounts, reverse=True)[:count]
+
+
+def pair_with_nearest_amounts(
+    amounts: list[float], candidates: list[float]
+) -> list[float]:
+    """For each amount, the nearest candidate that no earlier amount took.
+
+    Two amounts never share a candidate, so a figure listed twice finds no second partner.
+    """
+    assert candidates, "There are no amounts to compare with"
+    free = list(candidates)
+    partners = []
+    for amount in amounts:
+        assert free, f"No amount is left to compare {amount} with"
+        nearest = min(free, key=lambda candidate: abs(candidate - amount))
+        free.remove(nearest)
+        partners.append(nearest)
+    return partners
+
+
 def assert_figures_agree(
     shown: dict[str, float | None],
     expected: dict[str, float],
@@ -305,15 +335,16 @@ def assert_figures_agree(
 ) -> None:
     """Assert every figure of ``shown`` is within the cross-tab tolerance of the one it is compared with.
 
-    The tolerance is the larger of ``floor`` and ``CROSS_TAB_RELATIVE_TOLERANCE`` of the
-    expected figure: two tabs read the same money at different moments. Every figure is
-    compared and all mismatches are reported in one failure, like ``assert_figures_close_to``.
+    The tolerance is ``allowed_cross_tab_difference``: two tabs read the same money at
+    different moments. Every figure is compared and all mismatches are reported in one
+    failure, like ``assert_figures_close_to``. Figures of one analysis, which differ only by
+    rounding, are compared with ``assert_figures_close_to`` instead.
     """
     lines = []
     mismatched = 0
     for name, wanted in expected.items():
         got = shown.get(name)
-        allowed = max(floor, CROSS_TAB_RELATIVE_TOLERANCE * abs(wanted))
+        allowed = allowed_cross_tab_difference(wanted, floor)
         matches = got is not None and abs(got - wanted) <= allowed
         mismatched += 0 if matches else 1
         lines.append(
@@ -1061,17 +1092,23 @@ class AnalyticsUtils(BaseUtils):
             time_period=INSIGHTS_PERIOD, users=user_ids, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
 
-    def get_user_costs_of_period(self, time_period: str) -> dict[str, float]:
-        """Total Spent by User (all sources) of a period: e-mail to money, the highest spenders first.
+    def get_biggest_user_costs(self, time_period: str) -> list[float]:
+        """Total Spent by User (all sources) of a period: the amounts of the first page of the table.
 
-        Reads the first page of the table, which holds the biggest spenders of the period.
+        The table lists the biggest spenders first, so the page holds the biggest spenders of
+        the period, whatever order the rows come in.
         """
         rows = self.get_users_spending(
             time_period=time_period, per_page=INSIGHTS_PAGE_SIZE
         ).data.rows
-        return {
-            (row["user_email"] or "").lower(): row["total_cost_usd"] for row in rows
-        }
+        return top_amounts(
+            [
+                row["total_cost_usd"]
+                for row in rows
+                if row["total_cost_usd"] is not None
+            ],
+            INSIGHTS_PAGE_SIZE,
+        )
 
     def get_platform_spending_rows(self, user_ids: str) -> list[dict]:
         """Rows of Platform Spent by User of the last hour for the users."""

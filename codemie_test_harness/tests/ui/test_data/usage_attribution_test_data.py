@@ -301,3 +301,26 @@ CLI_INSIGHTS_CARD_COST = "Total Cost"
 PEOPLE_PAGE_SIZE = 100
 # How many of the biggest spenders of the People table are compared with the Insights tab.
 TOP_SPENDERS_COMPARED = 10
+
+# Columns of the tables read as figures; a cell is found by the position of its column.
+CATEGORY_TABLE_COLUMNS = (
+    "Category",
+    "CLI Spend",
+    "% of CLI Spend",
+    "% of Total Spend",
+    "Charged Back",
+    "Shared Project, No Budget",
+    "Personal Project",
+    "Users",
+)
+IDENTITY_RULES_COLUMNS = ("Rule", "Case", "Values", "Repositories", "Spend")
+CATEGORIES = (
+    "Production",
+    "Learning",
+    "Testing",
+    "Experimental",
+    "Pet Project",
+    "Unclassified",
+)
+# A share of the pie is rounded to a tenth of a percent.
+SHARE_ROUNDING = 0.1
