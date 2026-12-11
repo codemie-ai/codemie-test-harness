@@ -303,37 +303,18 @@ class CliInsightsTab(InsightsTab):
             ).to_be_visible(timeout=self.LOAD_TIMEOUT)
         return self
 
-    def _wait_for_number(
-        self, card: Locator, pattern: re.Pattern, expected: float, what: str, unit: str
-    ):
-        """Wait until the card text matches ``pattern`` and its number is within a tenth of
-        ``expected``; otherwise fail with the text the card shows."""
-
-        def shown_number():
-            match = pattern.match(card.inner_text())
-            return float(match.group(1)) if match else None
-
-        shown = poll_until(
-            shown_number,
-            lambda number: number is not None and abs(number - expected) <= 0.1,
-            timeout=self.LOAD_TIMEOUT / 1000,
-            interval=1,
+    def _read_number(self, card: Locator, pattern: re.Pattern, what: str) -> float:
+        expect(card, f"{what} should show a number with its unit").to_have_text(
+            pattern, timeout=self.LOAD_TIMEOUT
         )
-        if shown is None or abs(shown - expected) > 0.1:
-            raise AssertionError(
-                f"{what} should show {expected} {unit}, it shows '{card.inner_text()}'"
-            )
+        return float(pattern.match(card.inner_text()).group(1))
 
     @step
-    def should_show_dialog_avg_session(self, minutes: float):
-        """Verify the Avg Session card of the user dialog shows ``minutes``: its text is a number
-        followed by the unit 'm' (minutes), compared to the nearest tenth."""
-        card = self.dialog_metric_value("Avg Session")
-        expect(card, "Avg Session should show a duration in minutes").to_have_text(
-            AVG_SESSION_TEXT, timeout=self.LOAD_TIMEOUT
+    def read_dialog_avg_session(self) -> float:
+        """The number of minutes the Avg Session card of the user dialog shows."""
+        return self._read_number(
+            self.dialog_metric_value("Avg Session"), AVG_SESSION_TEXT, "Avg Session"
         )
-        self._wait_for_number(card, AVG_SESSION_TEXT, minutes, "Avg Session", "minutes")
-        return self
 
     @step
     def should_show_workflow_intent(self):
@@ -381,16 +362,13 @@ class CliInsightsTab(InsightsTab):
         return self
 
     @step
-    def should_show_dialog_signal_strength(self, percent: float):
-        """Verify the Signal Strength of Workflow Intent shows ``percent`` as a percentage."""
-        card = self.dialog_metric_value("Signal Strength")
-        expect(card, "Signal Strength should show a percentage").to_have_text(
-            SIGNAL_STRENGTH_TEXT, timeout=self.LOAD_TIMEOUT
+    def read_dialog_signal_strength(self) -> float:
+        """The number the Signal Strength of Workflow Intent shows, before its percent sign."""
+        return self._read_number(
+            self.dialog_metric_value("Signal Strength"),
+            SIGNAL_STRENGTH_TEXT,
+            "Signal Strength",
         )
-        self._wait_for_number(
-            card, SIGNAL_STRENGTH_TEXT, percent, "Signal Strength", "percent"
-        )
-        return self
 
     @step
     def should_show_dialog_primary_intent(self, intent: str):

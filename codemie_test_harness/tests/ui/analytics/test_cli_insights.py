@@ -39,7 +39,7 @@ from collections import Counter
 from time import sleep
 
 import pytest
-from hamcrest import assert_that, greater_than
+from hamcrest import assert_that, close_to, greater_than
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
     INSIGHTS_TABLES_WAIT_TIMEOUT,
@@ -109,7 +109,6 @@ from codemie_test_harness.tests.utils.cli_insights_utils import (
     expected_cli_insights,
     ingest_cli_session,
     KnownDefectSymptom,
-    known_symptom,
     world_sessions,
 )
 
@@ -455,8 +454,12 @@ def test_cli_insights_dialog_shows_avg_session_in_minutes(
     cli_insights_tab.open_for([user.user_id], [world.project])
     cli_insights_tab.open_user_detail(ALL_USERS, user.client.users.about_me().name)
     cli_insights_tab.should_show_user_dialog(user.email)
-    with known_symptom(f"it shows '{minutes * 60:g}m'"):
-        cli_insights_tab.should_show_dialog_avg_session(minutes)
+    shown = cli_insights_tab.read_dialog_avg_session()
+    if abs(shown - minutes * 60) < 0.05:
+        raise KnownDefectSymptom(
+            f"Avg Session shows {shown} minutes, the average in seconds, for {minutes} minutes"
+        )
+    assert_that(shown, close_to(minutes, 0.05), "Avg Session must show the minutes")
 
 
 # @case analytics-cli-insights-page-tests_TC_012
@@ -518,5 +521,11 @@ def test_cli_insights_dialog_shows_workflow_intent_and_its_signal_strength_in_pe
     cli_insights_tab.open_user_detail(ALL_USERS, user.client.users.about_me().name)
     cli_insights_tab.should_show_user_dialog(user.email)
     cli_insights_tab.should_show_dialog_primary_intent(intent)
-    with known_symptom(f"it shows '{strength:.2f}%'"):
-        cli_insights_tab.should_show_dialog_signal_strength(strength * 100)
+    shown = cli_insights_tab.read_dialog_signal_strength()
+    if abs(shown - strength) < 0.01:
+        raise KnownDefectSymptom(
+            f"Signal Strength shows {shown}%, the share without the factor of 100, for {strength * 100}%"
+        )
+    assert_that(
+        shown, close_to(strength * 100, 0.1), "Signal Strength must show a percentage"
+    )

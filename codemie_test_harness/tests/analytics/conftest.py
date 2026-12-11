@@ -1281,7 +1281,9 @@ def account_sessions(account_world):
 @pytest.fixture(scope="module")
 def cli_insights_world(keycloak_utils, analytics_utils, default_llm):
     """Two fresh users that sent CLI sessions to a project of their own name, for the CLI
-    Insights tests; the fixture waits until the analytics count the sessions."""
+    Insights tests; the fixture waits until the analytics count the sessions.
+
+    The metrics endpoint stores the project header as sent, so no project has to exist."""
     with ExitStack() as cleanup:
         users = {
             role: cleanup.enter_context(

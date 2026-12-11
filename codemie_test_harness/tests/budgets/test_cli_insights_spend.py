@@ -55,6 +55,7 @@ from hamcrest import (
 )
 
 from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    INSIGHTS_LEDGER_TIMEOUT,
     INSIGHTS_MONEY_TOLERANCE,
     INSIGHTS_TABLES_WAIT_TIMEOUT,
     MONEY_CARD_PLATFORM,
@@ -90,8 +91,8 @@ from codemie_test_harness.tests.utils.cli_insights_utils import (
     cli_session_proxy_headers,
     ingest_cli_session,
     KnownDefectSymptom,
-    known_symptom,
 )
+from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.budget_usage_utils import (
     send_cli_request,
     wait_for_settled_member_spend,
@@ -415,11 +416,23 @@ def test_two_users_in_one_project_add_up_and_rank_by_cost(
     first_ledger = settled_ledger(first_id)
     assert_that(first_ledger, greater_than(0), "The ledger must show the first request")
 
-    # Step 3: the other user's first request.
+    # Step 3: the other user's first request and ledger.
     send_cli_request(later_proxy, default_llm.base_name, project_name)
+    later_first_ledger = settled_ledger(later_id)
+    assert_that(
+        later_first_ledger, greater_than(0), "The ledger must show the second user"
+    )
 
-    # Step 4: the other user's second request and ledger.
+    # Step 4: the other user's second request, and the ledger once it grew and settled.
     send_cli_request(later_proxy, default_llm.base_name, project_name)
+    poll_until(
+        lambda: admin_budget_usage_utils.get_member_project_spending(
+            later_id, project_name, "cli"
+        ),
+        lambda ledger: ledger > later_first_ledger,
+        timeout=INSIGHTS_LEDGER_TIMEOUT,
+        interval=10,
+    )
     later_ledger = settled_ledger(later_id)
     assert_that(
         later_ledger,
@@ -497,14 +510,17 @@ def test_two_users_in_one_project_add_up_and_rank_by_cost(
         "Pages of one row must show the users one by one in the order of the full list",
     )
 
-    # Step 7: the order of All Users. Both users are listed once by now, so the only failure
+    # Step 7: the order of All Users. Both users are listed once by now, so the only symptom
     # taken as the known defect is the order of the spend: the user who paid more comes first.
-    with known_symptom(f"item 0: was '{later_name}'"):
-        assert_that(
-            names,
-            contains_exactly(first_name, later_name),
-            "All Users must list the users alphabetically",
+    if names == [later_name, first_name]:
+        raise KnownDefectSymptom(
+            f"All Users lists {later_name}, who paid more, before {first_name}: spend order"
         )
+    assert_that(
+        names,
+        contains_exactly(first_name, later_name),
+        "All Users must list the users alphabetically",
+    )
 
 
 # ── TC_004 ─────────────────────────────────────────────────────────────────────

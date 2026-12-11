@@ -36,6 +36,9 @@ from types import SimpleNamespace
 import pytest
 from hamcrest import assert_that, equal_to, greater_than, not_none
 
+from codemie_test_harness.tests.test_data.analytics_insights_test_data import (
+    INSIGHTS_TABLES_WAIT_TIMEOUT,
+)
 from codemie_test_harness.tests.test_data.budget_test_data import (
     CLI_CLIENT_HEADER,
     CLI_PROJECT_HEADER,
@@ -138,7 +141,9 @@ def assert_person_has_one_cli_insights_row_equal_to_the_cli_ledger(
         "top_users_by_cost": cli_ledger,
     }
     assert_figures_close_to(
-        wait_for_values_close_to(read_rows, expected),
+        wait_for_values_close_to(
+            read_rows, expected, timeout=INSIGHTS_TABLES_WAIT_TIMEOUT
+        ),
         expected,
         "The person must be listed once in All Users and Top Users by Cost, with the money "
         "of the personal CLI ledger",

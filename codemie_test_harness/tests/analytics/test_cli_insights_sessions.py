@@ -56,8 +56,8 @@ from codemie_test_harness.tests.utils.analytics_utils import (
 )
 from codemie_test_harness.tests.utils.cli_insights_utils import (
     expected_cli_insights,
+    SESSION_DEPTH_BUCKETS,
     KnownDefectSymptom,
-    known_symptom,
 )
 
 WEEKDAY_PATTERN = "get_cli_insights_weekday_pattern"
@@ -85,6 +85,7 @@ def usage_figures(analytics_utils, user_id: str, projects: str | None = None) ->
         "repositories": overview[OVERVIEW_REPOSITORIES],
         "weekday_activity": sum(row["activity_count"] for row in rows(WEEKDAY_PATTERN)),
         "hour_activity": sum(row["activity_count"] for row in rows(HOURLY_USAGE)),
+        **{f"depth {label}": 0 for label, _, _ in SESSION_DEPTH_BUCKETS},
         **{f"depth {row['range']}": row["count"] for row in rows(SESSION_DEPTH)},
         "agent_rows": len(agents),
         **{f"agent {row['client_name']}": row["total_usage"] for row in agents},
@@ -323,13 +324,16 @@ def test_avg_session_of_the_key_metrics_is_in_the_unit_of_the_user_detail(
     card = analytics_utils.get_cli_insights_user_sections(
         user.email, user.user_id, sections=("key_metrics",)
     )["key_metrics"]["avg_session_duration_min"]
-    with known_symptom(f"got {expected_minutes * 60}"):
-        assert_figures_close_to(
-            {"card": card},
-            {"card": expected_minutes},
-            "The Avg Session card is labelled in minutes, so it must carry minutes",
-            tolerance=0.005,
+    if abs(card - expected_minutes * 60) < 0.05:
+        raise KnownDefectSymptom(
+            f"The Avg Session card carries {card}, the average in seconds, for {expected_minutes} minutes"
         )
+    assert_figures_close_to(
+        {"card": card},
+        {"card": expected_minutes},
+        "The Avg Session card is labelled in minutes, so it must carry minutes",
+        tolerance=0.005,
+    )
 
 
 # ── TC_012 ─────────────────────────────────────────────────────────────────────

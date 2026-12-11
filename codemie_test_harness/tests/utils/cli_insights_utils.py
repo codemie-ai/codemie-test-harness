@@ -22,7 +22,6 @@ headers become the documents' repository, branch and project. The user is the ca
 """
 
 from collections import Counter
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from urllib.parse import quote
@@ -398,27 +397,12 @@ def seed_cli_insights_world(
 
 
 class KnownDefectSymptom(AssertionError):
-    """The exact symptom of a known defect: the only failure a test marked
-    ``xfail(raises=KnownDefectSymptom, strict=True)`` expects."""
+    """The exact symptom of a known defect, raised by a test when it sees the known wrong value.
 
-
-@contextmanager
-def known_symptom(evidence: str):
-    """Run the checks that show a known defect.
-
-    A failure whose message contains ``evidence`` (the symptom) is raised as
-    ``KnownDefectSymptom``; any other failure stays a plain failure. The test carries
-    ``@pytest.mark.xfail(raises=KnownDefectSymptom, strict=True, reason=...)``, so a fixed defect
-    is reported as an unexpected pass and the marker has to go.
+    The test carries ``@pytest.mark.xfail(raises=KnownDefectSymptom, strict=True, reason=...)``,
+    so only this symptom is an expected failure, any other failure stays a real failure, and a
+    fixed defect is reported as an unexpected pass.
     """
-    try:
-        yield
-    except KnownDefectSymptom:
-        raise
-    except AssertionError as error:
-        if evidence in str(error):
-            raise KnownDefectSymptom(str(error)) from error
-        raise
 
 
 def cli_session_proxy_headers(session: CliInsightsSession, model: str) -> dict:
