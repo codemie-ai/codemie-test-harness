@@ -15,9 +15,11 @@
 """UI test data for the Model management administration page and the status
 indicators of the model pickers and the models catalog."""
 
+import re
 from dataclasses import dataclass
 from typing import Callable
 
+import pytest
 from codemie_sdk.models.admin import AdminLLMModel
 from codemie_sdk.models.llm import ModelStatus
 
@@ -94,3 +96,115 @@ def pick_filter_target(models: list[AdminLLMModel]) -> AdminLLMModel:
         for model in sorted(models, key=lambda m: m.base_name)
         if model.model_type == "chat" and model.router_type is None and model.provider
     )
+
+
+# ── Retiring a model ──────────────────────────────────────────────────────────
+
+# A Retired model shows this badge text instead of a status select
+# (ModelStatusBadge.tsx); the Status filter offers it as an option (ModelsManagementFilters.tsx).
+RETIRED_STATUS_LABEL = "Retired"
+
+# Row actions menu of a Deprecated chat model (ModelRowActions.tsx). The item is
+# disabled, with the longer title, while the row has a staged status change.
+RETIRE_MENU_ITEM = "Retire model"
+RETIRE_MENU_ITEM_BLOCKED = "Retire model (apply or discard changes first)"
+
+# Retire model popup (RetireModelModal.tsx).
+RETIRE_DIALOG_TEXT = "Replacement model"
+REPLACEMENT_PLACEHOLDER = "Select a model"
+RETIRE_CONFIRM_BUTTON = "Retire model"
+IMAGE_WARNING_TEXT = "doesn't support image generation"
+# The popup shows the backend refusal; for a target that stopped being Enabled the
+# backend names it as one that must be Enabled ("Target model is not enabled" /
+# "Model '<target>' must be Enabled to receive migrated assets.").
+TARGET_NOT_ENABLED_PATTERN = re.compile(r"\benabled\b", re.IGNORECASE)
+
+# GET of the admin model list the page loads; the bulk status POST shares the prefix.
+ADMIN_MODEL_LIST_URL = re.compile(r"/v1/admin/llm/status(\?.*)?$")
+
+
+def image_warning(target_label: str, source_label: str) -> str:
+    """Warning the popup shows for a replacement without image generation (AC wording)."""
+    return (
+        f"{target_label} doesn't support image generation. Assistants that use "
+        f"{source_label} as their image model will switch to the platform default image model."
+    )
+
+
+def replacement_labels(models: list[AdminLLMModel], source: str) -> list[str]:
+    """Labels the Replacement model list offers: Enabled chat models, no router, not the source."""
+    return [
+        model.label
+        for model in models
+        if model.model_type == "chat"
+        and model.status == ModelStatus.ENABLED
+        and model.router_type is None
+        and model.base_name != source
+    ]
+
+
+def model_without_image_generation(
+    models: list[AdminLLMModel], base_name: str
+) -> AdminLLMModel:
+    """The listed model, which the case needs without image generation (else the test is skipped)."""
+    model = next(m for m in models if m.base_name == base_name)
+    if model.supports_image_generation:
+        pytest.skip(
+            f"{base_name} supports image generation; the case needs one without"
+        )
+    return model
+
+
+def first_listed_of_type(models: list[AdminLLMModel], model_type: str) -> AdminLLMModel:
+    """First listed model of a type; the test is skipped when the stand has none."""
+    model = next((m for m in models if m.model_type == model_type), None)
+    if model is None:
+        pytest.skip(f"No {model_type} model on this stand")
+    return model
+
+
+@dataclass(frozen=True)
+class NoRetireRow:
+    """A row that must render no actions menu: which model, and how its status is set.
+
+    `pick` gets (listed models, the pool model of `status_test_model`). The pool model
+    is set to `pool_status` through the API. With `served` the row's status is only
+    rewritten in the list the page loads (nothing changes on the platform).
+    """
+
+    pick: Callable
+    status: ModelStatus
+    pool_status: ModelStatus
+    served: bool
+
+    def served_fields(self, model: AdminLLMModel) -> dict[str, dict]:
+        """Fields the page is served for the row (none when the status is real)."""
+        return {model.base_name: {"status": self.status.value}} if self.served else {}
+
+
+NO_RETIRE_ROWS = {
+    "enabled_chat": NoRetireRow(
+        pick=lambda models, pool: pool,
+        status=ModelStatus.ENABLED,
+        pool_status=ModelStatus.ENABLED,
+        served=False,
+    ),
+    "disabled_chat": NoRetireRow(
+        pick=lambda models, pool: pool,
+        status=ModelStatus.DISABLED,
+        pool_status=ModelStatus.DISABLED,
+        served=False,
+    ),
+    "deprecated_embedding": NoRetireRow(
+        pick=lambda models, pool: first_listed_of_type(models, "embedding"),
+        status=ModelStatus.DEPRECATED,
+        pool_status=ModelStatus.ENABLED,
+        served=True,
+    ),
+    "deprecated_speech_to_text": NoRetireRow(
+        pick=lambda models, pool: first_listed_of_type(models, "audio_transcription"),
+        status=ModelStatus.DEPRECATED,
+        pool_status=ModelStatus.ENABLED,
+        served=True,
+    ),
+}

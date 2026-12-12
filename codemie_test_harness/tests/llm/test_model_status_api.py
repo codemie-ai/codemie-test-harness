@@ -44,11 +44,19 @@ from codemie_test_harness.tests.test_data.llm_model_status_test_data import (
     CATALOG_STATUS_BY_STATUS,
     DEFAULT_REFUSAL_REASON,
     INVALID_BULK_REQUESTS,
+    NON_RETIRED_STATUSES,
     NON_SELECTABLE_STATUSES,
+    NOT_SELECTABLE_MESSAGE,
+    RETIRE_REJECTIONS,
+    RETIRED_NOT_SETTABLE_MESSAGE,
     STATUS_TRANSITION_IDS,
     STATUS_TRANSITIONS,
+    UNAVAILABLE_REASON,
     allowed_model_disabled_message,
     default_model_disabled_message,
+    not_selectable_details,
+    retire_request_names,
+    retired_status_locked_message,
     unknown_model_name,
 )
 from codemie_test_harness.tests.utils.user_model_override_utils import (
@@ -378,3 +386,214 @@ def test_disabled_model_is_refused_in_project_model_settings_and_returns_when_re
     stored = project_utils.get_project_detail(explicit_list_project)
     assert_that(stored.allowed_models, contains_inanyorder(other, disabled))
     assert_that(stored.default_model, equal_to(other))
+
+
+def _error_of(call):
+    """Run a call the platform must refuse and return (status code, error message)."""
+    with pytest.raises(HTTPError) as exc_info:
+        call()
+    response = exc_info.value.response
+    return response.status_code, response.json()["error"]["message"]
+
+
+# @case model-retirement-with-asset-migration_TC_006
+# PUT /v1/admin/llm/{base_name}/status on a retired model -> 409 (admin.py:539).
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+@pytest.mark.parametrize("status", NON_RETIRED_STATUSES, ids=lambda s: s.value)
+def test_status_change_of_a_retired_model_is_rejected_and_it_stays_retired(
+    llm_model_status_utils, retired_seed_model, status
+):
+    base_name = retired_seed_model.base_name
+
+    code, message = _error_of(
+        lambda: llm_model_status_utils.set_status(base_name, status)
+    )
+
+    assert_that(code, equal_to(409), "a retired model's status cannot be changed")
+    assert_that(message, equal_to(retired_status_locked_message(base_name)))
+    llm_model_status_utils.wait_until_status_listed(base_name, ModelStatus.RETIRED)
+
+
+# @case model-retirement-with-asset-migration_TC_006
+# A bulk item for a retired model fails on its own with the same text (admin.py:638).
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+def test_bulk_status_item_of_a_retired_model_fails_and_it_stays_retired(
+    llm_model_status_utils, retired_seed_model
+):
+    base_name = retired_seed_model.base_name
+
+    summary = llm_model_status_utils.bulk_set_statuses(
+        [(base_name, ModelStatus.ENABLED)]
+    )
+
+    assert_that(summary.failed, equal_to(1), "failed items")
+    result = summary.results[0]
+    assert_that(result.base_name, equal_to(base_name))
+    assert_that(result.success, is_(False), "the retired model's item must fail")
+    assert_that(result.error, equal_to(retired_status_locked_message(base_name)))
+    llm_model_status_utils.wait_until_status_listed(base_name, ModelStatus.RETIRED)
+
+
+# @case model-retirement-with-asset-migration_TC_006
+# Retiring a retired model again -> 409 'is retired' (llm_retirement_service.py:332).
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+def test_retiring_a_retired_model_again_is_rejected(
+    llm_model_status_utils, retired_seed_model, status_test_model
+):
+    base_name = retired_seed_model.base_name
+
+    code, message = _error_of(
+        lambda: llm_model_status_utils.retire_model(
+            base_name, status_test_model.base_name
+        )
+    )
+
+    assert_that(code, equal_to(409), "a retired model cannot be retired again")
+    assert_that(message, equal_to(retired_status_locked_message(base_name)))
+    llm_model_status_utils.wait_until_status_listed(base_name, ModelStatus.RETIRED)
+    llm_model_status_utils.wait_until_status_listed(
+        status_test_model.base_name, ModelStatus.ENABLED
+    )
+
+
+# @case model-retirement-with-asset-migration_TC_007
+# Status 'retired' is refused before the model is looked up (admin.py:527), so an
+# unknown model is used: a pool model must never risk being retired.
+@pytest.mark.llm
+@pytest.mark.api
+def test_status_endpoint_refuses_the_retired_status(llm_model_status_utils):
+    unknown = unknown_model_name()
+
+    code, message = _error_of(
+        lambda: llm_model_status_utils.set_status(unknown, ModelStatus.RETIRED)
+    )
+
+    assert_that(
+        code, equal_to(400), "'retired' cannot be set through the status endpoint"
+    )
+    assert_that(message, equal_to(RETIRED_NOT_SETTABLE_MESSAGE))
+
+
+# @case model-retirement-with-asset-migration_TC_007
+# A bulk request with any 'retired' item is rejected whole before anything applies
+# (admin.py:606). The 'retired' item names an unknown model, never a pool model.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+def test_bulk_status_request_with_a_retired_item_applies_nothing(
+    llm_model_status_utils, status_test_model
+):
+    other = status_test_model.base_name
+
+    code, message = _error_of(
+        lambda: llm_model_status_utils.bulk_set_statuses(
+            [
+                (unknown_model_name(), ModelStatus.RETIRED),
+                (other, ModelStatus.DEPRECATED),
+            ]
+        )
+    )
+
+    assert_that(code, equal_to(400), "a bulk request with a 'retired' item is refused")
+    assert_that(message, equal_to(RETIRED_NOT_SETTABLE_MESSAGE))
+    llm_model_status_utils.wait_until_status_listed(other, ModelStatus.ENABLED)
+
+
+# @case model-retirement-with-asset-migration_TC_008
+# Validation of POST /v1/admin/llm/{base_name}/retire (llm_retirement_service.py:332,
+# :339, :379, :388, :402): every refusal happens before any asset or status changes.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "rejection", list(RETIRE_REJECTIONS.values()), ids=list(RETIRE_REJECTIONS)
+)
+def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
+    llm_model_status_utils,
+    assistant_utils,
+    assistant_factory,
+    project,
+    status_test_models,
+    rejection,
+):
+    first, second = (model.base_name for model in status_test_models)
+    created = assistant_factory.create(
+        llm_model_type=first, project_name=project().name
+    )
+    llm_model_status_utils.apply_status(first, rejection.first_status)
+    llm_model_status_utils.apply_status(second, rejection.second_status)
+    llm_model_status_utils.wait_until_status_listed(first, rejection.first_status)
+    llm_model_status_utils.wait_until_status_listed(second, rejection.second_status)
+    source, target = retire_request_names(
+        llm_model_status_utils.list_statuses(),
+        first,
+        second,
+        rejection.source,
+        rejection.target,
+    )
+
+    code, message = _error_of(
+        lambda: llm_model_status_utils.retire_model(source, target)
+    )
+
+    assert_that(code, equal_to(rejection.status_code), f"retire {source} -> {target}")
+    assert_that(message, equal_to(rejection.message))
+    llm_model_status_utils.wait_until_status_listed(first, rejection.first_status)
+    llm_model_status_utils.wait_until_status_listed(second, rejection.second_status)
+    assert_that(
+        assistant_utils.get_assistant_by_id(created.id).llm_model_type,
+        equal_to(first),
+        "a refused retire must not move the assistant to another model",
+    )
+
+
+# @case model-retirement-with-asset-migration_TC_010
+# Catalog omits retired models, also with include_all (llm_service.py:1262); choosing one
+# is refused as 'model is not available' (llm_service.py:1533); the admin list keeps it
+# as 'retired' (admin.py:504). The assistant is created as the admin in a fresh project:
+# the refusal depends on the model, not on the caller.
+@pytest.mark.llm
+@pytest.mark.api
+def test_retired_model_is_hidden_from_users_refused_for_assistants_and_listed_for_admin(
+    llm_model_status_utils,
+    assistant_utils,
+    project,
+    regular_client,
+    retired_seed_model,
+):
+    base_name = retired_seed_model.base_name
+
+    assert_that(
+        llm_model_status_utils.catalog_of(regular_client),
+        is_not(has_key(base_name)),
+        "the regular user's catalog must not list a retired model",
+    )
+    assert_that(
+        [model.base_name for model in regular_client.llms.list(include_all=True)],
+        is_not(has_item(base_name)),
+        "include_all must not bring a retired model back",
+    )
+    with pytest.raises(HTTPError) as exc_info:
+        assistant_utils.send_create_assistant_request(
+            llm_model_type=base_name, project_name=project().name
+        )
+    response = exc_info.value.response
+    assert_that(response.status_code, equal_to(400), response.text)
+    error = response.json()["error"]
+    assert_that(error["message"], equal_to(NOT_SELECTABLE_MESSAGE))
+    assert_that(
+        error["details"],
+        equal_to(not_selectable_details(base_name, UNAVAILABLE_REASON)),
+        "the refusal must name the model and say that it is not available",
+    )
+    assert_that(
+        llm_model_status_utils.status_of(base_name),
+        equal_to(ModelStatus.RETIRED),
+        "the admin list must keep the retired model with status 'retired'",
+    )

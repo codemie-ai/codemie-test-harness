@@ -29,6 +29,7 @@ from codemie_sdk import CodeMieClient
 from codemie_sdk.models.admin import (
     AdminLLMModel,
     GlobalDefaultLLMModel,
+    LLMModelRetireResult,
     LLMModelStatusBulkItem,
     LLMModelStatusBulkResult,
     LLMModelStatusUpdate,
@@ -103,6 +104,10 @@ class LlmModelStatusUtils(BaseUtils):
                 for base_name, status in updates
             ]
         )
+
+    def retire_model(self, base_name: str, target_model: str) -> LLMModelRetireResult:
+        """Retire a Deprecated model, moving its assets to `target_model`. Irreversible."""
+        return self.client.admin.retire_llm_model(base_name, target_model)
 
     def get_default(self) -> GlobalDefaultLLMModel:
         return self.client.admin.get_global_default_llm_model()
@@ -242,6 +247,26 @@ class LlmModelStatusUtils(BaseUtils):
             )
         )
         return candidates[:count]
+
+    def find_retired_autotest_model(self) -> AdminLLMModel | None:
+        """The Retired "(Autotest)" chat model the stand keeps as a retired seed, None when none is.
+
+        A retired model can never change status again, so tests only read it.
+        """
+        return next(
+            (
+                entry
+                for entry in sorted(self.list_statuses(), key=lambda e: e.base_name)
+                if entry.label.endswith(AUTOTEST_MODEL_LABEL_SUFFIX)
+                and entry.model_type == "chat"
+                and entry.status == ModelStatus.RETIRED
+            ),
+            None,
+        )
+
+    def models_of_type(self, model_type: str) -> list[AdminLLMModel]:
+        """Entries of the admin list of one model type (chat, embedding, audio_transcription)."""
+        return [m for m in self.list_statuses() if m.model_type == model_type]
 
     def restore_enabled(self, base_names: list[str]) -> None:
         """Set the models back to Enabled and wait until the admin catalog shows it.

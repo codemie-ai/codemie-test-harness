@@ -1723,6 +1723,19 @@ def status_test_models(llm_model_status_utils, regular_client):
 
 
 @pytest.fixture
+def retired_seed_model(llm_model_status_utils):
+    """The Retired "(Autotest)" chat model the stand keeps as a retired seed.
+
+    Retiring is irreversible, so no test retires a model to get one: without a seed
+    on the stand the test is skipped. Tests only read the seed and never change it.
+    """
+    seed = llm_model_status_utils.find_retired_autotest_model()
+    if seed is None:
+        pytest.skip('No Retired "(Autotest)" chat model on this stand')
+    return seed
+
+
+@pytest.fixture
 def saved_global_default(llm_model_status_utils):
     """The saved global default model (None when there is none); put back on teardown."""
     saved = llm_model_status_utils.get_default().saved_base_name

@@ -62,8 +62,14 @@ def base_names(models: list[AdminLLMModel]) -> list[str]:
 
 
 def is_selectable(model: AdminLLMModel) -> bool:
-    """Whether the row of the model has a selection checkbox (its status is editable)."""
-    return model.router_type != _COMPUTED_STATUS_ROUTER
+    """Whether the row of the model has a selection checkbox (its status is editable).
+
+    A Retired row is read-only too: its checkbox is disabled.
+    """
+    return (
+        model.router_type != _COMPUTED_STATUS_ROUTER
+        and model.status != ModelStatus.RETIRED
+    )
 
 
 def page_count(total: int, per_page: int) -> int:
