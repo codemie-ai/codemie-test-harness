@@ -21,6 +21,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
+
+from hamcrest import assert_that, equal_to
 import time
 
 
@@ -53,6 +55,7 @@ from codemie_test_harness.tests import (
 from codemie_test_harness.tests.utils.base_utils import (
     BaseUtils,
     get_random_name,
+    poll_until,
     wait_for_entity,
 )
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
@@ -272,16 +275,28 @@ class WorkflowUtils(BaseUtils):
         )
         execution_id = execution.execution_id
 
-        # Wait for state to appear
-        states_service = executions_service.states(execution_id)
-        state = wait_for_entity(
-            lambda: states_service.list(),
-            entity_name="AI/Run Thoughts",
+        self.wait_for_execution_to_stop(workflow, execution_id)
+
+        # A guardrail block marks the run FAILED before the failed row is written,
+        # so the row can be missing when the run stops.
+        rows = poll_until(
+            lambda: self.get_all_state_rows(workflow, execution_id),
+            lambda all_rows: any(
+                row.status == WorkflowExecutionStatusEnum.FAILED for row in all_rows
+            ),
+            timeout=30,
+        )
+        failed_rows = [
+            row for row in rows if row.status == WorkflowExecutionStatusEnum.FAILED
+        ]
+        assert_that(
+            len(failed_rows),
+            equal_to(1),
+            f"Expected exactly one FAILED row, got {[(row.name, row.status) for row in rows]}",
         )
 
-        error = states_service.get_output(state.id).output
-
-        return error
+        states_service = executions_service.states(execution_id)
+        return states_service.get_output(failed_rows[0].id).output
 
     def create_workflow_execution(
         self,
@@ -1275,6 +1290,30 @@ class WorkflowUtils(BaseUtils):
             for state in self._list_all_states(states_service)
             if state.name and row_name.fullmatch(state.name)
         ]
+
+    def get_all_state_rows(self, workflow_id: str, execution_id: str) -> list:
+        """Every execution-state row of the run, unfiltered, across all pages.
+
+        Use this for any "nothing else" claim (for example, no extra FAILED row).
+        Use ``get_state_rows`` (filtered by state name) for per-node row counts.
+        """
+        states_service = self.client.workflows.executions(workflow_id).states(
+            execution_id
+        )
+        return self._list_all_states(states_service)
+
+    @staticmethod
+    def assert_failed_rows(rows: list, expected_names: List[str]) -> None:
+        """Assert the names of the FAILED rows equal ``expected_names`` (order-insensitive, duplicates counted)."""
+        failed_names = sorted(
+            row.name for row in rows if row.status == WorkflowExecutionStatusEnum.FAILED
+        )
+        assert_that(
+            failed_names,
+            equal_to(sorted(expected_names)),
+            f"FAILED rows should be exactly {sorted(expected_names)}, got {failed_names}"
+            f" among {[(row.name, row.status) for row in rows]}",
+        )
 
     def get_state_row_output(
         self, workflow_id: str, execution_id: str, state_row_id: str
