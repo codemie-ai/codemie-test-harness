@@ -658,6 +658,7 @@ def test_retire_moves_or_clears_the_assistant_image_generation_model(
 # is refused as 'model is not available' (llm_service.py:1533); the admin list keeps it
 # as 'retired' (admin.py:504). The assistant is created as the admin in a fresh project:
 # the refusal depends on the model, not on the caller.
+@pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.api
 def test_retired_model_is_hidden_from_users_refused_for_assistants_and_listed_for_admin(

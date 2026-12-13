@@ -77,6 +77,7 @@ def test_chat_model_picker_hides_a_disabled_model(
 # @case model-retirement-with-asset-migration_TC_011
 # The catalog omits retired models (llm_service.py:1262), so the picker built from it
 # (ChatPromptLlmSelector.tsx:347) offers no option for the retired seed. Only read.
+@pytest.mark.xdist_group(name="model_status")
 @pytest.mark.chat
 @pytest.mark.llm
 @pytest.mark.ui
@@ -93,6 +94,7 @@ def test_chat_model_picker_does_not_offer_a_retired_model(
 # @case model-retirement-with-asset-migration_TC_011
 # Assistant form LLM selector (LLMSelector.tsx:207); recon: 'Extra configuration' →
 # [aria-label="LLM model"] options. Nothing is saved.
+@pytest.mark.xdist_group(name="model_status")
 @pytest.mark.assistant
 @pytest.mark.llm
 @pytest.mark.ui
@@ -109,6 +111,7 @@ def test_assistant_form_llm_selector_does_not_offer_a_retired_model(
 
 # @case model-retirement-with-asset-migration_TC_011
 # Help models catalog (/help/models) omits retired models (llm_service.py:1262).
+@pytest.mark.xdist_group(name="model_status")
 @pytest.mark.help
 @pytest.mark.llm
 @pytest.mark.ui

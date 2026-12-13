@@ -43,7 +43,7 @@ from codemie_test_harness.tests.ui.test_data.model_management_test_data import (
     NO_RETIRE_ROWS,
     RETIRED_STATUS_LABEL,
     STATUS_LABELS,
-    TARGET_NOT_ENABLED_PATTERN,
+    target_not_enabled_pattern,
     expected_summary,
     image_warning,
     pick_filter_target,
@@ -342,6 +342,7 @@ def test_admin_retires_a_deprecated_model_and_its_assets_move_to_the_replacement
 # Retired row: badge (ModelStatusBadge.tsx:21), no status select (modelsSettingsDraft.ts:26),
 # no '...' (ModelRowActions.tsx:30), checkbox not selectable (ModelsManagementPage.tsx:331),
 # 'Retired' filter option (ModelsManagementFilters.tsx:40). The seed is only read.
+@pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.ui
 def test_retired_model_row_is_read_only_and_listed_by_the_retired_filter(
@@ -395,7 +396,7 @@ def test_failed_retire_shows_the_error_and_the_model_stays_deprecated(
 
     dialog.confirm()
 
-    dialog.should_show_error_matching(TARGET_NOT_ENABLED_PATTERN)
+    dialog.should_show_error_matching(target_not_enabled_pattern(target.base_name))
     dialog.cancel()
     dialog.should_be_closed()
     models_page.should_show_row_status(

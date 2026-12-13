@@ -116,7 +116,15 @@ IMAGE_WARNING_TEXT = "doesn't support image generation"
 # The popup shows the backend refusal; for a target that stopped being Enabled the
 # backend names it as one that must be Enabled ("Target model is not enabled" /
 # "Model '<target>' must be Enabled to receive migrated assets.").
-TARGET_NOT_ENABLED_PATTERN = re.compile(r"\benabled\b", re.IGNORECASE)
+TARGET_NOT_ENABLED_TITLE = "Target model is not enabled"
+
+
+def target_not_enabled_pattern(target_base_name: str) -> re.Pattern:
+    """Exact backend refusal for a target that is not Enabled: its title or its details
+    (llm_retirement_service.py, 409 'Target model is not enabled')."""
+    details = f"Model '{target_base_name}' must be Enabled to receive migrated assets."
+    return re.compile(f"{re.escape(TARGET_NOT_ENABLED_TITLE)}|{re.escape(details)}")
+
 
 # While the retire request runs the popup footer reads this; on success the body lists
 # the result lines and the footer offers Close (RetireModelModal.tsx:122, :140, :169-172).
