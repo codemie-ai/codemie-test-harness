@@ -37,6 +37,7 @@ from codemie_sdk.models.assistant import (
     ToolPermissionsConfig,
 )
 from codemie_sdk.models.datasource import DataSource
+from codemie_sdk.models.llm import ModelStatus
 from codemie_sdk.models.mcp_config import MCPConfigUpdateRequest
 from codemie_sdk.models.integration import (
     IntegrationType,
@@ -140,6 +141,11 @@ from codemie_test_harness.tests.utils.jira_seed import (
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
 from codemie_test_harness.tests.utils.llm_model_status_utils import (
     LlmModelStatusUtils,
+)
+from codemie_test_harness.tests.utils.lite_llm_model_utils import (
+    LiteLLMModelUtils,
+    add_disposable_chat_model,
+    remove_disposable_chat_model,
 )
 from codemie_test_harness.tests.utils.cloud_seed import (
     SeedAwsBucket,
@@ -1722,17 +1728,59 @@ def status_test_models(llm_model_status_utils, regular_client):
     llm_model_status_utils.restore_statuses([(m.base_name, m.status) for m in models])
 
 
-@pytest.fixture
-def retired_seed_model(llm_model_status_utils):
-    """The Retired "(Autotest)" chat model the stand keeps as a retired seed.
+@pytest.fixture(scope="session")
+def lite_llm_model_utils():
+    """LiteLLM admin helper that adds and deletes disposable models."""
+    return LiteLLMModelUtils()
 
-    Retiring is irreversible, so no test retires a model to get one: without a seed
-    on the stand the test is skipped. Tests only read the seed and never change it.
+
+@pytest.fixture
+def disposable_chat_model(llm_model_status_utils, lite_llm_model_utils):
+    """A throwaway chat model added to LiteLLM and loaded into CodeMie as Enabled.
+
+    Named ``retire-test-<hex>`` and labelled ``Retire Test <hex>`` (no "(Autotest)"
+    suffix, so no status test picks it). It has no real backend: never chat with it.
+    Deleted from LiteLLM on teardown, whatever status the test left it in.
     """
-    seed = llm_model_status_utils.find_retired_autotest_model()
-    if seed is None:
-        pytest.skip('No Retired "(Autotest)" chat model on this stand')
-    return seed
+    model = add_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils)
+    yield model
+    remove_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture(scope="session")
+def retired_seed_model(llm_model_status_utils, lite_llm_model_utils):
+    """A Retired chat model the tests may read: the admin list entry of a disposable model.
+
+    Retiring is irreversible, so no model the stand keeps is retired: a disposable
+    model is added to LiteLLM, set to Deprecated and retired to an Enabled "(Autotest)"
+    model (it has no assets, so nothing moves). One per worker; deleted from LiteLLM on
+    teardown. Tests only read it.
+    """
+    model = add_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils)
+    try:
+        targets = llm_model_status_utils.pick_autotest_models(1)
+        if not targets:
+            pytest.skip('No Enabled "(Autotest)" chat model on this stand')
+        llm_model_status_utils.apply_status(model.base_name, ModelStatus.DEPRECATED)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.DEPRECATED
+        )
+        llm_model_status_utils.retire_model(model.base_name, targets[0].base_name)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.RETIRED
+        )
+        seed = next(
+            entry
+            for entry in llm_model_status_utils.list_statuses()
+            if entry.base_name == model.base_name
+        )
+    except BaseException:
+        remove_disposable_chat_model(
+            lite_llm_model_utils, llm_model_status_utils, model
+        )
+        raise
+    yield seed
+    remove_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils, model)
 
 
 @pytest.fixture

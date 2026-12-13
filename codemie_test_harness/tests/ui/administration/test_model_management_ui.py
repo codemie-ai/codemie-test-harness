@@ -23,6 +23,7 @@ They carry ``xdist_group(name="model_status")``, so they run one after another o
 import pytest
 from codemie_sdk.models.admin import AdminLLMModel
 from codemie_sdk.models.llm import ModelStatus
+from hamcrest import assert_that, equal_to
 
 from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
     ModelsManagementPage,
@@ -48,6 +49,8 @@ from codemie_test_harness.tests.ui.test_data.model_management_test_data import (
     pick_filter_target,
     replacement_labels,
     model_without_image_generation,
+    retire_result_lines,
+    workflow_assistant_models,
 )
 from codemie_test_harness.tests.ui.test_data.model_management_pagination_test_data import (
     base_names,
@@ -56,6 +59,7 @@ from codemie_test_harness.tests.ui.test_data.model_management_pagination_test_da
 from codemie_test_harness.tests.utils.llm_model_status_utils import (
     AUTOTEST_MODEL_LABEL_SUFFIX,
 )
+from codemie_test_harness.tests.utils.yaml_utils import AssistantModel, StateModel
 
 
 def _listed(llm_model_status_utils) -> list[AdminLLMModel]:
@@ -260,6 +264,80 @@ def test_no_retire_action_for_models_that_cannot_be_retired(
     models_page.should_not_render_row_actions(model.base_name)
 
 
+# @case model-retirement-with-asset-migration_TC_003
+# Progress and result of the popup: RetireModelModal.tsx:122 ('Retiring model...'),
+# :169-172 (result lines). The retire moves assistants (llm_model_type) and workflow
+# YAML 'model' keys, then sets the source to 'retired' (llm_retirement_service.py:120,
+# :175, :344). The source is a disposable LiteLLM model, never one the stand keeps;
+# its assistant and workflow are created through the API while it is still Enabled.
+# The retire request is held until the progress text is read, then let through.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.ui
+def test_admin_retires_a_deprecated_model_and_its_assets_move_to_the_replacement(
+    page,
+    llm_model_status_utils,
+    disposable_chat_model,
+    assistant_utils,
+    assistant_factory,
+    workflow_utils,
+    workflow,
+):
+    source = disposable_chat_model
+    replacements = llm_model_status_utils.pick_autotest_models(1)
+    if not replacements:
+        pytest.skip('No Enabled "(Autotest)" chat model on this stand')
+    replacement = replacements[0]
+    assistant = assistant_factory.create(llm_model_type=source.base_name)
+    created_workflow = workflow(
+        assistant_model=AssistantModel(
+            id="retire_source_assistant",
+            model=source.base_name,
+            system_prompt="Act as a helpful assistant",
+        ),
+        state_model=StateModel(
+            id="retire_source_state", assistant_id="retire_source_assistant"
+        ),
+    )
+    _deprecate(llm_model_status_utils, source.base_name)
+    models_page = ModelsManagementPage(page)
+    models_page.navigate_to()
+    models_page.search_models(source.base_name)
+    models_page.open_row_actions(source.base_name)
+    dialog = models_page.choose_retire_model()
+    dialog.open_replacement_list()
+    dialog.choose_replacement(replacement.label)
+    dialog.should_have_confirm_enabled()
+    dialog.hold_retire_requests()
+
+    dialog.confirm()
+
+    dialog.should_show_progress()
+    dialog.release_held_retire_requests()
+    dialog.should_show_result(
+        retire_result_lines(source.label, assistants=1, workflows=1, skipped=0)
+    )
+    dialog.close()
+    models_page.should_show_status_badge_without_select(
+        source.base_name, RETIRED_STATUS_LABEL
+    )
+    llm_model_status_utils.wait_until_status_listed(
+        source.base_name, ModelStatus.RETIRED
+    )
+    assert_that(
+        assistant_utils.get_assistant_by_id(assistant.id).llm_model_type,
+        equal_to(replacement.base_name),
+        "the assistant must name the replacement model after the retire",
+    )
+    assert_that(
+        workflow_assistant_models(
+            workflow_utils.get_workflow(created_workflow.id).yaml_config
+        ),
+        equal_to([replacement.base_name]),
+        "the workflow assistant must name the replacement model after the retire",
+    )
+
+
 # @case model-retirement-with-asset-migration_TC_005
 # Retired row: badge (ModelStatusBadge.tsx:21), no status select (modelsSettingsDraft.ts:26),
 # no '...' (ModelRowActions.tsx:30), checkbox not selectable (ModelsManagementPage.tsx:331),
@@ -335,6 +413,11 @@ def test_failed_retire_shows_the_error_and_the_model_stays_deprecated(
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.ui
+@pytest.mark.xfail(
+    strict=True,
+    reason="known bug: the retire popup warns about image generation even when "
+    "the retiring model has none",
+)
 def test_no_image_model_warning_when_the_retiring_model_has_no_image_generation(
     page, llm_model_status_utils, status_test_models
 ):

@@ -353,7 +353,25 @@ class ModelsManagementPage(BasePage):
 
     @step
     def go_to_page(self, page_number: int):
-        """Open a page of the list with its 'Page <n>' button and wait until it is current."""
+        """Open a page of the list with its 'Page <n>' button and wait until it is current.
+
+        The paginator renders a window of page buttons around the current page, plus
+        the first and the last page. While the target's button is not rendered, open
+        the rendered page nearest to it, which moves the window toward the target.
+        """
+        expect(self.page_buttons.first).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
+        while self.page_button(page_number).count() == 0:
+            rendered = [
+                int(label.removeprefix("Page "))
+                for label in self.page_buttons.evaluate_all(
+                    "buttons => buttons.map(b => b.getAttribute('aria-label'))"
+                )
+            ]
+            nearest = min(rendered, key=lambda number: abs(number - page_number))
+            self.page_button(nearest).click()
+            expect(self.page_button(nearest)).to_have_attribute(
+                "aria-current", "page", timeout=_LOAD_TIMEOUT_MS
+            )
         self.page_button(page_number).click()
         expect(self.page_button(page_number)).to_have_attribute(
             "aria-current", "page", timeout=_LOAD_TIMEOUT_MS

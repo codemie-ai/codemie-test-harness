@@ -508,6 +508,8 @@ def test_bulk_status_request_with_a_retired_item_applies_nothing(
 # @case model-retirement-with-asset-migration_TC_008
 # Validation of POST /v1/admin/llm/{base_name}/retire (llm_retirement_service.py:332,
 # :339, :379, :388, :402): every refusal happens before any asset or status changes.
+# "first" (the chat source, or the valid side of a bad target) is a disposable model,
+# so a regression that wrongly accepts the retire burns no model the stand keeps.
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.api
@@ -516,13 +518,15 @@ def test_bulk_status_request_with_a_retired_item_applies_nothing(
 )
 def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
     llm_model_status_utils,
+    disposable_chat_model,
+    status_test_model,
     assistant_utils,
     assistant_factory,
     project,
-    status_test_models,
     rejection,
 ):
-    first, second = (model.base_name for model in status_test_models)
+    first = disposable_chat_model.base_name
+    second = status_test_model.base_name
     created = assistant_factory.create(
         llm_model_type=first, project_name=project().name
     )

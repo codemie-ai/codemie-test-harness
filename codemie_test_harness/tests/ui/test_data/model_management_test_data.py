@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 import pytest
+import yaml
 from codemie_sdk.models.admin import AdminLLMModel
 from codemie_sdk.models.llm import ModelStatus
 
@@ -119,6 +120,15 @@ IMAGE_WARNING_TEXT = "doesn't support image generation"
 # "Model '<target>' must be Enabled to receive migrated assets.").
 TARGET_NOT_ENABLED_PATTERN = re.compile(r"\benabled\b", re.IGNORECASE)
 
+# While the retire request runs the popup footer reads this; on success the body lists
+# the result lines and the footer offers Close (RetireModelModal.tsx:122, :140, :169-172).
+RETIRE_PROGRESS_TEXT = "Retiring model..."
+RETIRE_RESULT_TEXT = "has been retired."
+RETIRE_CLOSE_BUTTON = "Close"
+
+# POST /v1/admin/llm/{base_name}/retire, the request the Retire model button sends.
+RETIRE_MODEL_URL = re.compile(r"/v1/admin/llm/[^/?]+/retire(\?.*)?$")
+
 # GET of the admin model list the page loads; the bulk status POST shares the prefix.
 ADMIN_MODEL_LIST_URL = re.compile(r"/v1/admin/llm/status(\?.*)?$")
 
@@ -208,3 +218,21 @@ NO_RETIRE_ROWS = {
         served=True,
     ),
 }
+
+
+def retire_result_lines(
+    source_label: str, assistants: int, workflows: int, skipped: int
+) -> list[str]:
+    """Lines of the popup body after a successful retire (RetireModelModal.tsx:169-172)."""
+    return [
+        f"{source_label} has been retired.",
+        f"Assistants migrated: {assistants}",
+        f"Workflows migrated: {workflows}",
+        f"Workflows skipped: {skipped}",
+    ]
+
+
+def workflow_assistant_models(yaml_config: str) -> list[str]:
+    """The ``model`` of every assistant in a workflow YAML, in order."""
+    assistants = yaml.safe_load(yaml_config).get("assistants") or []
+    return [assistant.get("model") for assistant in assistants]

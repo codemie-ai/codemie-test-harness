@@ -23,6 +23,8 @@ one must restore it in a fixture teardown and carry
 ``xdist_group(name="model_status")`` so that such tests never overlap.
 """
 
+import time
+
 from hamcrest import assert_that, empty, greater_than_or_equal_to
 
 from codemie_sdk import CodeMieClient
@@ -53,6 +55,12 @@ CATALOG_PROPAGATION_TIMEOUT = 30.0
 # up to date. The call under test may land on another instance, so the status
 # must be shown by this many reads in a row.
 CONSISTENT_CATALOG_READS = 4
+
+# Each instance keeps its own model list and a reload refreshes only the instance that
+# serves it, so a model added to or removed from the proxy is waited for by reloading
+# and reading again, up to this many times, this many seconds apart.
+MODEL_RELOAD_ATTEMPTS = 12
+MODEL_RELOAD_INTERVAL = 3.0
 
 
 def wait_for_consistent_reads(fetch, holds, wanted: str) -> None:
@@ -117,6 +125,52 @@ class LlmModelStatusUtils(BaseUtils):
 
     def reset_default(self) -> GlobalDefaultLLMModel:
         return self.client.admin.reset_global_default_llm_model()
+
+    def reload_models(self) -> str | None:
+        """Make the instance serving the call reload its models from the proxy (admin only)."""
+        return self.client.admin.reload_llm_models()
+
+    def _wait_after_reloads(self, is_done, wanted: str) -> None:
+        """Reload and read until `is_done()` holds on several reads in a row, or fail.
+
+        Raises an AssertionError naming `wanted` when the attempts run out.
+        """
+        streak = 0
+        for attempt in range(MODEL_RELOAD_ATTEMPTS):
+            if attempt:
+                time.sleep(MODEL_RELOAD_INTERVAL)
+            try:
+                self.reload_models()
+            except Exception as e:
+                logger.warning(f"Model reload failed on attempt {attempt + 1}: {e}")
+            streak = streak + 1 if is_done() else 0
+            if streak >= CONSISTENT_CATALOG_READS:
+                return
+        raise AssertionError(
+            f"after {MODEL_RELOAD_ATTEMPTS} reloads still waiting for {wanted}"
+        )
+
+    def _is_loaded(self, base_name: str) -> bool:
+        listed = any(m.base_name == base_name for m in self.list_statuses())
+        return listed and base_name in self.catalog_of(self.client)
+
+    def wait_until_model_loaded(self, base_name: str) -> None:
+        """Reload until the admin list and the admin's catalog both list a model new to the proxy."""
+        self._wait_after_reloads(
+            lambda: self._is_loaded(base_name),
+            f"the admin list and the catalog to list {base_name}",
+        )
+
+    def wait_until_model_unloaded(self, base_name: str) -> None:
+        """Reload until neither the admin list nor the admin's catalog lists a model removed from the proxy."""
+
+        def gone() -> bool:
+            in_admin_list = any(m.base_name == base_name for m in self.list_statuses())
+            return not in_admin_list and base_name not in self.catalog_of(self.client)
+
+        self._wait_after_reloads(
+            gone, f"the admin list and the catalog to drop {base_name}"
+        )
 
     # ── Catalog as a user sees it ─────────────────────────────────────────────
 
@@ -247,22 +301,6 @@ class LlmModelStatusUtils(BaseUtils):
             )
         )
         return candidates[:count]
-
-    def find_retired_autotest_model(self) -> AdminLLMModel | None:
-        """The Retired "(Autotest)" chat model the stand keeps as a retired seed, None when none is.
-
-        A retired model can never change status again, so tests only read it.
-        """
-        return next(
-            (
-                entry
-                for entry in sorted(self.list_statuses(), key=lambda e: e.base_name)
-                if entry.label.endswith(AUTOTEST_MODEL_LABEL_SUFFIX)
-                and entry.model_type == "chat"
-                and entry.status == ModelStatus.RETIRED
-            ),
-            None,
-        )
 
     def models_of_type(self, model_type: str) -> list[AdminLLMModel]:
         """Entries of the admin list of one model type (chat, embedding, audio_transcription)."""
