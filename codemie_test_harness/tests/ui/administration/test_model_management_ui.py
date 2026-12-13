@@ -440,23 +440,46 @@ def test_no_image_model_warning_when_the_retiring_model_has_no_image_generation(
 
 
 # @case model-retirement-with-asset-migration_TC_015
-# ModelRowActions.tsx:43: the item is disabled with the longer title while a draft
-# status edit is staged; the edit on the other row is never applied.
+# The row takes its staged status (useModelsSettingsDraft.ts:63, modelsWithDraftStatuses),
+# so ModelRowActions renders no trigger on a row staged away from Deprecated, and the
+# per-row lock (ModelsManagementPage.tsx:220, changedModelNames) touches only that row.
+# Recon: the staged row has no actions trigger; another Deprecated row keeps an enabled
+# 'Retire model'. Nothing is applied or retired: the popup is cancelled.
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.ui
-def test_retire_action_is_disabled_while_a_status_edit_is_staged(
-    page, llm_model_status_utils, status_test_models
+def test_row_with_a_staged_status_edit_has_no_retire_action_and_other_rows_can_retire(
+    page, llm_model_status_utils, status_test_models, discard_staged_model_changes
 ):
-    deprecated, edited = status_test_models
-    _deprecate(llm_model_status_utils, deprecated.base_name)
+    staged, other = status_test_models
+    _deprecate(llm_model_status_utils, staged.base_name)
+    _deprecate(llm_model_status_utils, other.base_name)
     models_page = ModelsManagementPage(page)
     models_page.navigate_to()
     models_page.search_models(AUTOTEST_MODEL_LABEL_SUFFIX)
-    models_page.open_status_select(edited.base_name)
-    models_page.choose_status(STATUS_LABELS[ModelStatus.DISABLED])
+    models_page.should_show_row_status(
+        staged.base_name, STATUS_LABELS[ModelStatus.DEPRECATED]
+    )
+    models_page.open_status_select(staged.base_name)
+    models_page.choose_status(STATUS_LABELS[ModelStatus.ENABLED])
     models_page.should_have_apply_changes_enabled()
 
-    models_page.open_row_actions(deprecated.base_name)
+    models_page.should_not_render_row_actions(staged.base_name)
 
-    models_page.should_show_retire_action_blocked()
+    models_page.open_row_actions(other.base_name)
+    models_page.should_offer_retire_action()
+    dialog = models_page.choose_retire_model()
+
+    dialog.cancel()
+    dialog.should_be_closed()
+    models_page.should_show_row_status(
+        other.base_name, STATUS_LABELS[ModelStatus.DEPRECATED]
+    )
+    llm_model_status_utils.wait_until_status_listed(
+        other.base_name, ModelStatus.DEPRECATED
+    )
+    models_page.should_show_row_status(
+        staged.base_name, STATUS_LABELS[ModelStatus.ENABLED]
+    )
+    models_page.should_show_unsaved_change_marker(staged.base_name)
+    models_page.should_have_apply_changes_enabled()

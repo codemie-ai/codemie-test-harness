@@ -105,10 +105,8 @@ def pick_filter_target(models: list[AdminLLMModel]) -> AdminLLMModel:
 # (ModelStatusBadge.tsx); the Status filter offers it as an option (ModelsManagementFilters.tsx).
 RETIRED_STATUS_LABEL = "Retired"
 
-# Row actions menu of a Deprecated chat model (ModelRowActions.tsx). The item is
-# disabled, with the longer title, while the row has a staged status change.
+# Row actions menu of a Deprecated chat model (ModelRowActions.tsx).
 RETIRE_MENU_ITEM = "Retire model"
-RETIRE_MENU_ITEM_BLOCKED = "Retire model (apply or discard changes first)"
 
 # Retire model popup (RetireModelModal.tsx).
 RETIRE_DIALOG_TEXT = "Replacement model"

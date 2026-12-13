@@ -40,7 +40,6 @@ from codemie_test_harness.tests.ui.test_data.model_management_test_data import (
     MODELS_MANAGEMENT_HEADING,
     MODELS_MANAGEMENT_PATH,
     RETIRE_MENU_ITEM,
-    RETIRE_MENU_ITEM_BLOCKED,
     SETTINGS_UPDATED_TOAST,
 )
 from codemie_test_harness.tests.ui.test_data.model_management_pagination_test_data import (
@@ -70,6 +69,11 @@ class ModelsManagementPage(BasePage):
     def apply_changes_button(self) -> Locator:
         """'Apply changes' button; enabled only while a change is staged."""
         return self.page.get_by_role("button", name="Apply changes")
+
+    @property
+    def discard_changes_button(self) -> Locator:
+        """'Discard changes' button; enabled only while a change is staged."""
+        return self.page.get_by_role("button", name="Discard changes")
 
     @property
     def summary(self) -> Locator:
@@ -167,20 +171,16 @@ class ModelsManagementPage(BasePage):
         return self.page.get_by_role("menuitem", name=label, exact=True)
 
     def row_actions_trigger(self, base_name: str) -> Locator:
-        """'...' trigger of the row actions menu; rendered only for a Deprecated chat model."""
+        """'...' trigger of the row actions menu; rendered only for a Deprecated chat model.
+
+        A staged status edit counts: a row staged away from Deprecated renders no trigger.
+        """
         return self.row_for_model(base_name).locator("button[aria-haspopup]")
 
     @property
     def retire_menu_item(self) -> Locator:
         """'Retire model' item of the open row actions menu."""
         return self.page.get_by_role("menuitem", name=RETIRE_MENU_ITEM, exact=True)
-
-    @property
-    def blocked_retire_menu_item(self) -> Locator:
-        """Disabled retire item, shown while the row has a staged status change."""
-        return self.page.get_by_role(
-            "menuitem", name=RETIRE_MENU_ITEM_BLOCKED, exact=True
-        )
 
     def row_status_text(self, base_name: str, label: str) -> Locator:
         """Status shown as plain text (a badge) in the row, where no status select is rendered."""
@@ -314,6 +314,13 @@ class ModelsManagementPage(BasePage):
     def apply_changes(self):
         """Store the staged changes."""
         self.apply_changes_button.click()
+        return self
+
+    @step
+    def discard_staged_changes(self):
+        """Drop the staged changes, when there are any; nothing is stored."""
+        if self.discard_changes_button.is_enabled():
+            self.discard_changes_button.click()
         return self
 
     @step
@@ -588,13 +595,6 @@ class ModelsManagementPage(BasePage):
         """Assert the open row actions menu offers an enabled 'Retire model' item."""
         expect(self.retire_menu_item).to_be_visible()
         expect(self.retire_menu_item).to_be_enabled()
-        return self
-
-    @step
-    def should_show_retire_action_blocked(self):
-        """Assert the open row actions menu shows the retire item disabled, asking to apply or discard first."""
-        expect(self.blocked_retire_menu_item).to_be_visible()
-        expect(self.blocked_retire_menu_item).to_be_disabled()
         return self
 
     @step
