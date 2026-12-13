@@ -156,6 +156,11 @@ class RetireRejection:
     The two pool models are set to `first_status` and `second_status` first. `source`
     and `target` name the models of the request: "first", "second", "embedding",
     "audio_transcription", "router" or "unknown" (see `retire_request_names`).
+
+    `disposable` lists the kinds ("embedding", "audio_transcription") the test adds as
+    disposable LiteLLM models instead of taking one the stand keeps; each is set to
+    `first_status` too. A source is always disposable: it is set to Deprecated, so a
+    retire the platform wrongly accepts would retire it.
     """
 
     first_status: ModelStatus
@@ -164,6 +169,7 @@ class RetireRejection:
     target: str
     status_code: int
     message: str
+    disposable: tuple[str, ...] = ()
 
 
 SOURCE_NOT_DEPRECATED = "Source model is not deprecated"
@@ -185,7 +191,13 @@ RETIRE_REJECTIONS = {
         _DEPRECATED, ModelStatus.DISABLED, "first", "second", 409, TARGET_NOT_ENABLED
     ),
     "embedding_source": RetireRejection(
-        _DEPRECATED, _ENABLED, "embedding", "second", 400, UNSUPPORTED_MODEL_TYPE
+        _DEPRECATED,
+        _ENABLED,
+        "embedding",
+        "second",
+        400,
+        UNSUPPORTED_MODEL_TYPE,
+        disposable=("embedding",),
     ),
     "embedding_target": RetireRejection(
         _DEPRECATED, _ENABLED, "first", "embedding", 400, UNSUPPORTED_MODEL_TYPE
@@ -197,6 +209,7 @@ RETIRE_REJECTIONS = {
         "second",
         400,
         UNSUPPORTED_MODEL_TYPE,
+        disposable=("audio_transcription",),
     ),
     "speech_to_text_target": RetireRejection(
         _DEPRECATED,
@@ -219,18 +232,29 @@ RETIRE_REJECTIONS = {
 
 
 def retire_request_names(
-    models: list[AdminLLMModel], first: str, second: str, *keys: str
+    models: list[AdminLLMModel],
+    first: str,
+    second: str,
+    *keys: str,
+    disposable: dict[str, str] | None = None,
 ) -> list[str]:
     """Base names for the keys of a `RetireRejection`, from the admin list.
 
-    The test is skipped when the stand has no model of a needed kind.
+    `disposable` maps a kind to the base name of the disposable model the test added
+    for it; that name is used instead of a model of the stand. The test is skipped
+    when the stand has no model of another needed kind.
     """
     kinds = {
         "embedding": lambda m: m.model_type == "embedding",
         "audio_transcription": lambda m: m.model_type == "audio_transcription",
         "router": lambda m: m.model_type == "chat" and m.router_type is not None,
     }
-    fixed = {"first": first, "second": second, "unknown": unknown_model_name()}
+    fixed = {
+        "first": first,
+        "second": second,
+        "unknown": unknown_model_name(),
+        **(disposable or {}),
+    }
     names = []
     for key in keys:
         if key in fixed:

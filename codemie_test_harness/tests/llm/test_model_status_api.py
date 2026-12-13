@@ -509,7 +509,9 @@ def test_bulk_status_request_with_a_retired_item_applies_nothing(
 # Validation of POST /v1/admin/llm/{base_name}/retire (llm_retirement_service.py:332,
 # :339, :379, :388, :402): every refusal happens before any asset or status changes.
 # "first" (the chat source, or the valid side of a bad target) is a disposable model,
-# so a regression that wrongly accepts the retire burns no model the stand keeps.
+# and so is an embedding or speech-to-text source (a disposable LiteLLM model of that
+# mode, set to Deprecated like "first"), so a regression that wrongly accepts the
+# retire burns no model the stand keeps.
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.api
@@ -519,6 +521,7 @@ def test_bulk_status_request_with_a_retired_item_applies_nothing(
 def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
     llm_model_status_utils,
     disposable_chat_model,
+    disposable_model_factory,
     status_test_model,
     assistant_utils,
     assistant_factory,
@@ -527,12 +530,24 @@ def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
 ):
     first = disposable_chat_model.base_name
     second = status_test_model.base_name
+    typed = {
+        kind: disposable_model_factory(kind).base_name for kind in rejection.disposable
+    }
     created = assistant_factory.create(
         llm_model_type=first, project_name=project().name
     )
-    llm_model_status_utils.apply_status(first, rejection.first_status)
+    # Each model is waited for in the catalog of its own type: a typed source never
+    # shows in the chat catalog (see `wait_until_catalog_shows`).
+    first_status_models = (("chat", first), *typed.items())
+    for kind, name in first_status_models:
+        llm_model_status_utils.apply_status(
+            name, rejection.first_status, model_type=kind
+        )
     llm_model_status_utils.apply_status(second, rejection.second_status)
-    llm_model_status_utils.wait_until_status_listed(first, rejection.first_status)
+    for kind, name in first_status_models:
+        llm_model_status_utils.wait_until_status_listed(
+            name, rejection.first_status, kind
+        )
     llm_model_status_utils.wait_until_status_listed(second, rejection.second_status)
     source, target = retire_request_names(
         llm_model_status_utils.list_statuses(),
@@ -540,6 +555,7 @@ def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
         second,
         rejection.source,
         rejection.target,
+        disposable=typed,
     )
 
     code, message = _error_of(
@@ -548,7 +564,10 @@ def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
 
     assert_that(code, equal_to(rejection.status_code), f"retire {source} -> {target}")
     assert_that(message, equal_to(rejection.message))
-    llm_model_status_utils.wait_until_status_listed(first, rejection.first_status)
+    for kind, name in first_status_models:
+        llm_model_status_utils.wait_until_status_listed(
+            name, rejection.first_status, kind
+        )
     llm_model_status_utils.wait_until_status_listed(second, rejection.second_status)
     assert_that(
         assistant_utils.get_assistant_by_id(created.id).llm_model_type,

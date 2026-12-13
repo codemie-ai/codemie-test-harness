@@ -144,8 +144,8 @@ from codemie_test_harness.tests.utils.llm_model_status_utils import (
 )
 from codemie_test_harness.tests.utils.lite_llm_model_utils import (
     LiteLLMModelUtils,
-    add_disposable_chat_model,
-    remove_disposable_chat_model,
+    add_disposable_model,
+    remove_disposable_model,
 )
 from codemie_test_harness.tests.utils.cloud_seed import (
     SeedAwsBucket,
@@ -1742,9 +1742,31 @@ def disposable_chat_model(llm_model_status_utils, lite_llm_model_utils):
     suffix, so no status test picks it). It has no real backend: never chat with it.
     Deleted from LiteLLM on teardown, whatever status the test left it in.
     """
-    model = add_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils)
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
     yield model
-    remove_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils, model)
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture
+def disposable_model_factory(llm_model_status_utils, lite_llm_model_utils):
+    """Factory: add a throwaway model of a type ("chat", "embedding", "audio_transcription").
+
+    Each call adds a new randomly named model to LiteLLM and waits until CodeMie lists
+    it as Enabled. No real backend: never call the model. Every model is deleted from
+    LiteLLM on teardown (best effort), whatever status the test left it in.
+    """
+    created = []
+
+    def _create(model_type: str = "chat"):
+        model = add_disposable_model(
+            lite_llm_model_utils, llm_model_status_utils, model_type
+        )
+        created.append(model)
+        return model
+
+    yield _create
+    for model in created:
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
 
 
 @pytest.fixture(scope="session")
@@ -1756,7 +1778,7 @@ def retired_seed_model(llm_model_status_utils, lite_llm_model_utils):
     model (it has no assets, so nothing moves). One per worker; deleted from LiteLLM on
     teardown. Tests only read it.
     """
-    model = add_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils)
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
     try:
         targets = llm_model_status_utils.pick_autotest_models(1)
         if not targets:
@@ -1775,12 +1797,10 @@ def retired_seed_model(llm_model_status_utils, lite_llm_model_utils):
             if entry.base_name == model.base_name
         )
     except BaseException:
-        remove_disposable_chat_model(
-            lite_llm_model_utils, llm_model_status_utils, model
-        )
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
         raise
     yield seed
-    remove_disposable_chat_model(lite_llm_model_utils, llm_model_status_utils, model)
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
 
 
 @pytest.fixture
