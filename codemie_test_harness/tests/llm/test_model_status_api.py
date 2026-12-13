@@ -576,6 +576,83 @@ def test_retire_rejects_an_invalid_source_or_target_and_changes_nothing(
     )
 
 
+# @case model-retirement-with-asset-migration_TC_004
+# Retire rewrites image_generation_model on the assistant and its latest configuration:
+# the target when it supports image generation, else NULL (llm_retirement_service.py:154,
+# :157, :177); a row is counted once (:160). The initial configuration (version 1) carries
+# the image model (assistant_version_service.py:75). Source and targets are disposable
+# LiteLLM models: the source is image-capable and Enabled when the assistant is created
+# (the image model must be selectable, management.py:238), then set to Deprecated. The
+# assistant's main model is an Enabled "(Autotest)" model and must not change.
+@pytest.mark.xdist_group(name="model_status")
+@pytest.mark.llm
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "target_has_image_generation", [True, False], ids=["moved", "cleared"]
+)
+def test_retire_moves_or_clears_the_assistant_image_generation_model(
+    llm_model_status_utils,
+    disposable_model_factory,
+    status_test_model,
+    assistant_utils,
+    assistant_factory,
+    project,
+    target_has_image_generation,
+):
+    source = disposable_model_factory(supports_image_generation=True).base_name
+    target = disposable_model_factory(
+        supports_image_generation=target_has_image_generation
+    ).base_name
+    main_model = status_test_model.base_name
+    created = assistant_factory.create(
+        llm_model_type=main_model,
+        image_generation_model=source,
+        project_name=project().name,
+    )
+    assistant = assistant_utils.get_assistant_by_id(created.id)
+    assert_that(
+        assistant.image_generation_model,
+        equal_to(source),
+        "precondition: the assistant stores the source as its image generation model",
+    )
+    latest_version = assistant.version_count
+    llm_model_status_utils.apply_status(source, ModelStatus.DEPRECATED)
+    llm_model_status_utils.wait_until_status_listed(source, ModelStatus.DEPRECATED)
+
+    result = llm_model_status_utils.retire_model(source, target)
+
+    assert_that(result.assistants_updated, equal_to(1), "the assistant is counted once")
+    assert_that(
+        result.assistant_configurations_updated,
+        equal_to(1),
+        "only the latest configuration of the assistant is rewritten",
+    )
+    llm_model_status_utils.wait_until_status_listed(source, ModelStatus.RETIRED)
+    expected_image_model = target if target_has_image_generation else None
+    migrated = assistant_utils.get_assistant_by_id(created.id)
+    assert_that(
+        migrated.image_generation_model,
+        equal_to(expected_image_model),
+        "image generation model after the retire",
+    )
+    assert_that(
+        migrated.llm_model_type,
+        equal_to(main_model),
+        "the main model of the assistant must not change",
+    )
+    configuration = assistant_utils.get_assistant_version(created.id, latest_version)
+    assert_that(
+        configuration.image_generation_model,
+        equal_to(expected_image_model),
+        "image generation model of the latest configuration after the retire",
+    )
+    assert_that(
+        configuration.llm_model_type,
+        equal_to(main_model),
+        "the main model of the latest configuration must not change",
+    )
+
+
 # @case model-retirement-with-asset-migration_TC_010
 # Catalog omits retired models, also with include_all (llm_service.py:1262); choosing one
 # is refused as 'model is not available' (llm_service.py:1533); the admin list keeps it

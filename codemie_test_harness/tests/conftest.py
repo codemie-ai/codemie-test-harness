@@ -1752,14 +1752,19 @@ def disposable_model_factory(llm_model_status_utils, lite_llm_model_utils):
     """Factory: add a throwaway model of a type ("chat", "embedding", "audio_transcription").
 
     Each call adds a new randomly named model to LiteLLM and waits until CodeMie lists
-    it as Enabled. No real backend: never call the model. Every model is deleted from
-    LiteLLM on teardown (best effort), whatever status the test left it in.
+    it as Enabled. `supports_image_generation=True` marks it as an image generation
+    model (LiteLLM `model_info.supports_image_generation`). No real backend: never call
+    the model. Every model is deleted from LiteLLM on teardown (best effort), whatever
+    status the test left it in.
     """
     created = []
 
-    def _create(model_type: str = "chat"):
+    def _create(model_type: str = "chat", supports_image_generation: bool = False):
         model = add_disposable_model(
-            lite_llm_model_utils, llm_model_status_utils, model_type
+            lite_llm_model_utils,
+            llm_model_status_utils,
+            model_type,
+            supports_image_generation,
         )
         created.append(model)
         return model
