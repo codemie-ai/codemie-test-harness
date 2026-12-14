@@ -37,6 +37,7 @@ def mcp_config(client):
             single_usage=data.single_usage,
             audience=data.audience,
         ),
+        is_public=True,
     )
     created = client.mcp_configs.create(request)
     yield created.id, data
