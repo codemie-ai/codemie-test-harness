@@ -1432,11 +1432,13 @@ class ChatPage(BasePage):
         expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
         # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
         # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        # 15s: the heading appears only once the new-chat request of the click has been answered
+        # and the pane re-rendered; it is the one assertion that follows the click's effect.
         expect(
             self.page.get_by_role(
                 "heading", level=1, name=assistant_name, exact=True
             ).first
-        ).to_be_visible()
+        ).to_be_visible(timeout=15000)
         # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
         # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
         expect(

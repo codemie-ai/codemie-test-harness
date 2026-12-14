@@ -723,6 +723,11 @@ def test_recent_assistants_keeps_full_name_and_icon_of_prebuilt_assistants(
     chat_page = ChatPage(page)
     chats_sidebar.go_to_chats_page()
     chats_sidebar.should_have_sidebar_visible()
+    # /chats opens the account's last conversation on load, which replaces a new chat started
+    # before it finishes. The editor and the Send button are in the chat pane of both states
+    # (last conversation open, empty account), so they show the initial load is done.
+    chat_page.should_have_chat_input_visible()
+    chat_page.should_have_send_button_visible()
 
     chats_sidebar.menu.navigate_to_prebuilt_assistant(shortcut_label)
 
