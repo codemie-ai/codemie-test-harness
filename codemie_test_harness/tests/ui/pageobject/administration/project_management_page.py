@@ -426,21 +426,13 @@ class ProjectManagementPage(BasePage):
         """The option of the open dropdown whose label is the cost center name."""
         return self.page.get_by_role("option", name=name)
 
-    @property
-    def budget_assignment_filter(self):
-        """Root of the Budgets single-select (`#budget-assignment-filter`), shown with the
-        'All projects' placeholder like the AI Attribution filter, so a label is looked up
-        inside its own filter."""
-        return self.page.locator("#budget-assignment-filter")
-
-    def _dropdown_label(self, text: str, within=None):
-        """The visible label of a single-select dropdown showing `text`, inside `within` (a
-        filter root) or anywhere on the page. A bare text match also hits the same text as a
-        native <option> inside the hidden <select>."""
-        return (
-            (within or self.page)
-            .locator("span.p-dropdown-label")
-            .filter(has_text=re.compile(rf"^{re.escape(text)}$"))
+    def _dropdown_label(self, select_id: str, text: str):
+        """The visible label of the single-select dropdown `select_id` while it shows `text`.
+        Scoped by id because several filters share a placeholder ('All projects' is both the
+        Budgets and the AI Attribution placeholder); a bare text match also hits the same
+        text as a native <option> inside the hidden <select>."""
+        return self.page.locator(f"#{select_id} span.p-dropdown-label").filter(
+            has_text=re.compile(rf"^{re.escape(text)}$")
         )
 
     @property
@@ -570,9 +562,11 @@ class ProjectManagementPage(BasePage):
         'All ...' placeholders while nothing is selected) are in the filter row."""
         expect(self.search_input).to_be_visible(timeout=15000)
         expect(
-            self._dropdown_label("All projects", self.budget_assignment_filter)
+            self._dropdown_label("budget-assignment-filter", "All projects")
         ).to_be_visible()
-        expect(self._dropdown_label("All categories")).to_be_visible()
+        expect(
+            self._dropdown_label("budget-category-filter", "All categories")
+        ).to_be_visible()
         return self
 
     @step
