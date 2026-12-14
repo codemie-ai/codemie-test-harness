@@ -36,6 +36,9 @@ class ProjectManagementPage(BasePage):
 
     PATH = "/settings/administration/projects"
 
+    # The text last typed into the search box by `search_for`; None after a page load.
+    _search_term: str | None = None
+
     # ── Locators ──────────────────────────────────────────────────────────────
 
     @property
@@ -105,6 +108,8 @@ class ProjectManagementPage(BasePage):
     def navigate_to(self):
         """Navigate directly to the Projects Management page and wait for content."""
         self.page.goto(self.PATH)
+        # A fresh page load starts with an empty search box.
+        self._search_term = None
         self.page.wait_for_load_state("networkidle", timeout=30000)
         # Wait for the page heading to confirm the page has fully rendered
         expect(self.page_heading).to_be_visible(timeout=15000)
@@ -117,6 +122,7 @@ class ProjectManagementPage(BasePage):
         expect(search).to_be_visible(timeout=5000)
         search.clear()
         search.fill(project_name)
+        self._search_term = project_name
         self.page.wait_for_timeout(800)
         return self
 
@@ -720,7 +726,11 @@ class ProjectManagementPage(BasePage):
         return self.page.locator(f'p:text-is("{label}"):visible')
 
     def _ai_attribution_column_index(self) -> int:
-        """Zero-based position of the 'AI Attribution' column, read from the table header."""
+        """Zero-based position of the 'AI Attribution' column, read from the table header.
+
+        The header is awaited first: right after a filter request the table can still be
+        loading or re-rendering without its `thead`, and the index read is not retried."""
+        expect(self.ai_attribution_column_header).to_be_visible(timeout=15000)
         index = self.project_table.locator("thead th").evaluate_all(
             "(els, title) => els.findIndex(e => e.textContent.trim() === title)",
             self.AI_ATTRIBUTION_COLUMN,
@@ -757,7 +767,9 @@ class ProjectManagementPage(BasePage):
 
     def _is_list_request_with_ai_attribution(self, enabled: bool):
         """Predicate: a project list request from the first page that carries
-        `cli_analytics_enabled=true` (enabled) or no `cli_analytics_enabled` at all."""
+        `cli_analytics_enabled=true` (enabled) or no `cli_analytics_enabled` at all (and, when
+        the page object typed a search term, that same term). A request of another list
+        load (a debounced earlier search, a project switcher) must not satisfy it."""
 
         def matches(request) -> bool:
             if not self._is_projects_list_request(request):
@@ -767,7 +779,14 @@ class ProjectManagementPage(BasePage):
                 return query.get("cli_analytics_enabled") == ["true"] and query.get(
                     "page"
                 ) == ["0"]
-            return "cli_analytics_enabled" not in query
+            return (
+                "cli_analytics_enabled" not in query
+                and query.get("page") == ["0"]
+                and (
+                    self._search_term is None
+                    or query.get("search") == [self._search_term]
+                )
+            )
 
         return matches
 

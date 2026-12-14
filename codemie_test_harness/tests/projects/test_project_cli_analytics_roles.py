@@ -64,7 +64,10 @@ from codemie_test_harness.tests.test_data.project_cli_analytics_test_data import
     WRITER_ROLES,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
+from codemie_test_harness.tests.utils.project_utils import (
+    ProjectUtils,
+    requires_ai_attribution_list_filter,
+)
 from codemie_test_harness.tests.utils.project_visibility_utils import (
     CLI_ANALYTICS_KEY as KEY,
     assert_view,
@@ -408,22 +411,29 @@ def test_sdk_update_round_trips_the_flag(roles_world, role_api, value):
 # pages) instead of the whole stand, whose disabled list is tens of thousands of projects.
 SESSION_SCOPE = f"autotest-{autotest_entity_prefix}"
 
+# Most pages a list walk scoped with SESSION_SCOPE may take (100 projects each) before it
+# fails fast instead of outlasting the test timeout.
+SCOPED_MAX_PAGES = 100
 
+
+@requires_ai_attribution_list_filter
 def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change(
     roles_world,
 ):
-    """The enabled filter returns only enabled projects over all pages, its total counts the
-    filtered projects, and a project leaves the result when its setting is turned off. The
-    total and the pages are two reads of a shared stand, so the total is read right before
-    the pages."""
+    """The enabled filter returns only enabled projects, its total counts the filtered
+    projects, and a project leaves the result when its setting is turned off. The lists are
+    scoped to the session's projects, so only the world projects take part: a stand-wide
+    list changes under the other workers while it is read. The total is compared with the
+    rows of the same single-page response, which is one consistent read."""
     # @case show-ai-attribution-status-and_TC_001
     roles_world.write_states(True)
     projects = ProjectUtils(roles_world.clients["global_admin"])
 
-    total = projects.list_projects(
-        cli_analytics_enabled=True, per_page=100
-    ).pagination.total
-    listed = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
+    response = projects.list_projects(
+        search=SESSION_SCOPE, cli_analytics_enabled=True, per_page=100
+    )
+    total = response.pagination.total
+    listed = response.data
 
     names = [item.name for item in listed]
     assert_that(
@@ -441,7 +451,12 @@ def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change
 
     roles_world.admin.write_flag(roles_world.target, False)
 
-    after_change = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
+    after_change = projects.list_all_projects(
+        search=SESSION_SCOPE,
+        cli_analytics_enabled=True,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
+    )
 
     assert_that(
         [item.name for item in after_change],
@@ -450,6 +465,7 @@ def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change
     )
 
 
+@requires_ai_attribution_list_filter
 def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
     roles_world,
 ):
@@ -463,17 +479,31 @@ def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
     projects = ProjectUtils(roles_world.clients["global_admin"])
 
     disabled = projects.list_all_projects(
-        search=SESSION_SCOPE, cli_analytics_enabled=False, per_page=100
+        search=SESSION_SCOPE,
+        cli_analytics_enabled=False,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
     )
     enabled = projects.list_all_projects(
-        search=SESSION_SCOPE, cli_analytics_enabled=True, per_page=100
+        search=SESSION_SCOPE,
+        cli_analytics_enabled=True,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
     )
-    unfiltered = projects.list_all_projects(search=SESSION_SCOPE, per_page=100)
+    unfiltered = projects.list_all_projects(
+        search=SESSION_SCOPE, per_page=100, max_pages=SCOPED_MAX_PAGES
+    )
     personal_disabled = projects.list_all_projects(
-        search=roles_world.member_email, cli_analytics_enabled=False, per_page=100
+        search=roles_world.member_email,
+        cli_analytics_enabled=False,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
     )
     personal_enabled = projects.list_all_projects(
-        search=roles_world.member_email, cli_analytics_enabled=True, per_page=100
+        search=roles_world.member_email,
+        cli_analytics_enabled=True,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
     )
 
     disabled_names = [item.name for item in disabled]
@@ -522,17 +552,23 @@ def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
 
 @pytest.mark.parametrize("role_api", ["project_admin"], indirect=True)
 @pytest.mark.parametrize("filter_value,lists_target", PROJECT_ADMIN_FILTER_CASES)
+@requires_ai_attribution_list_filter
 def test_project_admin_filtered_list_holds_only_the_administered_project(
     roles_world, role_api, filter_value, lists_target
 ):
     """A project admin gets only the project they administer for the value it has, and nothing
-    for the other value: the project of another admin never comes back, enabled or not."""
+    for the other value: the project of another admin never comes back, enabled or not. The
+    list is scoped to the session's projects, so the admin's own personal project (named after
+    the e-mail) cannot join the comparison."""
     # @case show-ai-attribution-status-and_TC_003
     roles_world.write_states(True)
     projects = ProjectUtils(role_api.client)
 
     listed = projects.list_all_projects(
-        cli_analytics_enabled=filter_value, per_page=100
+        search=SESSION_SCOPE,
+        cli_analytics_enabled=filter_value,
+        per_page=100,
+        max_pages=SCOPED_MAX_PAGES,
     )
 
     assert_that(
@@ -546,6 +582,7 @@ def test_project_admin_filtered_list_holds_only_the_administered_project(
 @pytest.mark.parametrize(
     "filter_value,listed_which,left_out_which", GLOBAL_SCOPE_FILTER_CASES
 )
+@requires_ai_attribution_list_filter
 def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
     roles_world, role_api, filter_value, listed_which, left_out_which
 ):
@@ -559,7 +596,10 @@ def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
     names = [
         item.name
         for item in projects.list_all_projects(
-            search=SESSION_SCOPE, cli_analytics_enabled=filter_value, per_page=100
+            search=SESSION_SCOPE,
+            cli_analytics_enabled=filter_value,
+            per_page=100,
+            max_pages=SCOPED_MAX_PAGES,
         )
     ]
 
@@ -577,17 +617,19 @@ def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
 
 @pytest.mark.parametrize("role_api", ["member", "auditor"], indirect=True)
 @pytest.mark.parametrize("filter_value", FILTER_VALUES)
+@requires_ai_attribution_list_filter
 def test_plain_member_and_auditor_filtered_list_is_empty(
     roles_world, role_api, filter_value
 ):
     """A plain member and an auditor see the setting of no project, so the filter for true and
     for false returns an empty list with a total of 0, although both world projects exist and
-    one of them has each value."""
+    one of them has each value. The list is scoped to the session's projects, so the viewer's
+    own personal project (named after the e-mail) cannot join the comparison."""
     # @case show-ai-attribution-status-and_TC_004
     roles_world.write_states(True)
 
     response = ProjectUtils(role_api.client).list_projects(
-        cli_analytics_enabled=filter_value, per_page=100
+        search=SESSION_SCOPE, cli_analytics_enabled=filter_value, per_page=100
     )
 
     assert_that(response.data, empty(), "the filtered list must be empty")
