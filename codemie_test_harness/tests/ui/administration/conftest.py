@@ -426,12 +426,15 @@ def disposable_project(project_utils):
     inspection: no budget needed). Keeping this separate from a budgeted project
     avoids the hidden LiteLLM integration that budget group creation auto-adds,
     which would otherwise inflate integration counts.
+
+    The factory takes an optional ``name`` for a test that needs a specific one (default: a
+    random autotest name).
     """
     created = []
 
-    def _make():
+    def _make(name: str | None = None):
         proj = project_utils.create_project(
-            name=get_random_name(),
+            name=name or get_random_name(),
             description="autotest overview summary project (no budget)",
         )
         created.append(proj.name)
