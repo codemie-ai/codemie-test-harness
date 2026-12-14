@@ -43,7 +43,7 @@ that id carries `data-highlighted="true"` (Table.tsx:139) and its name cell
 (`#user-name-<id>`) adds a 'Selected member' label (UsersManagementPage.tsx:330-337). A
 `user_id` without `search` is ignored (useUsersManagementFilters.ts:63-67); any filter change,
 typing in the search box included, clears the selection (:84). When the selected id is not in
-the loaded page, `<output aria-live="polite">` shows a hint (UsersManagementPage.tsx:60, :530).
+the loaded page, `<output class="block" aria-live="polite">` shows a hint (UsersManagementPage.tsx:60, :530).
 """
 
 import re
@@ -822,8 +822,12 @@ class UserManagementPage(BasePage):
 
     @property
     def selected_member_hint_region(self):
-        """Live region above the table that holds the 'selected user is not on this page' hint."""
-        return self.page.locator('output[aria-live="polite"]')
+        """Live region above the table that holds the 'selected user is not on this page' hint.
+
+        `output.block` (UsersManagementPage.tsx:530): the page also renders a global
+        `output.sr-only[aria-live="polite"]` announcer, so the bare attribute is ambiguous.
+        """
+        return self.page.locator('output.block[aria-live="polite"]')
 
     @step
     def navigate_with_selection(self, user_id: str, search: str | None = None):
