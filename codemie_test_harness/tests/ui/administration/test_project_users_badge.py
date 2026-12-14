@@ -273,22 +273,105 @@ def test_view_row_action_opens_project_details(page, project):
 @pytest.mark.oss_standalone
 @pytest.mark.ui
 def test_member_details_opens_users_management_filtered_by_that_member(
-    page, project_utils, user_utils, platform_user, project
+    page, project_utils, platform_user, project
 ):
-    """'Details' on a project member opens Users management filtered by that member
-    (?search=<name, e-mail or username>) and lists the member, instead of the old
+    """'Details' on a project member opens Users management seeded with that member
+    (?search=<member e-mail>&user_id=<member id>) and lists the member, instead of the old
     'Users Management is unavailable in this environment' message."""
     created = project()
     project_utils.assign_user_to_project(
         created.name, platform_user.user_id, is_project_admin=False
     )
     project_utils.wait_for_project_member(created.name, platform_user.user_id)
-    member = user_utils.get_admin_user(platform_user.user_id)
     details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
     details_page.should_list_member(platform_user.email)
 
     details_page.open_member_details(platform_user.email)
 
-    UserManagementPage(page).should_be_searched_for_member(
-        [member.name, member.email, member.username], platform_user.email
+    UserManagementPage(page).should_be_seeded_with_member(
+        platform_user.email, platform_user.user_id
     )
+
+
+# @case improve-user-management-search-identify_TC_001
+@pytest.mark.prod_regression
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_member_details_selects_exactly_that_member_among_similar_names(
+    page, project_with_similar_named_members
+):
+    """With members named `Similar`, `Similar 2` and `Similar12` in the project, 'Details' on
+    `Similar` opens Users management seeded with its e-mail and id
+    (?search=<e-mail>&user_id=<id>); only that member's row is highlighted, and its name cell
+    shows the stored name with the 'Selected member' label."""
+    project_name, members = project_with_similar_named_members
+    selected = members.users[0]
+    details_page = ProjectDetailsPage(page).navigate_to_members(project_name)
+    details_page.should_list_member(selected.email)
+
+    details_page.open_member_details(selected.email)
+
+    users_page = UserManagementPage(page)
+    users_page.should_be_seeded_with_member(selected.email, selected.id)
+    users_page.should_highlight_only_member(selected.id, selected.name)
+
+
+# @case improve-user-management-search-identify_TC_003
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize(
+    "query_field",
+    [pytest.param("name", id="name"), pytest.param("email", id="e-mail")],
+)
+@pytest.mark.ui
+def test_typed_search_after_details_arrival_clears_selection(
+    page,
+    project_utils,
+    user_utils,
+    platform_user,
+    second_platform_user,
+    project,
+    query_field,
+):
+    """After arriving through 'Details' (the member's row highlighted, 'Selected member'
+    shown), typing another user's name or e-mail into the search box clears the highlight and
+    the label, and the list is requested with the typed text as `search`."""
+    created = project()
+    project_utils.assign_user_to_project(
+        created.name, platform_user.user_id, is_project_admin=False
+    )
+    project_utils.wait_for_project_member(created.name, platform_user.user_id)
+    member = user_utils.get_admin_user(platform_user.user_id)
+    typed = getattr(
+        user_utils.get_admin_user(second_platform_user.user_id), query_field
+    )
+    details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
+    details_page.should_list_member(platform_user.email)
+    details_page.open_member_details(platform_user.email)
+    users_page = UserManagementPage(page).capture_user_list_requests()
+    users_page.should_highlight_only_member(platform_user.user_id, member.name)
+
+    users_page.type_search(typed)
+
+    users_page.should_have_requested_users_with_search(typed)
+    users_page.should_not_highlight_any_member()
+
+
+# @case improve-user-management-search-identify_TC_004
+@pytest.mark.prod_regression
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize("acting_credentials", ["project_admin_member"], indirect=True)
+@pytest.mark.ui
+def test_project_admin_without_platform_role_gets_no_member_details_action(
+    page, ownership_project, project_regular_member, acting_credentials
+):
+    """A project admin without a platform role (no Users tab access) opens a member's row
+    actions on the Members tab and finds no 'Details' item there."""
+    details_page = ProjectDetailsPage(page).navigate_to_members(ownership_project.name)
+    details_page.should_list_member(project_regular_member.email)
+
+    options_menu = details_page.open_member_actions(project_regular_member.email)
+
+    options_menu.should_not_list_item("Details")
