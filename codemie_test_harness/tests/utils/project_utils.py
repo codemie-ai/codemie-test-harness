@@ -149,8 +149,13 @@ class ProjectUtils(BaseUtils):
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
         cli_analytics_enabled: Optional[bool] = None,
+        max_pages: int = 100,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
+
+        The walk is capped: a stand-wide list (thousands of projects on a shared stand) takes
+        one request per page, so an unscoped call can outlast the test timeout. Scope the call
+        with `search` or a filter, or pass a larger `max_pages` when the full walk is intended.
 
         Args:
             search: Optional search string to filter projects by name
@@ -163,9 +168,14 @@ class ProjectUtils(BaseUtils):
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
             cli_analytics_enabled: Return only projects whose AI Attribution setting matches
+            max_pages: Most pages the walk may request before it fails
 
         Returns:
             All matching projects, collected across every page
+
+        Raises:
+            AssertionError: the list needs more than `max_pages` pages; the message names the
+                total the stand reported
         """
         page = 0
         all_projects: List[ProjectListItem] = []
@@ -188,6 +198,13 @@ class ProjectUtils(BaseUtils):
             if not response.data or len(all_projects) >= response.pagination.total:
                 break
             page += 1
+            if page >= max_pages:
+                raise AssertionError(
+                    f"list_all_projects needs more than {max_pages} pages of {per_page} "
+                    f"(total={response.pagination.total}, search={search!r}, "
+                    f"cli_analytics_enabled={cli_analytics_enabled!r}): scope the call "
+                    "or pass a larger max_pages"
+                )
         return all_projects
 
     def _project_category_budget(

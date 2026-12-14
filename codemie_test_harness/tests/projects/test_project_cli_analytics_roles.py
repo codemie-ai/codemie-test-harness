@@ -35,7 +35,6 @@ tests, not here. Scenario ids (TC-009..TC-014) refer to the approved test plan.
 
 import pytest
 from hamcrest import (
-    all_of,
     assert_that,
     empty,
     equal_to,
@@ -53,6 +52,7 @@ from hamcrest import (
     same_instance,
 )
 
+from codemie_test_harness.tests import autotest_entity_prefix
 from codemie_test_harness.tests.test_data.project_cli_analytics_test_data import (
     ABSENT,
     FIELD_VARIANTS,
@@ -403,6 +403,12 @@ def test_sdk_update_round_trips_the_flag(roles_world, role_api, value):
     )
 
 
+# `get_random_name` starts every project name of this session with this text, and the two world
+# projects are created that way. A list scoped with it holds the session's projects (a few
+# pages) instead of the whole stand, whose disabled list is tens of thousands of projects.
+SESSION_SCOPE = f"autotest-{autotest_entity_prefix}"
+
+
 def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change(
     roles_world,
 ):
@@ -449,27 +455,43 @@ def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
 ):
     """The disabled filter returns only disabled projects (the personal project of a user too,
     which is always disabled), the enabled filter lists the other world project, and the same
-    call without the parameter lists both. Disjointness is asserted for the two world projects,
-    not for the whole stand, whose projects other workers flip while this test runs."""
+    call without the parameter lists both. The lists are scoped by name: the session's projects
+    for the world projects, the user's e-mail for the personal project. A stand-wide list is
+    tens of thousands of projects that other workers flip while this test runs."""
     # @case show-ai-attribution-status-and_TC_002
     roles_world.write_states(True)
     projects = ProjectUtils(roles_world.clients["global_admin"])
 
-    disabled = projects.list_all_projects(cli_analytics_enabled=False, per_page=100)
-    enabled = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
-    unfiltered = projects.list_all_projects(per_page=100)
+    disabled = projects.list_all_projects(
+        search=SESSION_SCOPE, cli_analytics_enabled=False, per_page=100
+    )
+    enabled = projects.list_all_projects(
+        search=SESSION_SCOPE, cli_analytics_enabled=True, per_page=100
+    )
+    unfiltered = projects.list_all_projects(search=SESSION_SCOPE, per_page=100)
+    personal_disabled = projects.list_all_projects(
+        search=roles_world.member_email, cli_analytics_enabled=False, per_page=100
+    )
+    personal_enabled = projects.list_all_projects(
+        search=roles_world.member_email, cli_analytics_enabled=True, per_page=100
+    )
 
     disabled_names = [item.name for item in disabled]
     enabled_names = [item.name for item in enabled]
     assert_that(
-        [item.cli_analytics_enabled for item in disabled],
+        [item.cli_analytics_enabled for item in disabled + personal_disabled],
         only_contains(same_instance(False)),
         "every project of the disabled filter must be disabled",
     )
     assert_that(
         disabled_names,
-        has_items(roles_world.other, roles_world.member_email),
-        "the disabled project and the personal project are listed as disabled",
+        has_item(roles_world.other),
+        "the disabled project is listed as disabled",
+    )
+    assert_that(
+        [item.name for item in personal_disabled],
+        has_item(roles_world.member_email),
+        "the personal project is listed as disabled",
     )
     assert_that(
         disabled_names,
@@ -483,11 +505,13 @@ def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
     )
     assert_that(
         enabled_names,
-        all_of(
-            not_(has_item(roles_world.other)),
-            not_(has_item(roles_world.member_email)),
-        ),
-        "the disabled and the personal project are not in the enabled list",
+        not_(has_item(roles_world.other)),
+        "the disabled project is not in the enabled list",
+    )
+    assert_that(
+        [item.name for item in personal_enabled],
+        not_(has_item(roles_world.member_email)),
+        "the personal project is not in the enabled list",
     )
     assert_that(
         [item.name for item in unfiltered],
@@ -526,7 +550,8 @@ def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
     roles_world, role_api, filter_value, listed_which, left_out_which
 ):
     """A maintainer's scope is global, so the filter lists the matching world project of
-    either state and never the one with the other value."""
+    either state and never the one with the other value. The list is scoped to the session's
+    projects: the stand-wide disabled list is tens of thousands of projects."""
     # @case show-ai-attribution-status-and_TC_003
     roles_world.write_states(True)
     projects = ProjectUtils(role_api.client)
@@ -534,7 +559,7 @@ def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
     names = [
         item.name
         for item in projects.list_all_projects(
-            cli_analytics_enabled=filter_value, per_page=100
+            search=SESSION_SCOPE, cli_analytics_enabled=filter_value, per_page=100
         )
     ]
 
