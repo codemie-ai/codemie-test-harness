@@ -1430,15 +1430,19 @@ class ChatPage(BasePage):
         The Recent Assistants row has no active marker, so the heading and the avatar in the
         chat pane (outside the chat sidebar) are the observables."""
         expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
         # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
         expect(
             self.page.get_by_role(
-                "heading", level=2, name=assistant_name, exact=True
+                "heading", level=1, name=assistant_name, exact=True
             ).first
         ).to_be_visible()
+        # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
+        # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
         expect(
             self.page.locator(
                 '//img[contains(@class, "chat-header-assistant")]'
+                '[contains(@class, "w-[4.5rem]")]'
                 '[not(ancestor::*[@id="chat-sidebar-panel"])]'
             ).first
         ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
