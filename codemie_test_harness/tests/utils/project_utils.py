@@ -94,6 +94,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
     ) -> PaginatedProjectListResponse:
         """List projects with pagination and filters.
 
@@ -108,15 +109,23 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution (CLI analytics)
+                setting matches; the setting is visible to the caller only for the projects in
+                their scope. None sends no filter
 
         Returns:
             PaginatedProjectListResponse with list of projects and pagination info
         """
         # Forwarded only when set, so callers that do not filter keep working on an SDK
-        # release that predates the cost_center_ids parameter.
-        optional_filters = (
-            {"cost_center_ids": cost_center_ids} if cost_center_ids else {}
-        )
+        # release that predates the cost_center_ids and cli_analytics_enabled parameters.
+        optional_filters = {
+            **({"cost_center_ids": cost_center_ids} if cost_center_ids else {}),
+            **(
+                {"cli_analytics_enabled": cli_analytics_enabled}
+                if cli_analytics_enabled is not None
+                else {}
+            ),
+        }
         return self.client.projects.list_projects(
             search=search,
             page=page,
@@ -139,6 +148,7 @@ class ProjectUtils(BaseUtils):
         sort_by: Optional[str] = None,
         sort_order: str = "asc",
         cost_center_ids: Optional[List[UUID]] = None,
+        cli_analytics_enabled: Optional[bool] = None,
     ) -> List[ProjectListItem]:
         """List every project matching the given filters, across all pages.
 
@@ -152,6 +162,7 @@ class ProjectUtils(BaseUtils):
             sort_by: Field to sort by ('name' or 'created_at')
             sort_order: Sort order ('asc' or 'desc')
             cost_center_ids: Return only projects assigned to any of these cost centers
+            cli_analytics_enabled: Return only projects whose AI Attribution setting matches
 
         Returns:
             All matching projects, collected across every page
@@ -169,9 +180,12 @@ class ProjectUtils(BaseUtils):
                 sort_by=sort_by,
                 sort_order=sort_order,
                 cost_center_ids=cost_center_ids,
+                cli_analytics_enabled=cli_analytics_enabled,
             )
             all_projects.extend(response.data)
-            if len(all_projects) >= response.pagination.total:
+            # An empty page ends the walk too: a total larger than the rows that exist would
+            # otherwise page forever.
+            if not response.data or len(all_projects) >= response.pagination.total:
                 break
             page += 1
         return all_projects

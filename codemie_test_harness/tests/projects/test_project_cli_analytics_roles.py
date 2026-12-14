@@ -23,6 +23,11 @@ Roles: global admin and maintainer (the writers), project admin of the target pr
 admin of the other project only, member of both, auditor (member of neither), unrelated user.
 State changes use the global admin.
 
+The list filter `cli_analytics_enabled` (true / false) is read through the SDK list call and
+its raw rows: the filter lists only the projects whose setting the viewer may see, so a global
+viewer gets every matching project, a project admin only the administered ones, and a plain
+member or an auditor nothing.
+
 Evidence limits (black box, only what the API returns): the AC-1 default of already existing
 projects (migration) and the AC-4 defensive write check are backend-side and covered by backend
 tests, not here. Scenario ids (TC-009..TC-014) refer to the approved test plan.
@@ -30,22 +35,31 @@ tests, not here. Scenario ids (TC-009..TC-014) refer to the approved test plan.
 
 import pytest
 from hamcrest import (
+    all_of,
     assert_that,
+    empty,
     equal_to,
     greater_than,
     has_entries,
     has_entry,
+    has_item,
+    has_items,
     has_length,
     instance_of,
     is_,
     none,
+    not_,
     only_contains,
     same_instance,
 )
 
 from codemie_test_harness.tests.test_data.project_cli_analytics_test_data import (
+    ABSENT,
     FIELD_VARIANTS,
+    FILTER_VALUES,
+    GLOBAL_SCOPE_FILTER_CASES,
     NON_WRITER_ROLES,
+    PROJECT_ADMIN_FILTER_CASES,
     VISIBILITY_CASES,
     WRITER_ROLES,
 )
@@ -386,4 +400,189 @@ def test_sdk_update_round_trips_the_flag(roles_world, role_api, value):
         projects.get_project_detail(roles_world.target).cli_analytics_enabled,
         same_instance(value),
         "the SDK model must read back the value that was written",
+    )
+
+
+def test_enabled_filter_lists_only_enabled_projects_and_follows_a_setting_change(
+    roles_world,
+):
+    """The enabled filter returns only enabled projects over all pages, its total counts the
+    filtered projects, and a project leaves the result when its setting is turned off. The
+    total and the pages are two reads of a shared stand, so the total is read right before
+    the pages."""
+    # @case show-ai-attribution-status-and_TC_001
+    roles_world.write_states(True)
+    projects = ProjectUtils(roles_world.clients["global_admin"])
+
+    total = projects.list_projects(
+        cli_analytics_enabled=True, per_page=100
+    ).pagination.total
+    listed = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
+
+    names = [item.name for item in listed]
+    assert_that(
+        [item.cli_analytics_enabled for item in listed],
+        only_contains(same_instance(True)),
+        "every project of the enabled filter must be enabled",
+    )
+    assert_that(names, has_item(roles_world.target), "the enabled project is listed")
+    assert_that(
+        names, not_(has_item(roles_world.other)), "the disabled project is not listed"
+    )
+    assert_that(
+        total, equal_to(len(listed)), "the total must count the filtered projects"
+    )
+
+    roles_world.admin.write_flag(roles_world.target, False)
+
+    after_change = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
+
+    assert_that(
+        [item.name for item in after_change],
+        not_(has_item(roles_world.target)),
+        "a project whose setting was turned off must leave the enabled list",
+    )
+
+
+def test_disabled_filter_lists_only_disabled_projects_and_no_filter_lists_both(
+    roles_world,
+):
+    """The disabled filter returns only disabled projects (the personal project of a user too,
+    which is always disabled), the enabled filter lists the other world project, and the same
+    call without the parameter lists both. Disjointness is asserted for the two world projects,
+    not for the whole stand, whose projects other workers flip while this test runs."""
+    # @case show-ai-attribution-status-and_TC_002
+    roles_world.write_states(True)
+    projects = ProjectUtils(roles_world.clients["global_admin"])
+
+    disabled = projects.list_all_projects(cli_analytics_enabled=False, per_page=100)
+    enabled = projects.list_all_projects(cli_analytics_enabled=True, per_page=100)
+    unfiltered = projects.list_all_projects(per_page=100)
+
+    disabled_names = [item.name for item in disabled]
+    enabled_names = [item.name for item in enabled]
+    assert_that(
+        [item.cli_analytics_enabled for item in disabled],
+        only_contains(same_instance(False)),
+        "every project of the disabled filter must be disabled",
+    )
+    assert_that(
+        disabled_names,
+        has_items(roles_world.other, roles_world.member_email),
+        "the disabled project and the personal project are listed as disabled",
+    )
+    assert_that(
+        disabled_names,
+        not_(has_item(roles_world.target)),
+        "the enabled project is not in the disabled list",
+    )
+    assert_that(
+        enabled_names,
+        has_item(roles_world.target),
+        "the enabled project is in the enabled list",
+    )
+    assert_that(
+        enabled_names,
+        all_of(
+            not_(has_item(roles_world.other)),
+            not_(has_item(roles_world.member_email)),
+        ),
+        "the disabled and the personal project are not in the enabled list",
+    )
+    assert_that(
+        [item.name for item in unfiltered],
+        has_items(roles_world.target, roles_world.other),
+        "without the parameter both world projects are listed",
+    )
+
+
+@pytest.mark.parametrize("role_api", ["project_admin"], indirect=True)
+@pytest.mark.parametrize("filter_value,lists_target", PROJECT_ADMIN_FILTER_CASES)
+def test_project_admin_filtered_list_holds_only_the_administered_project(
+    roles_world, role_api, filter_value, lists_target
+):
+    """A project admin gets only the project they administer for the value it has, and nothing
+    for the other value: the project of another admin never comes back, enabled or not."""
+    # @case show-ai-attribution-status-and_TC_003
+    roles_world.write_states(True)
+    projects = ProjectUtils(role_api.client)
+
+    listed = projects.list_all_projects(
+        cli_analytics_enabled=filter_value, per_page=100
+    )
+
+    assert_that(
+        [item.name for item in listed],
+        equal_to([roles_world.target] if lists_target else []),
+        f"the project admin's list for cli_analytics_enabled={filter_value}",
+    )
+
+
+@pytest.mark.parametrize("role_api", ["maintainer"], indirect=True)
+@pytest.mark.parametrize(
+    "filter_value,listed_which,left_out_which", GLOBAL_SCOPE_FILTER_CASES
+)
+def test_maintainer_filtered_list_holds_the_projects_of_the_requested_value(
+    roles_world, role_api, filter_value, listed_which, left_out_which
+):
+    """A maintainer's scope is global, so the filter lists the matching world project of
+    either state and never the one with the other value."""
+    # @case show-ai-attribution-status-and_TC_003
+    roles_world.write_states(True)
+    projects = ProjectUtils(role_api.client)
+
+    names = [
+        item.name
+        for item in projects.list_all_projects(
+            cli_analytics_enabled=filter_value, per_page=100
+        )
+    ]
+
+    assert_that(
+        names,
+        has_item(roles_world.project(listed_which)),
+        f"the {listed_which} project matches cli_analytics_enabled={filter_value}",
+    )
+    assert_that(
+        names,
+        not_(has_item(roles_world.project(left_out_which))),
+        f"the {left_out_which} project does not match cli_analytics_enabled={filter_value}",
+    )
+
+
+@pytest.mark.parametrize("role_api", ["member", "auditor"], indirect=True)
+@pytest.mark.parametrize("filter_value", FILTER_VALUES)
+def test_plain_member_and_auditor_filtered_list_is_empty(
+    roles_world, role_api, filter_value
+):
+    """A plain member and an auditor see the setting of no project, so the filter for true and
+    for false returns an empty list with a total of 0, although both world projects exist and
+    one of them has each value."""
+    # @case show-ai-attribution-status-and_TC_004
+    roles_world.write_states(True)
+
+    response = ProjectUtils(role_api.client).list_projects(
+        cli_analytics_enabled=filter_value, per_page=100
+    )
+
+    assert_that(response.data, empty(), "the filtered list must be empty")
+    assert_that(response.pagination.total, equal_to(0), "the total must be 0")
+
+
+@pytest.mark.parametrize("role_api", ["member", "auditor"], indirect=True)
+def test_plain_member_and_auditor_unfiltered_list_omits_the_status_key(
+    roles_world, role_api
+):
+    """The same viewers still get the project in the unfiltered list, but its row carries no
+    cli_analytics_enabled key (not false, not null)."""
+    # @case show-ai-attribution-status-and_TC_004
+    roles_world.write_states(True)
+
+    view = role_api.view("list", roles_world.target)
+
+    assert_view(
+        view,
+        ABSENT,
+        True,
+        f"unfiltered list row of {roles_world.target} as the requested role",
     )
