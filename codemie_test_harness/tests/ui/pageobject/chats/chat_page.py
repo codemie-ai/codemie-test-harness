@@ -1421,6 +1421,30 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_assistant_open_in_new_chat(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that a new chat (``/chats`` without a conversation id) is open with the
+        assistant: the chat heading names it and the chat-header avatar is its icon.
+
+        The Recent Assistants row has no active marker, so the heading and the avatar in the
+        chat pane (outside the chat sidebar) are the observables."""
+        expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        expect(
+            self.page.get_by_role(
+                "heading", level=2, name=assistant_name, exact=True
+            ).first
+        ).to_be_visible()
+        expect(
+            self.page.locator(
+                '//img[contains(@class, "chat-header-assistant")]'
+                '[not(ancestor::*[@id="chat-sidebar-panel"])]'
+            ).first
+        ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
+        return self
+
+    @step
     def should_have_new_chat_button_visible(self):
         """Verify that the new chat button is visible."""
         expect(self.new_chat_button).to_be_visible()
