@@ -375,3 +375,36 @@ def test_project_admin_without_platform_role_gets_no_member_details_action(
     options_menu = details_page.open_member_actions(project_regular_member.email)
 
     options_menu.should_not_list_item("Details")
+
+
+# @case improve-user-management-search-identify_TC_007
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Single search result is still highlighted as 'Selected member'; expected no "
+        "highlight when only one user is found"
+    ),
+)
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_member_details_single_search_result_is_not_highlighted(
+    page, project_utils, platform_user, project
+):
+    """'Details' on a project member whose unique e-mail search finds only that user opens
+    Users management (?search=<e-mail>&user_id=<id>) listing exactly that one row; the row is
+    not highlighted and its name cell has no 'Selected member' label."""
+    created = project()
+    project_utils.assign_user_to_project(
+        created.name, platform_user.user_id, is_project_admin=False
+    )
+    project_utils.wait_for_project_member(created.name, platform_user.user_id)
+    details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
+    details_page.should_list_member(platform_user.email)
+
+    details_page.open_member_details(platform_user.email)
+
+    users_page = UserManagementPage(page)
+    users_page.should_be_seeded_with_member(platform_user.email, platform_user.user_id)
+    users_page.should_list_only_users([platform_user.email])
+    users_page.should_not_highlight_any_member()
