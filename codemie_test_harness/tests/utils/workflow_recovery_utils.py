@@ -62,10 +62,45 @@ class McpStub:
             return False
         return response.status_code == 200
 
-    def calls(self, key: str) -> int:
-        response = requests.get(f"{self.base_url}/state", timeout=STUB_HTTP_TIMEOUT)
-        response.raise_for_status()
-        return (response.json().get(key) or {}).get("calls", 0)
+    def calls(self, key: str, attempts: int = 3) -> int:
+        """Number of calls the stub saw for `key`; a transient read error is retried."""
+        for attempt in range(attempts):
+            try:
+                response = requests.get(
+                    f"{self.base_url}/state", timeout=STUB_HTTP_TIMEOUT
+                )
+                response.raise_for_status()
+                return (response.json().get(key) or {}).get("calls", 0)
+            except (requests.RequestException, ValueError):
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(1)
+
+    def wait_for_calls_above(self, key: str, floor: int, timeout: int) -> int:
+        """Poll until the stub saw more than `floor` calls for `key`; return the count."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            count = self.calls(key)
+            if count > floor:
+                return count
+            time.sleep(1)
+        raise AssertionError(
+            f"The stub saw no new call for {key!r} above {floor} within {timeout}s"
+        )
+
+    def settled_calls(self, key: str, quiet_seconds: int = 3, timeout: int = 30) -> int:
+        """Count of calls once no new call came for `quiet_seconds`: an in-flight call has landed."""
+        deadline = time.time() + timeout
+        last = self.calls(key)
+        while time.time() < deadline:
+            time.sleep(quiet_seconds)
+            current = self.calls(key)
+            if current == last:
+                return current
+            last = current
+        raise AssertionError(
+            f"The call count of {key!r} did not settle within {timeout}s"
+        )
 
 
 class WorkflowRecoveryUtils:

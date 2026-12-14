@@ -58,10 +58,14 @@ from codemie_test_harness.tests.utils.workflow_recovery_utils import (
     status_of,
 )
 
+
 # Seconds to wait for a run to reach NEEDS_TRIAGE or to end: handovers wait for retry delays.
-RECOVERY_TIMEOUT = int(
-    CredentialsManager.get_parameter("WORKFLOW_RECOVERY_TIMEOUT", "300")
-)
+def _recovery_timeout() -> int:
+    raw = CredentialsManager.get_parameter("WORKFLOW_RECOVERY_TIMEOUT", "300")
+    return int(raw) if str(raw).strip().isdigit() else 300
+
+
+RECOVERY_TIMEOUT = _recovery_timeout()
 
 # The stub holds a 429 for this long, so the Retry-After is far above the inline wait limit.
 LONG_RATE_LIMIT_SECONDS = 60
@@ -71,9 +75,12 @@ SHORT_RATE_LIMIT_SECONDS = 5
 
 @pytest.fixture(scope="module")
 def mcp_stub():
-    stub = McpStub(
-        CredentialsManager.get_required_parameter("WORKFLOW_RECOVERY_STUB_URL")
-    )
+    stub_url = CredentialsManager.get_parameter("WORKFLOW_RECOVERY_STUB_URL", "")
+    if not stub_url:
+        pytest.skip(
+            "WORKFLOW_RECOVERY_STUB_URL is not set: needs a stack with workflow recovery on"
+        )
+    stub = McpStub(stub_url)
     if not stub.is_healthy():
         pytest.skip("the MCP stub of the multi-pod stack does not answer on /health")
     return stub
@@ -179,11 +186,10 @@ def test_rate_limited_step_with_long_retry_after_is_handed_over_and_can_be_abort
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
-    run_stub_workflow, recovery_utils
+    run_stub_workflow, recovery_utils, mcp_stub
 ):
-    workflow, execution_id = run_stub_workflow(
-        stub_arguments("always_503", stub_key("e503-resume"))
-    )
+    key = stub_key("e503-resume")
+    workflow, execution_id = run_stub_workflow(stub_arguments("always_503", key))
 
     triage = recovery_utils.wait_for_status(
         workflow.id, execution_id, {NEEDS_TRIAGE}, timeout=RECOVERY_TIMEOUT
@@ -192,12 +198,18 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
     _assert_recovery_object(triage)
     _assert_recovery_absent_on_list(recovery_utils, workflow.id, execution_id)
 
+    calls_before_resume = mcp_stub.settled_calls(key)
+    assert_that(calls_before_resume, greater_than(0), "the stub saw the failing step")
     response = recovery_utils.resume(workflow.id, execution_id)
     # 409 and 503 are documented answers of a resume that was not applied; 403 is not one for the owner.
     assert_that(
         response.status_code, any_of(equal_to(200), equal_to(409), equal_to(503))
     )
     if response.status_code == 200:
+        # The resume launched the step again: the stub saw a new call.
+        mcp_stub.wait_for_calls_above(
+            key, calls_before_resume, timeout=RECOVERY_TIMEOUT
+        )
         # The stub keeps answering 503, so the run does not end in a success.
         after = recovery_utils.wait_for_status(
             workflow.id,
@@ -230,7 +242,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_abort(
     assert_that(status_of(aborted), equal_to(ABORTED))
 
     # Nothing launches the step again once the run is aborted.
-    time.sleep(5)
-    calls_after_abort = mcp_stub.calls(key)
+    calls_after_abort = mcp_stub.settled_calls(key)
+    assert_that(calls_after_abort, greater_than(0), "the stub saw the failing step")
     time.sleep(10)
     assert_that(mcp_stub.calls(key), equal_to(calls_after_abort))
