@@ -373,13 +373,15 @@ def test_retired_model_row_is_read_only_and_listed_by_the_retired_filter(
 # The target is set to Disabled through the API after it was chosen; confirm returns
 # 409 'Target model is not enabled' (llm_retirement_service.py:339), shown as an alert
 # (RetireModelModal.tsx:206). The transaction keeps the source Deprecated (:318).
+# The source is a disposable LiteLLM model: the test relies on the backend refusing the
+# Disabled target, and a retire it wrongly accepts must not burn a kept "(Autotest)" model.
 @pytest.mark.xdist_group(name="model_status")
 @pytest.mark.llm
 @pytest.mark.ui
 def test_failed_retire_shows_the_error_and_the_model_stays_deprecated(
-    page, llm_model_status_utils, status_test_models
+    page, llm_model_status_utils, disposable_chat_model, status_test_model
 ):
-    source, target = status_test_models
+    source, target = disposable_chat_model, status_test_model
     _deprecate(llm_model_status_utils, source.base_name)
     models_page = ModelsManagementPage(page)
     models_page.navigate_to()
