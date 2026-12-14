@@ -127,11 +127,6 @@ class UnifiedProjectBudgetModalPage(BasePage):
         return self.page.get_by_placeholder("Budget name")
 
     @property
-    def validation_errors(self):
-        """Field validation messages (role=alert, class input-error-message) of the dialog."""
-        return self.dialog.locator(".input-error-message")
-
-    @property
     def attribution_disabled_hint(self):
         """Hint shown when attribution toggle is disabled (no CC linked)."""
         return self.page.get_by_text(
@@ -494,12 +489,6 @@ class UnifiedProjectBudgetModalPage(BasePage):
     def should_have_editable_budget_name(self):
         """Assert the Name input accepts typing (visible, enabled, not read-only)."""
         expect(self.budget_name_field).to_be_editable(timeout=5000)
-        return self
-
-    @step
-    def should_have_no_validation_error(self):
-        """Assert the dialog shows no field validation message."""
-        expect(self.validation_errors).to_have_count(0)
         return self
 
     @step

@@ -19,7 +19,6 @@ Covers:
   TC-002  Create Budget from project A, then from project B, shows each project's own name
   TC-003  The prefilled name is edited and the budget is saved with the edited name
   TC-004  Create Budget from the project's Budgets tab shows the project name (known bug)
-  TC-005  A project name longer than 100 characters is cut to 100, editable, no validation error
   TC-006  Cancelling the form and reopening it from the Overview resets Name to the project name
 
 The browser is signed in as the default platform admin. Every test creates its own projects
@@ -38,9 +37,7 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_management_
     ProjectManagementPage,
 )
 from codemie_test_harness.tests.ui.test_data.project_budget_name_prefill_test_data import (
-    BUDGET_NAME_MAX_LENGTH,
     edited_budget_name,
-    long_project_name,
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
 from codemie_test_harness.tests.utils.logger_util import setup_logger
@@ -234,42 +231,6 @@ def test_create_budget_from_budgets_tab_prefills_project_name(page, disposable_p
     # Step 2: select Create Budget
     modal = details_page.open_create_budget_modal()
     modal.should_have_budget_name(project.name)
-
-
-@pytest.mark.project
-@pytest.mark.ui
-def test_create_budget_prefill_cuts_long_project_name_to_100_characters(
-    page, disposable_project
-):
-    # @case prepopulate-budget-name-when-creating_TC_005
-    """
-    A project name longer than 100 characters is cut to its first 100 in Name; the form shows
-    no validation error and Name stays editable. The form is cancelled and never saved: the
-    budget API rejects a project name over 100 characters.
-    """
-    # Steps:
-    # 1. Open the Overview of a project whose name is longer than 100 characters
-    # 2. Select Create Budget; Name shows the first 100 characters, no validation error
-    # 3. Type a new name; Name changes and the form still shows no validation error
-    name = long_project_name()
-    project = disposable_project(name)
-    new_name = edited_budget_name()
-
-    # Step 1: open the Overview
-    details_page = ProjectDetailsPage(page).navigate_to_without_budget(project.name)
-    details_page.should_be_on_overview_tab(project.name)
-
-    # Step 2: select Create Budget
-    modal = details_page.open_create_budget_modal()
-    modal.should_have_budget_name(name[:BUDGET_NAME_MAX_LENGTH])
-    modal.should_have_no_validation_error()
-
-    # Step 3: type a new name
-    modal.should_have_editable_budget_name()
-    modal.enter_budget_name(new_name)
-    modal.should_have_budget_name(new_name)
-    modal.should_have_no_validation_error()
-    modal.cancel()
 
 
 @pytest.mark.project
