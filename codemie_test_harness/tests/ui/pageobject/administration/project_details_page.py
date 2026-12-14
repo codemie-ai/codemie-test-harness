@@ -259,9 +259,14 @@ class ProjectDetailsPage(BasePage):
         (Active budgets header) and on the Budgets tab (Project budget section).
 
         Shown while the project has no budget. A single click opens the dialog (no menu);
-        `.first` keeps the lookup to one element if both tabs' markup is in the DOM.
+        `filter(visible=True).first` keeps the lookup to the one visible button if both tabs'
+        markup is in the DOM, so a hidden copy first in DOM order is never picked.
         """
-        return self.page.get_by_role("button", name="Create Budget", exact=True).first
+        return (
+            self.page.get_by_role("button", name="Create Budget", exact=True)
+            .filter(visible=True)
+            .first
+        )
 
     # ── CLI Analytics status / Edit Project ───────────────────
     # FE source of truth (codemie-ui, branch for this feature):

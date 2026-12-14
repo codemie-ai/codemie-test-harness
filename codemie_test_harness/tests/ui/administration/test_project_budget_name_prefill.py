@@ -209,14 +209,14 @@ def test_prefilled_budget_name_can_be_edited_and_is_saved(
     )
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=BUDGETS_TAB_PREFILL_BUG)
 @pytest.mark.project
 @pytest.mark.ui
 def test_create_budget_from_budgets_tab_prefills_project_name(page, disposable_project):
     # @case prepopulate-budget-name-when-creating_TC_004
     """
     Create Budget on the project's Budgets tab opens the form with Name set to the project
-    name. Known bug: the Budgets tab opens the form without a prefill, so Name is empty.
+    name. Known bug: the Budgets tab opens the form without a prefill, so Name is empty;
+    only that exact symptom is reported as an expected failure, every other check stays live.
     """
     # Steps:
     # 1. Open the project's Budgets tab
@@ -230,7 +230,16 @@ def test_create_budget_from_budgets_tab_prefills_project_name(page, disposable_p
 
     # Step 2: select Create Budget
     modal = details_page.open_create_budget_modal()
-    modal.should_have_budget_name(project.name)
+
+    # The known bug is an empty Name; any other value must equal the project name.
+    name_value = modal.get_budget_name_once_populated()
+    if name_value == "":
+        pytest.xfail(BUDGETS_TAB_PREFILL_BUG)
+    assert_that(
+        name_value,
+        equal_to(project.name),
+        "Name in the Create Budget form opened from the Budgets tab should be the project name",
+    )
 
 
 @pytest.mark.project
