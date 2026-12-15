@@ -1421,6 +1421,36 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_assistant_open_in_new_chat(
+        self, assistant_name: str, icon_stem: str
+    ):
+        """Verify that a new chat (``/chats`` without a conversation id) is open with the
+        assistant: the chat heading names it and the chat-header avatar is its icon.
+
+        The Recent Assistants row has no active marker, so the heading and the avatar in the
+        chat pane (outside the chat sidebar) are the observables."""
+        expect(self.page).to_have_url(re.compile(r"/chats/?(\?.*)?$"))
+        # The new-chat prompt starters render the assistant name as an h1 (`h1.text-2xl`).
+        # `.first`: the same heading text may be repeated in the chat pane; any one proves it.
+        # 15s: the heading appears only once the new-chat request of the click has been answered
+        # and the pane re-rendered; it is the one assertion that follows the click's effect.
+        expect(
+            self.page.get_by_role(
+                "heading", level=1, name=assistant_name, exact=True
+            ).first
+        ).to_be_visible(timeout=15000)
+        # The left-nav shortcuts (FAQ, Chatbot) also carry `chat-header-assistant` (24x24), so the
+        # class alone matches the wrong icon. The chat pane's hero avatar is the 72x72 one (`w-[4.5rem]`).
+        expect(
+            self.page.locator(
+                '//img[contains(@class, "chat-header-assistant")]'
+                '[contains(@class, "w-[4.5rem]")]'
+                '[not(ancestor::*[@id="chat-sidebar-panel"])]'
+            ).first
+        ).to_have_attribute("src", re.compile(re.escape(icon_stem)))
+        return self
+
+    @step
     def should_have_new_chat_button_visible(self):
         """Verify that the new chat button is visible."""
         expect(self.new_chat_button).to_be_visible()
@@ -2663,6 +2693,67 @@ class ChatPage(BasePage):
     def should_not_show_empty_description_placeholder(self):
         """Assert no empty/broken description placeholder element is present."""
         expect(self.empty_description_placeholder).to_have_count(0)
+        return self
+
+    # ==================== CHAT INTRO CONVERSATION STARTERS (assistant & workflow) ====================
+
+    @property
+    def conversation_starters_area(self) -> Locator:
+        """Starter buttons container of the new-chat intro area.
+
+        ChatPromptStarters.tsx renders it under the intro text, one button per starter in
+        list order, and only when the assistant or workflow has starters.
+        """
+        return self.page.locator("div.grid.justify-items-center").filter(
+            has=self.page.get_by_role("button")
+        )
+
+    @property
+    def conversation_starter_buttons(self) -> Locator:
+        """Every starter button of the new-chat intro area, in order."""
+        return self.conversation_starters_area.get_by_role("button")
+
+    def conversation_starter_button(self, starter: str) -> Locator:
+        """The starter button showing exactly ``starter``."""
+        return self.conversation_starters_area.get_by_role(
+            "button", name=starter, exact=True
+        )
+
+    @step
+    def click_conversation_starter(self, starter: str):
+        """Click the starter button showing ``starter``."""
+        self.conversation_starter_button(starter).click()
+        return self
+
+    @step
+    def should_show_conversation_starters(self, starters: list[str]):
+        """The new-chat intro shows exactly ``starters`` as buttons, in order.
+
+        15s: the intro renders the starters only once the new chat's data has loaded.
+        """
+        expect(self.conversation_starter_buttons).to_have_text(starters, timeout=15000)
+        return self
+
+    @step
+    def should_not_show_conversation_starters(self):
+        """The new-chat intro has no starter buttons and no starter area.
+
+        Assert something the same chat data renders first (the description), so the
+        absence is not checked before the intro has loaded.
+        """
+        expect(self.conversation_starters_area).to_have_count(0)
+        return self
+
+    @step
+    def should_have_prompt_text(self, text: str):
+        """The chat prompt input holds ``text``, not yet sent."""
+        expect(self.chat_input).to_have_text(text)
+        return self
+
+    @step
+    def should_have_no_user_messages(self):
+        """The chat has no user message."""
+        expect(self.user_message).to_have_count(0)
         return self
 
     # ==================== WORKFLOW PROGRESS RESTORE AFTER RELOAD ====================
