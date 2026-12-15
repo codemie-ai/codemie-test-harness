@@ -29,6 +29,9 @@ import pytest
 from hamcrest import assert_that, greater_than
 from playwright.sync_api import expect
 
+from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
+    SIMILAR_NAMES,
+)
 from codemie_test_harness.tests.ui.pageobject.administration.project_details_page import (
     ProjectDetailsPage,
 )
@@ -298,13 +301,14 @@ def test_member_details_opens_users_management_filtered_by_that_member(
 @pytest.mark.project
 @pytest.mark.oss_standalone
 @pytest.mark.ui
-def test_member_details_selects_exactly_that_member_among_similar_names(
+def test_member_details_lists_only_that_member_among_similar_names(
     page, project_with_similar_named_members
 ):
     """With members named `Similar`, `Similar 2` and `Similar12` in the project, 'Details' on
     `Similar` opens Users management seeded with its e-mail and id
-    (?search=<e-mail>&user_id=<id>); only that member's row is highlighted, and its name cell
-    shows the stored name with the 'Selected member' label."""
+    (?search=<e-mail>&user_id=<id>); the list holds exactly that member's row (`Similar 2` and
+    `Similar12` are not listed), and as a single search result it is not highlighted: no row
+    has data-highlighted="true" and no 'Selected member' label is shown."""
     project_name, members = project_with_similar_named_members
     selected = members.users[0]
     details_page = ProjectDetailsPage(page).navigate_to_members(project_name)
@@ -314,7 +318,8 @@ def test_member_details_selects_exactly_that_member_among_similar_names(
 
     users_page = UserManagementPage(page)
     users_page.should_be_seeded_with_member(selected.email, selected.id)
-    users_page.should_highlight_only_member(selected.id, selected.name)
+    users_page.should_list_only_users([selected.email])
+    users_page.should_not_highlight_any_member()
 
 
 # @case improve-user-management-search-identify_TC_003
@@ -325,32 +330,23 @@ def test_member_details_selects_exactly_that_member_among_similar_names(
     [pytest.param("name", id="name"), pytest.param("email", id="e-mail")],
 )
 @pytest.mark.ui
-def test_typed_search_after_details_arrival_clears_selection(
-    page,
-    project_utils,
-    user_utils,
-    platform_user,
-    second_platform_user,
-    project,
-    query_field,
+def test_typed_search_after_seeded_selection_clears_selection(
+    page, ordered_users, query_field
 ):
-    """After arriving through 'Details' (the member's row highlighted, 'Selected member'
-    shown), typing another user's name or e-mail into the search box clears the highlight and
-    the label, and the list is requested with the typed text as `search`."""
-    created = project()
-    project_utils.assign_user_to_project(
-        created.name, platform_user.user_id, is_project_admin=False
+    """Opened with ?search=<token>&user_id=<id of `Similar`> while the users named `Similar`,
+    `Similar 2` and `Similar12` share the token, only the `Similar` row is highlighted with
+    the 'Selected member' label; typing the name or e-mail of `Similar 2` into the search box
+    clears the highlight and the label, and the list is requested with the typed text as
+    `search`."""
+    users = ordered_users(SIMILAR_NAMES)
+    first, second, third = users.users
+    typed = getattr(second, query_field)
+    users_page = UserManagementPage(page).navigate_with_selection(
+        first.id, search=users.token
     )
-    project_utils.wait_for_project_member(created.name, platform_user.user_id)
-    member = user_utils.get_admin_user(platform_user.user_id)
-    typed = getattr(
-        user_utils.get_admin_user(second_platform_user.user_id), query_field
-    )
-    details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
-    details_page.should_list_member(platform_user.email)
-    details_page.open_member_details(platform_user.email)
-    users_page = UserManagementPage(page).capture_user_list_requests()
-    users_page.should_highlight_only_member(platform_user.user_id, member.name)
+    users_page.should_highlight_only_member(first.id, first.name)
+    users_page.should_list_without_highlight([second.email, third.email])
+    users_page.capture_user_list_requests()
 
     users_page.type_search(typed)
 
@@ -378,13 +374,6 @@ def test_project_admin_without_platform_role_gets_no_member_details_action(
 
 
 # @case improve-user-management-search-identify_TC_007
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Single search result is still highlighted as 'Selected member'; expected no "
-        "highlight when only one user is found"
-    ),
-)
 @pytest.mark.project
 @pytest.mark.oss_standalone
 @pytest.mark.ui
