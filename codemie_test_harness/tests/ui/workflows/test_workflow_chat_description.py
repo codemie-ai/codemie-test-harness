@@ -155,7 +155,8 @@ def test_workflow_non_writer_cannot_edit_starters_and_sees_them_in_new_chat(
     edit_page.navigate_to(workflow.id)
     config_panel = edit_page.open_workflow_config_panel()
     config_panel.conversation_starters.fill_row(1, NON_WRITER_STARTER_EDIT)
-    config_panel.save_configuration()
+    # The backend refuses this user's save, so no "saved" confirmation is awaited here.
+    config_panel.click_save()
     edit_page.click_save()
 
     edit_page.toast.should_show_error_text(WORKFLOW_UPDATE_ACCESS_DENIED_ERROR)

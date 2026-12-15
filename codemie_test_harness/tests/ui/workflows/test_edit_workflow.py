@@ -538,7 +538,7 @@ def test_edit_workflow_conversation_starters_in_basic_tab_and_configure_form(
     config_panel.conversation_starters.should_have_hint(CONVERSATION_STARTERS_HINT)
 
     config_panel.conversation_starters.fill_starters(starters)
-    config_panel.save_configuration()
+    config_panel.save_basic_configuration()
     edit_page.save_workflow()
     assert_that(
         workflow_utils.get_workflow(test_workflow.id).conversation_starters,

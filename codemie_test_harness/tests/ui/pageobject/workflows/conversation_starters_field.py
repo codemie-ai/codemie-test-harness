@@ -50,14 +50,11 @@ class ConversationStartersField:
     def hint_button(self) -> Locator:
         """'More information' button next to the label; its tooltip holds the field hint.
 
-        Scoped to the field header row, the one holding the Add button, because the other
-        fields of the form have their own 'More information' buttons.
+        Taken from the label's own wrapper (InputArray renders the label and its
+        TooltipButton side by side in one div), because the other fields of the form have
+        their own 'More information' buttons.
         """
-        return (
-            self.scope.locator("div.flex.items-end")
-            .filter(has=self.add_button)
-            .get_by_role("button", name="More information")
-        )
+        return self.label.locator("..").get_by_role("button", name="More information")
 
     @property
     def rows(self) -> Locator:

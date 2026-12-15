@@ -32,10 +32,8 @@ from hamcrest import (
     contains_inanyorder,
     contains_string,
     equal_to,
-    has_entry,
     has_key,
     is_not,
-    none,
     not_none,
 )
 from requests import HTTPError
@@ -694,7 +692,9 @@ def export_starters_workflow(workflow_utils, default_llm):
             conversation_starters=conversation_starters,
         )
         created.append(workflow)
-        return workflow
+        # The created object comes from the list endpoint without yaml_config, which an
+        # update requires; GET by id returns the full workflow.
+        return workflow_utils.get_workflow(workflow.id)
 
     yield _create
 
@@ -721,10 +721,11 @@ def test_export_carries_workflow_conversation_starters_through_round_trip(
         "The workflow export must carry the conversation starters in order.",
     )
     exported_without = client.export.export("workflow", without_starters.id)
+    # The export serializer drops top-level None fields, so no starters means no key.
     assert_that(
         exported_without["spec"],
-        has_entry("conversation_starters", none()),
-        "The export of a workflow without starters must carry conversation_starters as null.",
+        is_not(has_key("conversation_starters")),
+        "The export of a workflow without starters must omit conversation_starters.",
     )
 
     # Clear the stored starters, then submit the exported spec: only the spec can restore them.
@@ -733,7 +734,8 @@ def test_export_carries_workflow_conversation_starters_through_round_trip(
         with_starters,
         yaml_config=_workflow_definition_to_yaml_config(exported["spec"]["workflow"]),
         mode=WorkflowMode.SEQUENTIAL,
-        start_hint=exported["spec"]["start_hint"],
+        # start_hint is dropped from the spec like any top-level None field.
+        start_hint=exported["spec"].get("start_hint"),
         conversation_starters=exported["spec"]["conversation_starters"],
     )
 

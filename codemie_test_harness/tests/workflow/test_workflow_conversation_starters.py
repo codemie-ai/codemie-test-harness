@@ -67,8 +67,8 @@ def workflow_yaml(default_llm):
 def starters_workflow(workflow_utils, workflow_yaml):
     """Factory creating a workflow and returning the create response's saved workflow.
 
-    Every workflow is deleted in teardown, with the harness account's chats of it; one a
-    test already deleted is skipped with a warning.
+    Every workflow is deleted in teardown, with the harness account's chats of it. A test
+    that deletes a workflow itself calls ``forget(workflow_id)`` so teardown skips it.
     """
     created_ids = []
 
@@ -85,6 +85,7 @@ def starters_workflow(workflow_utils, workflow_yaml):
         created_ids.append(response["id"])
         return response
 
+    _create.forget = created_ids.remove
     yield _create
 
     for workflow_id in created_ids:
@@ -349,6 +350,7 @@ def test_workflow_without_conversation_starters_has_empty_list_in_chat_data(
         "Before the workflow is deleted its chat must carry its starters.",
     )
     workflow_utils.delete_workflow_keeping_conversations(deleted["id"])
+    starters_workflow.forget(deleted["id"])
 
     reloaded_chat = conversation_utils.get_conversation_by_id(deleted_chat["id"])
     assert_that(

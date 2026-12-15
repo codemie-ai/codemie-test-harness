@@ -665,6 +665,15 @@ class WorkflowConfigPanel:
         Toast(self.page).should_show("Workflow configuration has been saved", ("info",))
         self.wait_for_closed()
 
+    @step
+    def save_basic_configuration(self):
+        """Save the Basic tab; it shows no toast and only closes the panel.
+
+        The change is stored by the edit page's own Save afterwards.
+        """
+        self.save_button.click()
+        self.wait_for_closed()
+
     # ------ Footer Button Actions ------
     @step
     def click_save(self):
