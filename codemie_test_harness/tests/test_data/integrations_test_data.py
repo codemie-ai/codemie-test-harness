@@ -491,6 +491,18 @@ EMPTY_ANSWER_MESSAGE = (
     "Please try again or rephrase your request."
 )
 
+# Exact tool error a row of empty_credentials_integrations expects, keyed by its tool.
+# Optional: a tool not listed here is checked only by the answer similarity check.
+EMPTY_CREDENTIALS_TOOL_ERRORS = {
+    # @case confluence-tool-with-empty-credentials_TC_001
+    # Raised when the URL and all credentials are empty
+    # (codemie-tools confluence/utils.py validate_creds).
+    ProjectManagementTool.CONFLUENCE: (
+        "Confluence URL and credentials are missing. "
+        "You should provide them in 'Integrations'."
+    ),
+}
+
 empty_credentials_integrations = [
     # pytest.param(
     #     [
