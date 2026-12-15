@@ -58,3 +58,74 @@ EXPECTED_LIST_BUDGET_FIGURES = {
     ("cli", SHORT_RESET_WINDOW): (4.0, 5.0),
     ("premium_models", LONG_RESET_WINDOW): (2.0, 3.0),
 }
+
+# Full page of ten cost centers: seven budgeted (one project each, every one with different
+# limits, some with a cli or premium_models budget, some on the short reset window), one with
+# an unbudgeted project and two without projects. ``expected`` maps (budget_category,
+# budget_duration) to (soft_budget, max_budget) of that cost center's own entry.
+FULL_PAGE_BUDGETED = [
+    {
+        "categories": {"platform": {"max_budget": 10.0, "soft_budget": 5.0}},
+        "duration": LONG_RESET_WINDOW,
+        "expected": {("platform", LONG_RESET_WINDOW): (5.0, 10.0)},
+    },
+    {
+        "categories": {"platform": {"max_budget": 20.0, "soft_budget": 12.0}},
+        "duration": LONG_RESET_WINDOW,
+        "expected": {("platform", LONG_RESET_WINDOW): (12.0, 20.0)},
+    },
+    {
+        "categories": {
+            "platform": {"max_budget": 30.0, "soft_budget": 18.0},
+            "cli": {"max_budget": 8.0, "soft_budget": 4.0},
+        },
+        "duration": LONG_RESET_WINDOW,
+        "expected": {
+            ("platform", LONG_RESET_WINDOW): (18.0, 30.0),
+            ("cli", LONG_RESET_WINDOW): (4.0, 8.0),
+        },
+    },
+    {
+        "categories": {"platform": {"max_budget": 40.0, "soft_budget": 24.0}},
+        "duration": SHORT_RESET_WINDOW,
+        "expected": {("platform", SHORT_RESET_WINDOW): (24.0, 40.0)},
+    },
+    {
+        "categories": {
+            "platform": {"max_budget": 50.0, "soft_budget": 30.0},
+            "cli": {"max_budget": 12.0, "soft_budget": 6.0},
+            "premium_models": {"max_budget": 6.0, "soft_budget": 3.0},
+        },
+        "duration": LONG_RESET_WINDOW,
+        "expected": {
+            ("platform", LONG_RESET_WINDOW): (30.0, 50.0),
+            ("cli", LONG_RESET_WINDOW): (6.0, 12.0),
+            ("premium_models", LONG_RESET_WINDOW): (3.0, 6.0),
+        },
+    },
+    {
+        "categories": {
+            "platform": {"max_budget": 60.0, "soft_budget": 36.0},
+            "cli": {"max_budget": 14.0, "soft_budget": 7.0},
+        },
+        "duration": SHORT_RESET_WINDOW,
+        "expected": {
+            ("platform", SHORT_RESET_WINDOW): (36.0, 60.0),
+            ("cli", SHORT_RESET_WINDOW): (7.0, 14.0),
+        },
+    },
+    {
+        "categories": {
+            "platform": {"max_budget": 70.0, "soft_budget": 42.0},
+            "premium_models": {"max_budget": 9.0, "soft_budget": 5.0},
+        },
+        "duration": LONG_RESET_WINDOW,
+        "expected": {
+            ("platform", LONG_RESET_WINDOW): (42.0, 70.0),
+            ("premium_models", LONG_RESET_WINDOW): (5.0, 9.0),
+        },
+    },
+]
+FULL_PAGE_UNBUDGETED_COST_CENTERS = 1
+FULL_PAGE_EMPTY_COST_CENTERS = 2
+FULL_PAGE_SIZE = 10
