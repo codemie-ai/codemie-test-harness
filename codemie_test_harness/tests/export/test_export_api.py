@@ -32,8 +32,10 @@ from hamcrest import (
     contains_inanyorder,
     contains_string,
     equal_to,
+    has_entry,
     has_key,
     is_not,
+    none,
     not_none,
 )
 from requests import HTTPError
@@ -65,6 +67,7 @@ from codemie_test_harness.tests.test_data.default_datasource_tools_test_data imp
 from codemie_test_harness.tests.test_data.export_test_data import (
     CREDENTIAL_MASK,
     ENV_REF_PREFIX,
+    EXPORT_CONVERSATION_STARTERS,
     LITERAL_DATASOURCE_URL_PASSWORD,
     LITERAL_INTEGRATION_TOKEN,
     LITERAL_MCP_COMMAND,
@@ -660,6 +663,90 @@ def test_export_round_trip_leaves_workflow_unchanged(
         assert_that(after["spec"], equal_to(before["spec"]))
     finally:
         workflow_utils.delete_workflow(workflow)
+
+
+@pytest.fixture
+def export_starters_workflow(workflow_utils, default_llm):
+    """Factory for workflows with or without conversation starters; all deleted after the test."""
+    created = []
+
+    def _create(conversation_starters=None):
+        workflow_yaml = WorkflowYamlModel(
+            assistants=[
+                AssistantModel(
+                    id="starters_export_assistant",
+                    model=default_llm.base_name,
+                    system_prompt="Export this workflow",
+                )
+            ],
+            states=[
+                StateModel(
+                    id="starters_export_assistant",
+                    assistant_id="starters_export_assistant",
+                )
+            ],
+        )
+        workflow = workflow_utils.create_workflow(
+            workflow_type=WorkflowMode.SEQUENTIAL,
+            workflow_yaml=prepare_yaml_content(
+                workflow_yaml.model_dump(exclude_none=True)
+            ),
+            conversation_starters=conversation_starters,
+        )
+        created.append(workflow)
+        return workflow
+
+    yield _create
+
+    for workflow in created:
+        try:
+            workflow_utils.delete_workflow(workflow)
+        except Exception:
+            pass
+
+
+# @case add-configurable-conversation-starters-to_TC_012
+@pytest.mark.export
+@pytest.mark.api
+def test_export_carries_workflow_conversation_starters_through_round_trip(
+    client, workflow_utils, export_starters_workflow
+):
+    with_starters = export_starters_workflow(EXPORT_CONVERSATION_STARTERS)
+    without_starters = export_starters_workflow()
+
+    exported = client.export.export("workflow", with_starters.id)
+    assert_that(
+        exported["spec"]["conversation_starters"],
+        equal_to(EXPORT_CONVERSATION_STARTERS),
+        "The workflow export must carry the conversation starters in order.",
+    )
+    exported_without = client.export.export("workflow", without_starters.id)
+    assert_that(
+        exported_without["spec"],
+        has_entry("conversation_starters", none()),
+        "The export of a workflow without starters must carry conversation_starters as null.",
+    )
+
+    # Clear the stored starters, then submit the exported spec: only the spec can restore them.
+    workflow_utils.update_workflow(with_starters, conversation_starters=[])
+    workflow_utils.update_workflow(
+        with_starters,
+        yaml_config=_workflow_definition_to_yaml_config(exported["spec"]["workflow"]),
+        mode=WorkflowMode.SEQUENTIAL,
+        start_hint=exported["spec"]["start_hint"],
+        conversation_starters=exported["spec"]["conversation_starters"],
+    )
+
+    assert_that(
+        workflow_utils.get_workflow(with_starters.id).conversation_starters,
+        equal_to(EXPORT_CONVERSATION_STARTERS),
+        "The re-imported workflow must keep the exported starters in order.",
+    )
+    assert_that(
+        client.export.export("workflow", with_starters.id)["spec"],
+        equal_to(exported["spec"]),
+        "Exporting the re-imported workflow must give the same spec.",
+    )
 
 
 @pytest.mark.export

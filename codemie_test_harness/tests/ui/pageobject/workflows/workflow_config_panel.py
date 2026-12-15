@@ -27,6 +27,9 @@ from codemie_test_harness.tests.ui.pageobject.components.headroom_settings impor
     HeadroomSettings,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import Toast
+from codemie_test_harness.tests.ui.pageobject.workflows.conversation_starters_field import (
+    ConversationStartersField,
+)
 from codemie_test_harness.tests.ui.pageobject.workflows.workflow_findings_common import (
     expect_runtime_validation_hint,
 )
@@ -174,6 +177,17 @@ class WorkflowConfigPanel:
         return self.page.get_by_role("alert").filter(
             has_text="You can select maximum 3 categories"
         )
+
+    # ------ Start Hint and Conversation Starters (in Basic Tab) ------
+    @property
+    def start_hint_textarea(self) -> Locator:
+        """Start Hint textarea (GeneralConfigTab.tsx, id=start_hint)."""
+        return self.config_panel.locator("#start_hint")
+
+    @property
+    def conversation_starters(self) -> ConversationStartersField:
+        """Conversation starters field of the Basic tab."""
+        return ConversationStartersField(self.page, self.config_panel)
 
     # ------ YAML Configuration Elements (in YAML Tab) ------
     @property
@@ -710,6 +724,11 @@ class WorkflowConfigPanel:
     def should_have_description_field_value(self, expected_value: str):
         """Verify that the description field has the expected value."""
         expect(self.description_textarea).to_have_value(expected_value)
+
+    @step
+    def should_have_start_hint_value(self, expected_value: str):
+        """Verify that the Start Hint box holds the expected text."""
+        expect(self.start_hint_textarea).to_have_value(expected_value)
 
     @step
     def should_have_empty_description_field(self):
