@@ -18,7 +18,6 @@ from hamcrest import (
     assert_that,
     contains_string,
     equal_to,
-    has_items,
     not_none,
 )
 
@@ -495,11 +494,10 @@ def test_assistant_with_git_integration_lists_branches_of_repository_named_in_ch
         minimal_response=False,
     )
 
-    assert_that(
-        triggered_tools,
-        has_items(GitTool.LIST_BRANCHES_IN_REPO.value),
-        "The agent did not call the bare per-call tool name list_branches_in_repo",
-    )
+    # The trace carries the display name ("list branches in repo"); the bare name
+    # list_branches_in_repo is only in thought metadata, which the harness does not read.
+    # assert_tool_triggered matches the display name, so that is what is asserted here.
+    assert_tool_triggered(GitTool.LIST_BRANCHES_IN_REPO, triggered_tools)
     assert_that(
         response,
         all_of(
@@ -544,11 +542,8 @@ def test_assistant_branch_created_in_chat_is_reused_for_file_write(
         minimal_response=False,
     )
 
-    assert_that(
-        triggered_tools,
-        has_items(GitTool.CREATE_BRANCH.value, GitTool.CREATE_FILE.value),
-        "The agent did not call both create_branch and create_file",
-    )
+    # Both tools must appear in the trace (matched by display name, e.g. "create branch")
+    assert_tool_triggered((GitTool.CREATE_BRANCH, GitTool.CREATE_FILE), triggered_tools)
     assert_that(
         git_utils.branch_exists(branch_name),
         equal_to(True),

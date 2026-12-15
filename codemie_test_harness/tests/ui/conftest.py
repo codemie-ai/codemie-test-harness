@@ -389,8 +389,8 @@ def pytest_sessionfinish(session):
 
 
 @pytest.fixture
-def git_integration_in_default_project(client, integration_utils):
-    """A Git integration with placeholder values in the project the assistant form preselects.
+def git_integration_in_user_project(client, integration_utils):
+    """A Git integration with placeholder values in the signed-in user's personal project.
 
     Creating an integration makes no live call to the Git server, so the placeholder
     values are enough for the form to list it; deleted after the test, also when it fails.

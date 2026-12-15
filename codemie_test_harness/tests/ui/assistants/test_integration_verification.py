@@ -138,14 +138,15 @@ def test_git_toolkit_without_integration_shows_hint_and_missing_integrations_dia
 @pytest.mark.assistant
 @pytest.mark.ui
 def test_git_toolkit_with_integration_selected_shows_no_hint_and_no_repository_field(
-    page, git_integration_in_default_project
+    page, git_integration_in_user_project
 ):
     """
     Test that selecting a Git integration on the Git toolkit removes the hint and that
     the toolkit has no repository or branch field.
 
     Steps:
-    1. Open assistant create page, fill mandatory fields, select the Git toolkit and one tool
+    1. Open assistant create page, fill mandatory fields, select the project of the Git
+       integration, select the Git toolkit and one tool
     2. Verify the hint 'Select a Git integration' is shown while no integration is selected
     3. Select the Git integration on the toolkit
     4. Verify the integration is shown as selected, the hint is gone and there is no
@@ -162,6 +163,8 @@ def test_git_toolkit_with_integration_selected_shows_no_hint_and_no_repository_f
     create_page.fill_name(test_data.name)
     create_page.fill_description(test_data.description)
     create_page.fill_system_prompt(test_data.system_instructions)
+    # The picker lists only integrations of the form's project, so select the fixture's
+    create_page.select_project(git_integration_in_user_project.project_name)
 
     create_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
     create_page.tools.select_tool_by_dom_click(
@@ -169,12 +172,10 @@ def test_git_toolkit_with_integration_selected_shows_no_hint_and_no_repository_f
     )
     create_page.tools.should_see_git_integration_hint()
 
-    create_page.tools.select_toolkit_integration(
-        git_integration_in_default_project.alias
-    )
+    create_page.tools.select_toolkit_integration(git_integration_in_user_project.alias)
 
     create_page.tools.should_have_toolkit_integration_selected(
-        git_integration_in_default_project.alias
+        git_integration_in_user_project.alias
     )
     create_page.tools.should_not_see_git_integration_hint()
     create_page.tools.should_not_have_git_repository_or_branch_field()
