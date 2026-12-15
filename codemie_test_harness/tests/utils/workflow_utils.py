@@ -1192,17 +1192,12 @@ class WorkflowUtils(BaseUtils):
         return response.json().get("tokens_usage") or {}
 
     def get_workflow_unique_users_count(self, workflow_id: str) -> int:
-        """The workflow's ``unique_users_count`` as ``GET /v1/workflows/id/{id}`` returns it.
-
-        Read from the raw GET because the SDK's ``Workflow`` model drops the field.
-        """
-        response = RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL).get(
-            f"{workflow_endpoint}/id/{workflow_id}"
+        """The workflow's ``unique_users_count`` as ``GET /v1/workflows/id/{id}`` returns it."""
+        count = self.client.workflows.get(workflow_id).unique_users_count
+        assert count is not None, (
+            f"Workflow {workflow_id} response carries no unique_users_count"
         )
-        assert response.status_code == 200, (
-            f"Reading workflow {workflow_id} returned HTTP {response.status_code}: {response.text}"
-        )
-        return response.json()["unique_users_count"]
+        return count
 
     def wait_for_unique_users_count(
         self, workflow_id: str, expected: int, timeout: int = 60

@@ -743,8 +743,17 @@ class AssistantsMarketplacePage(BasePage):
             .get_by_role("status")
             .evaluate_all("els => els.map(el => el.getAttribute('aria-label') || '')")
         )
-        # '1,200 total uses' -> 1200; a label without a leading count raises ValueError
-        return [int(label.split()[0].replace(",", "")) for label in labels]
+        counts = []
+        for index, label in enumerate(labels):
+            # '1,200 total uses' -> 1200, '1 total use' -> 1
+            match = re.fullmatch(r"\s*(\d{1,3}(?:,\d{3})*|\d+) total uses?\s*", label)
+            if match is None:
+                raise AssertionError(
+                    f"Assistant card {index} usage label {label!r} does not match "
+                    f"'<N> total use(s)'"
+                )
+            counts.append(int(match.group(1).replace(",", "")))
+        return counts
 
     # =============================================================================
     # SORT CONTROLS — Assertion methods
