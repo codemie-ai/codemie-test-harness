@@ -41,6 +41,7 @@ from codemie_test_harness.tests.test_data.project_default_for_members_test_data 
     NOT_A_MEMBER_MESSAGE,
     PERSONAL_PROJECT_MESSAGE,
 )
+from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
     new_logged_in_user,
@@ -88,6 +89,11 @@ def project_admin(keycloak_utils, admin_project_utils, budget_project):
     with new_logged_in_user(keycloak_utils, user_email("pa_dev"), admin=False) as user:
         admin_project_utils.assign_user_to_project(
             project_name, user.user_id, is_project_admin=True
+        )
+        # The backend caches the user snapshot per token for a short time; sign in again
+        # so the new token sees the project-admin rights granted above.
+        user = user._replace(
+            client=get_client(username=user.email, password=user.password)
         )
         yield user
         try:
