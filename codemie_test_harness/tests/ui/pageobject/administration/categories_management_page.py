@@ -26,6 +26,7 @@ confirmation and the list-failed alert.
 
 import json
 import re
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect
 from reportportal_client import step
@@ -47,6 +48,7 @@ _URL = "/settings/administration/categories"
 _LIST_REQUEST = re.compile(r"/v1/assistants/categories/list")
 # The stand holds far fewer categories than this many pages of 100.
 _MAX_PAGES = 20
+_PER_PAGE = 100
 _LOAD_TIMEOUT_MS = 15000
 
 
@@ -151,43 +153,60 @@ class CategoriesManagementPage(BasePage):
         """Show 100 rows per page and page forward until the category's row is listed.
 
         The list is in name order and other tests add and remove categories, so the row's
-        page is not fixed. ``count()`` and ``is_enabled()`` do not auto-wait, so after the
-        per-page switch and after each Next click the table is first awaited until it shows
-        the page the list request returned; the decision to page on is taken from that
-        response, so a disabled Next is never clicked.
+        page is not fixed. Each wait is tied to the list request its own click triggers,
+        matched by ``page`` and ``per_page=100``: the first 10-row request of the page load
+        can still arrive after the per-page switch, so a bare list-response wait may pair
+        the table with the wrong page. ``count()`` and ``is_enabled()`` do not auto-wait, so
+        the table is first awaited until it shows that response's rows, and the decision to
+        page on is taken from the response, so a disabled Next is never clicked.
         """
-        with self.page.expect_response(self._is_list_response) as listed:
+        with self.page.expect_response(self._list_response_for(0)) as listed:
             self.show_per_page_dropdown.click()
             self.per_page_100_option.click()
-        cell = self.category_name_cell(category_id)
-        seen = 0
-        for _ in range(_MAX_PAGES):
-            ids, total = self._wait_for_listed_page(listed.value)
-            seen += len(ids)
+        for page_number in range(_MAX_PAGES):
+            ids, more = self._wait_for_listed_page(listed.value, page_number)
             if category_id in ids or not ids:
                 break
-            more = seen < total if total is not None else self._next_enabled()
+            if more is None:
+                more = self._next_enabled()
             if not more:
                 break
-            with self.page.expect_response(self._is_list_response) as listed:
+            with self.page.expect_response(
+                self._list_response_for(page_number + 1)
+            ) as listed:
                 self.pagination_next_button.click()
-        expect(cell).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
+        expect(self.category_name_cell(category_id)).to_be_visible(
+            timeout=_LOAD_TIMEOUT_MS
+        )
         return self
 
     @staticmethod
-    def _is_list_response(response) -> bool:
-        """The GET of the category list, not a create, edit or delete call."""
-        return response.request.method == "GET" and bool(
-            _LIST_REQUEST.search(response.url)
-        )
+    def _list_response_for(page_number: int):
+        """Predicate for the GET of the list page ``page_number`` at 100 rows per page.
 
-    def _wait_for_listed_page(self, response):
+        Not a create, edit or delete call, and not the 10-row request of the page load.
+        """
+
+        def _matches(response) -> bool:
+            if response.request.method != "GET" or not _LIST_REQUEST.search(
+                response.url
+            ):
+                return False
+            query = parse_qs(urlparse(response.url).query)
+            return query.get("per_page") == [str(_PER_PAGE)] and query.get("page") == [
+                str(page_number)
+            ]
+
+        return _matches
+
+    def _wait_for_listed_page(self, response, page_number: int):
         """Wait until the table renders the page `response` returned.
 
-        The signal is the rendered name cells: the first one carries the first returned
-        category's id and there are as many as the response lists. The previous page (or
-        the 10-row page before the per-page switch) fails one of the two. Returns the
-        page's category ids and the list total (None when the response has no total).
+        The signal is the rendered name cells: the first carries the first returned
+        category's id and the last the last returned one's, so a previous page or the
+        10-row page fails it; no row count is compared, which the shared stand can change
+        between requests. Returns the page's category ids and whether a later page exists
+        (from ``pages`` or ``total`` in the response; None when it has neither).
         """
         body = response.json()
         ids = [category["id"] for category in body.get("categories", [])]
@@ -195,10 +214,14 @@ class CategoriesManagementPage(BasePage):
             expect(self.category_name_cells.first).to_have_id(
                 f"category-name-{ids[0]}", timeout=_LOAD_TIMEOUT_MS
             )
-            expect(self.category_name_cells).to_have_count(
-                len(ids), timeout=_LOAD_TIMEOUT_MS
+            expect(self.category_name_cells.last).to_have_id(
+                f"category-name-{ids[-1]}", timeout=_LOAD_TIMEOUT_MS
             )
-        return ids, body.get("total")
+        if body.get("pages") is not None:
+            return ids, page_number + 1 < body["pages"]
+        if body.get("total") is not None:
+            return ids, (page_number + 1) * _PER_PAGE < body["total"]
+        return ids, None
 
     def _next_enabled(self) -> bool:
         """Next page button is shown and enabled; read after the page has rendered."""
