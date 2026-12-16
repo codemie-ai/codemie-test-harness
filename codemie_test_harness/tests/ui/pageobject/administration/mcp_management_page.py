@@ -56,8 +56,8 @@ class McpManagementPage(BasePage):
 
     # PUT request captured by submit_update(); read by should_have_sent_empty_env_vars().
     last_update_request = None
-    # List request captured by sort_by_assignments() / sort_by_name(); read by
-    # should_have_requested_sort().
+    # List request captured by open_keeping_list_request() / sort_by_assignments() /
+    # sort_by_name(); read by should_have_requested_sort() / should_have_requested_name_sort().
     last_list_request = None
 
     # ── Locators ──────────────────────────────────────────────────────────────
@@ -286,7 +286,8 @@ class McpManagementPage(BasePage):
 
     @property
     def name_sort_button(self):
-        """Sortable 'Name' column header; it returns the list to the default name order."""
+        """Sortable 'Name' column header; clicks cycle the name sort asc -> desc -> none -> asc,
+        and a click while another column sorts the list starts at asc."""
         return self.page.locator("th").get_by_role("button", name="Name", exact=True)
 
     @property
@@ -336,6 +337,15 @@ class McpManagementPage(BasePage):
     def navigate_to(self):
         """Open the MCPs catalog management page."""
         self.page.goto(_URL)
+        expect(self.add_server_button).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def open_keeping_list_request(self):
+        """Open the MCPs page and keep the list request it sends on mount."""
+        with self.page.expect_request(self._is_list_request) as request_info:
+            self.page.goto(_URL)
+        self.last_list_request = request_info.value
         expect(self.add_server_button).to_be_visible(timeout=15000)
         return self
 
@@ -587,7 +597,7 @@ class McpManagementPage(BasePage):
     def sort_by_name(self):
         """Click the 'Name' header and keep the list request it sends.
 
-        The page reloads only while a usage sort is active; call it after one.
+        Every click reloads the list from its first page with the next name sort state.
         """
         return self._click_sort_header(self.name_sort_button)
 
@@ -809,6 +819,21 @@ class McpManagementPage(BasePage):
             assert_that("sort_by_usage=" in url, equal_to(False), url)
         else:
             assert_that(url, contains_string(f"sort_by_usage={direction}"))
+        return self
+
+    @step
+    def should_have_requested_name_sort(self, direction):
+        """Assert the last list request sent ``sort_by=name&sort_order=<direction>``, or,
+        for ``None``, neither ``sort_by`` nor ``sort_order``."""
+        url = self.last_list_request.url
+        query = parse_qs(urlparse(url).query)
+        sort_params = {key: query.get(key) for key in ("sort_by", "sort_order")}
+        expected = (
+            {"sort_by": None, "sort_order": None}
+            if direction is None
+            else {"sort_by": ["name"], "sort_order": [direction]}
+        )
+        assert_that(sort_params, equal_to(expected), url)
         return self
 
     @step
