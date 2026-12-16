@@ -39,14 +39,20 @@ from codemie_test_harness.tests.ui.test_data.category_usage_test_data import (
     ASSISTANTS_FILTER_KEY,
     ASSISTANTS_MARKETPLACE_PATH,
     ASSISTANTS_PROJECT_PATH,
+    COUNTER_TOOLTIPS,
     DELETE_IN_USE_TOOLTIP,
     DELETE_USAGE_UNAVAILABLE_TOOLTIP,
     EDIT_IN_USE_WARNING,
     HOSTED_APP_ONLY_USAGE,
+    HOSTED_MARKETPLACE_PATH,
     HOSTED_PROJECT_ONLY_CHIP,
     HOSTED_PROJECT_PATH,
     LIST_FAILED_ALERT,
+    MARKETPLACE_WORKFLOWS_FILTER_KEY,
+    MARKETPLACE_WORKFLOWS_PATH,
     MISSING_COUNT_KEY,
+    NO_ASSISTANTS_FOUND_TEXT,
+    NO_MATCH_SEARCH_TERM,
     SEEDED_COUNTERS,
     SEEDED_USAGE,
     WORKFLOW_ONLY_USAGE,
@@ -128,12 +134,14 @@ def test_category_used_by_one_kind_shows_as_used_and_cannot_be_deleted(
 @pytest.mark.requires_capability(HOSTED_CAPABILITY)
 @pytest.mark.ui
 def test_usage_counters_open_the_matching_list_filtered_by_the_category(
-    used_category, page
+    used_category, ui_user_id, page
 ):
     # @case one-category-usage-count-across_TC_008
     name = used_category.name
     project_workflows = SEEDED_COUNTERS["project_workflow_count"]
+    marketplace_workflows = SEEDED_COUNTERS["marketplace_workflow_count"]
     project_hosted_apps = SEEDED_COUNTERS["project_hosted_app_count"]
+    marketplace_hosted_apps = SEEDED_COUNTERS["marketplace_hosted_app_count"]
     project_assistants = SEEDED_COUNTERS["project_assistant_count"]
     marketplace_assistants = SEEDED_COUNTERS["marketplace_assistant_count"]
     categories_page = CategoriesManagementPage(page)
@@ -144,6 +152,17 @@ def test_usage_counters_open_the_matching_list_filtered_by_the_category(
         name, project_workflows.tooltip, project_workflows.count
     )
     filtered_list.should_be_on_path(ALL_WORKFLOWS_PATH)
+    filtered_list.should_be_filtered_by_category(name)
+
+    # The marketplace workflows list keeps the category filter in localStorage, not the URL.
+    categories_page.navigate_to().go_to_page_with_category(used_category.id)
+    categories_page.click_usage_counter(
+        name, marketplace_workflows.tooltip, marketplace_workflows.count
+    )
+    filtered_list.should_be_on_path(MARKETPLACE_WORKFLOWS_PATH)
+    filtered_list.should_have_saved_category(
+        ui_user_id, MARKETPLACE_WORKFLOWS_FILTER_KEY, used_category.id
+    )
     filtered_list.should_be_filtered_by_category(name)
 
     categories_page.navigate_to().go_to_page_with_category(used_category.id)
@@ -159,6 +178,14 @@ def test_usage_counters_open_the_matching_list_filtered_by_the_category(
 
     categories_page.navigate_to().go_to_page_with_category(used_category.id)
     categories_page.click_usage_counter(
+        name, marketplace_hosted_apps.tooltip, marketplace_hosted_apps.count
+    )
+    filtered_list.should_be_on_path(HOSTED_MARKETPLACE_PATH)
+    filtered_list.should_have_query_param("category", used_category.id)
+    filtered_list.should_be_filtered_by_category(name)
+
+    categories_page.navigate_to().go_to_page_with_category(used_category.id)
+    categories_page.click_usage_counter(
         name, project_assistants.tooltip, project_assistants.count
     )
     filtered_list.should_be_on_path(ASSISTANTS_PROJECT_PATH)
@@ -170,6 +197,35 @@ def test_usage_counters_open_the_matching_list_filtered_by_the_category(
     )
     filtered_list.should_be_on_path(ASSISTANTS_MARKETPLACE_PATH)
     filtered_list.should_be_filtered_by_category(name)
+
+
+@pytest.mark.ui
+def test_counter_link_replaces_a_filter_applied_on_the_list_with_the_category_alone(
+    category_usage, page
+):
+    # @case one-category-usage-count-across_TC_016
+    category = category_usage.category()
+    assistant = category_usage.project_assistant([category.id])
+    filtered_list = CategoryFilteredListPage(page)
+    categories_page = CategoriesManagementPage(page)
+
+    # Another filter on the Assistants list that no assistant of the category matches.
+    filtered_list.open_assistants_project_tab().search(NO_MATCH_SEARCH_TERM)
+    filtered_list.should_have_query_param("search", NO_MATCH_SEARCH_TERM)
+    filtered_list.should_show_text(NO_ASSISTANTS_FOUND_TEXT)
+
+    # In-app navigation keeps the list's state up to the counter click.
+    categories_page.navigate_in_app().go_to_page_with_category(category.id)
+    categories_page.click_usage_counter(
+        category.name, COUNTER_TOOLTIPS["project_assistant_count"], 1
+    )
+
+    filtered_list.should_be_on_path(ASSISTANTS_PROJECT_PATH)
+    filtered_list.should_have_query_param("categories", category.id)
+    filtered_list.should_not_have_query_param("search")
+    filtered_list.should_show_search_value("")
+    filtered_list.should_be_filtered_by_category(category.name)
+    filtered_list.should_list_item(assistant.name)
 
 
 @pytest.mark.ui

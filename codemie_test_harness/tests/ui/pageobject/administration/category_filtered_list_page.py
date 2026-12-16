@@ -22,6 +22,10 @@ category saved as the list's Categories filter. A project hosted-app counter ope
 recon walk; the Categories filter is the sidebar multiselect named 'Categories'
 (``div.p-multiselect[aria-label="Categories"]``, as in ``WorkflowSidebar``), whose selection
 is shown as its text. The saved filters live in localStorage as ``<userId>_filters_<key>``.
+A marketplace workflow counter opens ``/workflows/marketplace`` with the filter saved under
+``workflows.marketplace`` (not in the URL); a marketplace hosted-app counter opens
+``/apps/marketplace?category=<id>``. The Assistants and Workflows lists share the
+``input[placeholder="Search"]`` box, reflected in the URL (``?search=`` on Assistants).
 """
 
 import re
@@ -36,6 +40,7 @@ from codemie_test_harness.tests.ui.pageobject.workflows.workflows_page import (
 
 _LOAD_TIMEOUT_MS = 15000
 _HOSTED_PROJECT_URL = "/apps/project"
+_ASSISTANTS_PROJECT_URL = "/assistants/project"
 
 
 class CategoryFilteredListPage(BasePage):
@@ -48,6 +53,15 @@ class CategoryFilteredListPage(BasePage):
         """'Categories' multiselect of the list's filters."""
         return self.page.locator('div.p-multiselect[aria-label="Categories"]')
 
+    @property
+    def search_input(self):
+        """'Search' box of the Assistants or Workflows list."""
+        return self.page.locator('input[placeholder="Search"]').first
+
+    def listed_item(self, name: str):
+        """Text of a list item named ``name``."""
+        return self.page.get_by_text(name, exact=True)
+
     def filter_chip_remove_button(self, label: str):
         """'Remove <label>' button of a filter chip."""
         return self.page.get_by_role("button", name=f"Remove {label}", exact=True)
@@ -59,6 +73,20 @@ class CategoryFilteredListPage(BasePage):
         """Open the hosted apps Project tab with no query, as a plain visit does."""
         self.page.goto(_HOSTED_PROJECT_URL)
         self.page.wait_for_load_state("networkidle")
+        return self
+
+    @step
+    def open_assistants_project_tab(self):
+        """Open the Assistants Project tab by its URL."""
+        self.page.goto(_ASSISTANTS_PROJECT_URL)
+        self.page.wait_for_load_state("networkidle")
+        return self
+
+    @step
+    def search(self, term: str):
+        """Type ``term`` into the list's Search box and submit it."""
+        self.search_input.fill(term)
+        self.page.keyboard.press("Enter")
         return self
 
     @step
@@ -95,6 +123,34 @@ class CategoryFilteredListPage(BasePage):
         return self
 
     @step
+    def should_not_have_query_param(self, name: str):
+        """The list URL carries no ``name`` parameter."""
+        expect(self.page).not_to_have_url(
+            re.compile(rf"[?&]{re.escape(name)}="), timeout=_LOAD_TIMEOUT_MS
+        )
+        return self
+
+    @step
+    def should_show_search_value(self, value: str):
+        """The Search box holds ``value``."""
+        expect(self.search_input).to_have_value(value, timeout=_LOAD_TIMEOUT_MS)
+        return self
+
+    @step
+    def should_show_text(self, text: str):
+        """The list shows ``text``, e.g. its empty-state message."""
+        expect(self.page.get_by_text(text, exact=True).first).to_be_visible(
+            timeout=_LOAD_TIMEOUT_MS
+        )
+        return self
+
+    @step
+    def should_list_item(self, name: str):
+        """An item named ``name`` is listed."""
+        expect(self.listed_item(name).first).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
+        return self
+
+    @step
     def should_be_filtered_by_category(self, category_name: str):
         """The Categories filter shows the category as selected."""
         expect(self.category_filter.first).to_contain_text(
@@ -125,6 +181,19 @@ class CategoryFilteredListPage(BasePage):
     def should_not_show_filter_chip(self, label: str):
         """No filter chip named ``label`` is shown."""
         expect(self.filter_chip_remove_button(label)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_saved_category(
+        self, user_id: str, filter_key: str, category_id: str
+    ):
+        """The list's saved filter holds the category id."""
+        self.page.wait_for_function(
+            """([storageKey, categoryId]) =>
+                (localStorage.getItem(storageKey) || '').includes(categoryId)""",
+            arg=[f"{user_id}_filters_{filter_key}", category_id],
+            timeout=_LOAD_TIMEOUT_MS,
+        )
         return self
 
     @step

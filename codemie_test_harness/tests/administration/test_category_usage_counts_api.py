@@ -198,3 +198,21 @@ def test_item_listing_the_same_category_twice_counts_once(
         equal_to(usage_counts(**{case.field: 1})),
         "the item is counted once, total 1",
     )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known bug: assistant duplicate category ids are stored; dedup result discarded",
+)
+@pytest.mark.api
+def test_assistant_saved_with_the_same_category_twice_stores_it_once(category_usage):
+    # @case one-category-usage-count-across_TC_017
+    category = category_usage.category()
+
+    assistant = category_usage.project_assistant([category.id, category.id])
+
+    assert_that(
+        stored_category_ids(category_usage, "project_assistant", assistant),
+        equal_to([category.id]),
+        "the assistant stores the category once",
+    )

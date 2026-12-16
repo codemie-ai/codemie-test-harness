@@ -84,6 +84,11 @@ class CategoriesManagementPage(BasePage):
         """Name cell of the category, ``#category-name-<id>``."""
         return self.page.locator(f"#category-name-{category_id}")
 
+    @property
+    def category_name_cells(self):
+        """Every category name cell of the shown page, ``#category-name-<id>``."""
+        return self.page.locator('[id^="category-name-"]')
+
     def category_row(self, category_id: str):
         """Table row holding the category's name cell."""
         return self.page.get_by_role("row").filter(
@@ -119,6 +124,23 @@ class CategoriesManagementPage(BasePage):
         return self
 
     @step
+    def navigate_in_app(self):
+        """Open the page through the app's router, without reloading the app.
+
+        A history push plus ``popstate`` reaches the page as in-app navigation does, so the
+        state a list kept in the app survives into the counter click.
+        """
+        self.page.evaluate(
+            """(url) => {
+                window.history.pushState({}, '', url)
+                window.dispatchEvent(new PopStateEvent('popstate', { state: {} }))
+            }""",
+            _URL,
+        )
+        expect(self.usage_column_header).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
+        return self
+
+    @step
     def open_without_waiting_for_rows(self):
         """Open the page URL without waiting for the table, for a list that fails to load."""
         self.page.goto(_URL)
@@ -129,19 +151,59 @@ class CategoriesManagementPage(BasePage):
         """Show 100 rows per page and page forward until the category's row is listed.
 
         The list is in name order and other tests add and remove categories, so the row's
-        page is not fixed.
+        page is not fixed. ``count()`` and ``is_enabled()`` do not auto-wait, so after the
+        per-page switch and after each Next click the table is first awaited until it shows
+        the page the list request returned; the decision to page on is taken from that
+        response, so a disabled Next is never clicked.
         """
-        with self.page.expect_response(_LIST_REQUEST):
+        with self.page.expect_response(self._is_list_response) as listed:
             self.show_per_page_dropdown.click()
             self.per_page_100_option.click()
         cell = self.category_name_cell(category_id)
+        seen = 0
         for _ in range(_MAX_PAGES):
-            if cell.count() or not self.pagination_next_button.is_enabled():
+            ids, total = self._wait_for_listed_page(listed.value)
+            seen += len(ids)
+            if category_id in ids or not ids:
                 break
-            with self.page.expect_response(_LIST_REQUEST):
+            more = seen < total if total is not None else self._next_enabled()
+            if not more:
+                break
+            with self.page.expect_response(self._is_list_response) as listed:
                 self.pagination_next_button.click()
         expect(cell).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
         return self
+
+    @staticmethod
+    def _is_list_response(response) -> bool:
+        """The GET of the category list, not a create, edit or delete call."""
+        return response.request.method == "GET" and bool(
+            _LIST_REQUEST.search(response.url)
+        )
+
+    def _wait_for_listed_page(self, response):
+        """Wait until the table renders the page `response` returned.
+
+        The signal is the rendered name cells: the first one carries the first returned
+        category's id and there are as many as the response lists. The previous page (or
+        the 10-row page before the per-page switch) fails one of the two. Returns the
+        page's category ids and the list total (None when the response has no total).
+        """
+        body = response.json()
+        ids = [category["id"] for category in body.get("categories", [])]
+        if ids:
+            expect(self.category_name_cells.first).to_have_id(
+                f"category-name-{ids[0]}", timeout=_LOAD_TIMEOUT_MS
+            )
+            expect(self.category_name_cells).to_have_count(
+                len(ids), timeout=_LOAD_TIMEOUT_MS
+            )
+        return ids, body.get("total")
+
+    def _next_enabled(self) -> bool:
+        """Next page button is shown and enabled; read after the page has rendered."""
+        next_button = self.pagination_next_button
+        return next_button.is_visible() and next_button.is_enabled()
 
     @step
     def serve_failed_list(self):

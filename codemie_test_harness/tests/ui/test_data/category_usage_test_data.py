@@ -84,7 +84,9 @@ SEEDED_COUNTERS = {
 ASSISTANTS_PROJECT_PATH = "/assistants/project"
 ASSISTANTS_MARKETPLACE_PATH = "/assistants/marketplace"
 ALL_WORKFLOWS_PATH = "/workflows/all"
+MARKETPLACE_WORKFLOWS_PATH = "/workflows/marketplace"
 HOSTED_PROJECT_PATH = "/apps/project"
+HOSTED_MARKETPLACE_PATH = "/apps/marketplace"
 
 # Count field the list response is rewritten without, for the "count missing" case.
 MISSING_COUNT_KEY = "projectHostedAppCount"
@@ -92,6 +94,11 @@ MISSING_COUNT_KEY = "projectHostedAppCount"
 # Saved list filters the page writes before opening a list (``<userId>_filters_<key>``).
 ASSISTANTS_FILTER_KEY = "assistants.visible_to_user"
 ALL_WORKFLOWS_FILTER_KEY = "workflows.all"
+MARKETPLACE_WORKFLOWS_FILTER_KEY = "workflows.marketplace"
+
+# Assistants search term no assistant name holds, and the list's text when nothing matches.
+NO_MATCH_SEARCH_TERM = "zz-autotest-nomatch-7f3a"
+NO_ASSISTANTS_FOUND_TEXT = "No assistants found."
 
 
 @dataclass(frozen=True)
