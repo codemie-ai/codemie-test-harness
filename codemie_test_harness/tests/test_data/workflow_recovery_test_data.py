@@ -15,6 +15,7 @@
 """Test data for the workflow recovery checks: stub arguments and the workflow built around the stub tool."""
 
 import uuid
+from typing import Optional
 
 from codemie_test_harness.tests.utils.yaml_utils import (
     AssistantModel,
@@ -49,8 +50,13 @@ def stub_arguments(mode: str, key: str, **extra) -> dict:
     return {"mode": mode, "key": key, **extra}
 
 
-def stub_workflow_yaml(model: str, tool_args: dict) -> str:
-    """Three steps: an assistant step, the stub tool step, an assistant step."""
+def stub_workflow_yaml(
+    model: str, tool_args: dict, retry_policy: Optional[dict] = None
+) -> str:
+    """Three steps: an assistant step, the stub tool step, an assistant step.
+
+    `retry_policy` is set on the stub tool step only; without it the step keeps the default policy.
+    """
     workflow_yaml = WorkflowYamlModel(
         enable_summarization_node=False,
         assistants=[
@@ -79,7 +85,12 @@ def stub_workflow_yaml(model: str, tool_args: dict) -> str:
                 task='Say "step 1 done"',
                 next={"state_id": "step2"},
             ),
-            StateModel(id="step2", tool_id="t1", next={"state_id": "step3"}),
+            StateModel(
+                id="step2",
+                tool_id="t1",
+                retry_policy=retry_policy,
+                next={"state_id": "step3"},
+            ),
             StateModel(
                 id="step3",
                 assistant_id="a1",

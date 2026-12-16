@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Raw HTTP helpers for the workflow recovery checks.
+"""Helpers for the workflow recovery checks.
 
-The pinned SDK does not know the recovery statuses (RECOVERING, NEEDS_TRIAGE) or the
-`recovery` object, so every read of an execution here is a raw GET, and the stub that
-plays the MCP service is read over plain HTTP.
+Most reads of an execution are a raw GET: a released SDK may not carry the `recovery`
+object. `get_via_sdk` reads through the SDK model for the checks that need the SDK to
+carry it. The stub that plays the MCP service is read over plain HTTP.
 """
 
 import time
@@ -24,7 +24,11 @@ import uuid
 from typing import Callable, Optional
 
 import requests
-from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode
+from codemie_sdk.models.workflow import (
+    WorkflowCreateRequest,
+    WorkflowExecution,
+    WorkflowMode,
+)
 
 from codemie_test_harness.tests import API_DOMAIN, PROJECT, VERIFY_SSL
 from codemie_test_harness.tests.test_data.workflow_recovery_test_data import (
@@ -50,6 +54,42 @@ def status_of(execution: dict) -> str:
 
 
 STUB_HTTP_TIMEOUT = 10
+# Connect and read timeouts of the HTTP calls in teardown.
+CLEANUP_HTTP_TIMEOUT = (5, 15)
+
+RECOVERY_FEATURE_ID = "features:workflowRecovery"
+
+
+def is_recovery_enabled() -> bool:
+    """Whether the stand has the workflow recovery feature on, read from the public `/v1/config`.
+
+    A missing component or an unreadable answer counts as off.
+    """
+    try:
+        response = requests.get(
+            f"{API_DOMAIN.rstrip('/')}/v1/config",
+            timeout=STUB_HTTP_TIMEOUT,
+            verify=VERIFY_SSL,
+        )
+        response.raise_for_status()
+        components = response.json()
+    except (requests.RequestException, ValueError):
+        return False
+    for component in components if isinstance(components, list) else []:
+        if component.get("id") == RECOVERY_FEATURE_ID:
+            return bool((component.get("settings") or {}).get("enabled"))
+    return False
+
+
+class Deadline:
+    """One time budget shared by the waits of a single test."""
+
+    def __init__(self, seconds: float):
+        self._end = time.time() + seconds
+
+    def remaining(self) -> float:
+        """Seconds left, never below one so a wait still makes one poll."""
+        return max(1.0, self._end - time.time())
 
 
 class McpStub:
@@ -115,13 +155,22 @@ class WorkflowRecoveryUtils:
     def _http(self) -> RequestHandler:
         return RequestHandler(API_DOMAIN, self.client.token, VERIFY_SSL)
 
-    def create_stub_workflow(self, model: str, tool_args: dict):
-        """Create a shared workflow whose middle step calls the stub tool with `tool_args`."""
-        workflow_name = get_random_name()
-        self.client.workflows.create_workflow(
-            self._create_request(workflow_name, stub_workflow_yaml(model, tool_args))
+    def create_stub_workflow(
+        self,
+        model: str,
+        tool_args: dict,
+        retry_policy: Optional[dict] = None,
+    ):
+        """Create a shared workflow whose middle step calls the stub tool with `tool_args`.
+
+        Returns the saved workflow from the create answer (its `.id`), with no lookup by name,
+        so the caller can register the id for cleanup as soon as the call returns.
+        """
+        return self.client.workflows.create_workflow(
+            self._create_request(
+                get_random_name(), stub_workflow_yaml(model, tool_args, retry_policy)
+            )
         )
-        return self._find_by_name(workflow_name)
 
     @staticmethod
     def _create_request(name: str, yaml_config: str):
@@ -134,15 +183,6 @@ class WorkflowRecoveryUtils:
             shared=True,
         )
 
-    def _find_by_name(self, name: str, timeout: int = 30):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            for workflow in self.client.workflows.list(per_page=200):
-                if workflow.name == name:
-                    return workflow
-            time.sleep(1)
-        raise TimeoutError(f"Workflow {name} did not appear within {timeout}s")
-
     def start(self, workflow_id: str) -> str:
         """Start an execution and return its id, without waiting for it."""
         response = self._http().post(
@@ -154,6 +194,23 @@ class WorkflowRecoveryUtils:
             f"Starting workflow {workflow_id} returned HTTP {response.status_code}: {response.text}"
         )
         return response.json()["execution_id"]
+
+    def start_via_sdk(self, workflow_id: str) -> str:
+        """Start an execution through the SDK and return its id, without waiting for it."""
+        created = self.client.workflows.executions(workflow_id).create(
+            user_input=f"go; REQUEST_UUID: {uuid.uuid4()};"
+        )
+        return created["execution_id"]
+
+    def get_via_sdk(self, workflow_id: str, execution_id: str) -> dict:
+        """The execution read through the SDK model, as a dict keyed like the raw GET."""
+        execution = self.client.workflows.executions(workflow_id).get(execution_id)
+        return execution.model_dump(mode="json", by_alias=True)
+
+    @staticmethod
+    def sdk_knows_recovery() -> bool:
+        """Whether the installed SDK execution model carries the `recovery` object."""
+        return "recovery" in WorkflowExecution.model_fields
 
     def get(self, workflow_id: str, execution_id: str) -> dict:
         """The execution as the single-execution GET returns it."""
@@ -194,16 +251,19 @@ class WorkflowRecoveryUtils:
         timeout: int,
         poll_interval: float = 1.0,
         on_poll: Optional[Callable[[dict], None]] = None,
+        read: Optional[Callable[[str, str], dict]] = None,
     ) -> dict:
         """Poll until the status is in `wanted`, or in the terminal set, and return the execution.
 
         Fails when the timeout elapses first. A terminal status that is not wanted is
-        returned too, so the caller's assertion names it.
+        returned too, so the caller's assertion names it. `read` replaces the raw GET, for
+        example with `get_via_sdk`.
         """
+        read = read or self.get
         deadline = time.time() + timeout
         last = {}
         while time.time() < deadline:
-            last = self.get(workflow_id, execution_id)
+            last = read(workflow_id, execution_id)
             if on_poll:
                 on_poll(last)
             if status_of(last) in wanted | TERMINAL_STATUSES:
@@ -214,14 +274,41 @@ class WorkflowRecoveryUtils:
             f"last status {status_of(last)!r}"
         )
 
-    def cleanup(self, workflow, execution_id: Optional[str]) -> None:
-        """Abort a run that is still open, then delete the workflow. Never raises."""
-        if execution_id:
-            try:
-                self.abort(workflow.id, execution_id)
-            except Exception:
-                pass
+    def cleanup(self, workflow_id: str, execution_id: Optional[str]) -> None:
+        """Abort a run that is still open, then delete the workflow. Never raises.
+
+        A run that already ended (including one the test aborted) is not aborted again.
+        Every HTTP call has a finite timeout, so a stalled backend cannot block teardown.
+        """
+        if execution_id and self._is_open(workflow_id, execution_id):
+            self._bounded(
+                "put",
+                f"/v1/workflows/{workflow_id}/executions/{execution_id}/abort",
+                json={},
+            )
+        self._bounded("delete", f"/v1/workflows/{workflow_id}")
+
+    def _is_open(self, workflow_id: str, execution_id: str) -> bool:
+        response = self._bounded(
+            "get", f"/v1/workflows/{workflow_id}/executions/{execution_id}"
+        )
+        if response is None or response.status_code != 200:
+            return False
         try:
-            self.client.workflows.delete(workflow.id)
-        except Exception:
-            pass
+            return status_of(response.json()) not in TERMINAL_STATUSES
+        except ValueError:
+            return False
+
+    def _bounded(self, method: str, path: str, **kwargs):
+        """One cleanup HTTP call with connect and read timeouts; returns None when it failed."""
+        try:
+            return requests.request(
+                method,
+                f"{API_DOMAIN.rstrip('/')}{path}",
+                headers=self._http()._get_headers(),
+                timeout=CLEANUP_HTTP_TIMEOUT,
+                verify=VERIFY_SSL,
+                **kwargs,
+            )
+        except requests.RequestException:
+            return None
