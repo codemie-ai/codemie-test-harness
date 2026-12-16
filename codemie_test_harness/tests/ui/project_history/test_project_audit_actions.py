@@ -15,7 +15,7 @@
 """UI tests: every project action the Audit tab can show appears there, once.
 
 Covers:
-    Settings: rename and display name, description, cost center added, changed and removed,
+    Settings: display name, description, cost center added, changed and removed,
     chargeback attribution, CLI analytics, ownership transfer
     Model settings: allowed models, default model, reset to defaults
     Members: assign, role change, per-user model override set and removed, remove
@@ -44,14 +44,14 @@ from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
     CHARGEBACK_PROJECT,
     DESCRIPTION_CHANGED_TEXT,
     ENFORCEMENT_ACTION,
-    GROUP_DELETED_ACTION,
+    GROUP_DELETED_EVENT_TYPE,
     GROUP_REBALANCED_EVENT_TYPE,
     GROUP_RESET_EVENT_TYPE,
     GROUP_UPDATED_ACTION,
     MEMBER_ALLOCATED_MAX_BUDGET,
     MEMBER_ALLOCATED_SOFT_BUDGET,
-    MEMBER_OVERRIDDEN_ACTION,
-    MEMBER_OVERRIDE_CLEARED_ACTION,
+    MEMBER_OVERRIDDEN_EVENT_TYPE,
+    MEMBER_OVERRIDE_CLEARED_EVENT_TYPE,
     MEMBERS_AREA,
     NO_VALUE,
     OVERRIDE_REMOVED_ACTION,
@@ -102,10 +102,7 @@ def test_settings_actions_all_appear_in_the_audit_tab(page, settings_trail):
     )
     audit.should_show_event(
         PROJECT_UPDATED_ACTION,
-        [
-            change_line("Name", facts.original_name, settings_trail.project_name),
-            change_line("Display name", NO_VALUE, facts.display_name),
-        ],
+        [change_line("Display name", NO_VALUE, facts.display_name)],
         area=SETTINGS_AREA,
     )
     audit.should_show_event(
@@ -320,7 +317,18 @@ def test_budget_rebalance_override_reset_and_delete_actions_appear_in_the_audit_
     member = attribute_line("User ID", facts.member_id)
     audit = open_trail(page, budget_actions_trail)
 
-    audit.should_show_first_action(GROUP_DELETED_ACTION)
+    # Each Action is the text the page shows for the event the call recorded: the concise
+    # label of its type, else the label the API returns with the event.
+    group_deleted = concise_action(
+        first_event_of_type(steps["delete_group"], GROUP_DELETED_EVENT_TYPE)
+    )
+    member_overridden = concise_action(
+        first_event_of_type(steps["override"], MEMBER_OVERRIDDEN_EVENT_TYPE)
+    )
+    override_cleared = concise_action(
+        first_event_of_type(steps["clear_override"], MEMBER_OVERRIDE_CLEARED_EVENT_TYPE)
+    )
+    audit.should_show_first_action(group_deleted)
     audit.expand_all_values()
 
     audit.should_show_event(
@@ -338,7 +346,7 @@ def test_budget_rebalance_override_reset_and_delete_actions_appear_in_the_audit_
         area=BUDGET_AREA,
     )
     audit.should_show_event(
-        MEMBER_OVERRIDDEN_ACTION,
+        member_overridden,
         [
             member,
             attribute_line("Allocated max budget", usd(MEMBER_ALLOCATED_MAX_BUDGET)),
@@ -346,7 +354,7 @@ def test_budget_rebalance_override_reset_and_delete_actions_appear_in_the_audit_
         ],
         area=BUDGET_AREA,
     )
-    audit.should_show_event(MEMBER_OVERRIDE_CLEARED_ACTION, [member], area=BUDGET_AREA)
+    audit.should_show_event(override_cleared, [member], area=BUDGET_AREA)
     audit.should_show_event(
         concise_action(
             first_event_of_type(steps["reset_budget"], BUDGET_RESET_EVENT_TYPE)
@@ -362,7 +370,7 @@ def test_budget_rebalance_override_reset_and_delete_actions_appear_in_the_audit_
         area=BUDGET_AREA,
     )
     audit.should_show_event(
-        GROUP_DELETED_ACTION,
+        group_deleted,
         [
             project_name,
             attribute_line("Name", facts.group_name),

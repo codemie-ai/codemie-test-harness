@@ -103,9 +103,6 @@ OVERRIDE_SET_ACTION = "User Model Override Set"
 OVERRIDE_REMOVED_ACTION = "User Model Override Removed"
 ENFORCEMENT_ACTION = "Member Spend Enforcement Updated"
 OWNERSHIP_ACTION = "Project Ownership Changed"
-MEMBER_OVERRIDDEN_ACTION = "Member Allocation Overridden"
-MEMBER_OVERRIDE_CLEARED_ACTION = "Member Allocation Override Cleared"
-GROUP_DELETED_ACTION = "Project Budget Group Deleted"
 
 # Backend event types the tests pick out of a trail.
 ASSIGNED_EVENT_TYPE = "user.project.assigned"
@@ -115,6 +112,9 @@ BUDGET_RESET_EVENT_TYPE = "budget.project_budget.reset"
 GROUP_UPDATED_EVENT_TYPE = "budget.project_budget_group.updated"
 GROUP_REBALANCED_EVENT_TYPE = "budget.project_budget_group.rebalanced"
 GROUP_RESET_EVENT_TYPE = "budget.project_budget_group.reset"
+GROUP_DELETED_EVENT_TYPE = "budget.project_budget_group.deleted"
+MEMBER_OVERRIDDEN_EVENT_TYPE = "budget.member_allocation.overridden"
+MEMBER_OVERRIDE_CLEARED_EVENT_TYPE = "budget.member_allocation.override_cleared"
 
 # Lines the Values cell shows beside the field changes.
 DESCRIPTION_CHANGED_TEXT = "Description changed"

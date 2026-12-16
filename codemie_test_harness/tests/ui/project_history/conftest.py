@@ -349,7 +349,7 @@ class ActionTrail:
     """A project whose actions were made one call at a time, each call recorded."""
 
     project_name: str
-    """The project name after the trail (a rename changes it)."""
+    """The name of the project."""
     instance_id: str
     events: List[ActivityEventListItem]
     """The whole trail read as maintainer, newest first."""
@@ -399,13 +399,14 @@ class TrailRecorder:
 
 @pytest.fixture
 def settings_trail(project_utils, cost_center, platform_user, client, activity_utils):
-    """One project changed through every settings call: rename and display name, description,
+    """One project changed through every settings call: display name, description,
     cost center added and changed, chargeback attribution set and set back, cost center
     removed, CLI analytics, ownership transfer last.
 
-    The rename comes first: a project cannot be renamed once users are assigned. The new
-    owner is `platform_user`; ownership goes back to the maintainer on teardown, which the
-    project cascade delete needs.
+    There is no rename: creating a project assigns its creator to it, and the backend
+    rejects a rename while any user is assigned (409, "Project name cannot be changed while
+    users are assigned to it"). The new owner is `platform_user`; ownership goes back to the
+    maintainer on teardown, which the project cascade delete needs.
     """
     original_name = get_random_name()
     project_utils.create_project(
@@ -418,18 +419,15 @@ def settings_trail(project_utils, cost_center, platform_user, client, activity_u
     new_owner = platform_user.client.users.about_me()
     cost_center_a = cost_center()
     cost_center_b = cost_center()
-    renamed = get_random_name()
     current_name = original_name
     recorder = TrailRecorder(activity_utils, instance_id)
     try:
         recorder.run(
-            "rename",
+            "display_name",
             project_utils.update_project,
-            original_name,
-            name=renamed,
+            current_name,
             display_name=PROJECT_DISPLAY_NAME,
         )
-        current_name = renamed
         recorder.run(
             "description",
             project_utils.update_project,
@@ -480,7 +478,6 @@ def settings_trail(project_utils, cost_center, platform_user, client, activity_u
         )
         yield recorder.trail(
             current_name,
-            original_name=original_name,
             display_name=PROJECT_DISPLAY_NAME,
             cost_center_a=str(cost_center_a),
             cost_center_b=str(cost_center_b),
@@ -610,7 +607,7 @@ def budget_actions_trail(
 ):
     """A budget group and a member with a budget allocation, then rebalance of the budget and
     of the group, the allocation of the member overridden and cleared, reset of the budget and
-    of the group, and the group deleted last."""
+    of the group, the member removed, and the group deleted last."""
     name = history_project.name
     member_id = platform_user.user_id
     budget = project_budget_groups.create(name)
@@ -649,9 +646,10 @@ def budget_actions_trail(
     recorder.run(
         "reset_group", admin_project_budget_utils.reset_budget_group, budget.group_id
     )
+    recorder.run(
+        "remove_member", project_utils.remove_user_from_project, name, member_id
+    )
     recorder.run("delete_group", project_budget_groups.delete, budget)
-    with contextlib.suppress(Exception):
-        project_utils.remove_user_from_project(name, member_id)
     return recorder.trail(
         name,
         member_id=member_id,

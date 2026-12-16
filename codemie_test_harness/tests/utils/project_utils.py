@@ -23,6 +23,7 @@ from typing import Callable, List, Optional
 from uuid import UUID
 
 import pytest
+import requests
 from codemie_sdk.models.integration import IntegrationType
 from codemie_sdk.models.user import UserBudgetAssignmentInfo
 from codemie_sdk.services.project import ProjectService
@@ -457,17 +458,36 @@ class ProjectUtils(BaseUtils):
         Returns:
             ProjectUpdateResponse with updated project details
         """
-        return self.client.projects.update_project(
-            project_name=project_name,
-            name=name,
-            description=description,
-            clear_description=clear_description,
-            cost_center_id=cost_center_id,
-            clear_cost_center=clear_cost_center,
-            display_name=display_name,
-            chargeback_attribution=chargeback_attribution,
-            cli_analytics_enabled=cli_analytics_enabled,
-        )
+        try:
+            return self.client.projects.update_project(
+                project_name=project_name,
+                name=name,
+                description=description,
+                clear_description=clear_description,
+                cost_center_id=cost_center_id,
+                clear_cost_center=clear_cost_center,
+                display_name=display_name,
+                chargeback_attribution=chargeback_attribution,
+                cli_analytics_enabled=cli_analytics_enabled,
+            )
+        except requests.HTTPError as error:
+            message = self._error_message(error)
+            if not message:
+                raise
+            raise requests.HTTPError(
+                f"{error} - {message}", response=error.response
+            ) from error
+
+    @staticmethod
+    def _error_message(error: requests.HTTPError) -> Optional[str]:
+        """The message text of the API error body ({"error": {"message": ...}}), or None."""
+        try:
+            body = error.response.json()
+        except (AttributeError, ValueError):
+            return None
+        detail = body.get("error") if isinstance(body, dict) else None
+        message = detail.get("message") if isinstance(detail, dict) else None
+        return message if isinstance(message, str) and message else None
 
     def set_default_model(
         self, project_name: str, default_model: str

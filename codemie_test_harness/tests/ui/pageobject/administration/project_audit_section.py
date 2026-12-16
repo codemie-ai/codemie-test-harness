@@ -60,6 +60,7 @@ DATE_PATTERN = re.compile(r"\d{2}/\d{2}/\d{4}")
 DATE_TIME_PATTERN = r"\d{2}/\d{2}/\d{4},?\s*\d{2}:\d{2}:\d{2}"
 MORE_BUTTON = re.compile(r"^\+\d+ more$")
 ERROR_STATE_TIMEOUT = 20000
+MAX_EXPANDS = 200
 
 
 class ProjectAuditSection(BasePage):
@@ -128,8 +129,18 @@ class ProjectAuditSection(BasePage):
         return self.page.get_by_role("heading", level=1)
 
     def filter_combobox(self, label: str):
-        """Combobox filter by its label: Area, Action or Actor."""
+        """Combobox filter by its label: Area, Action or Actor (the readonly input)."""
         return self.page.get_by_role("combobox", name=label, exact=True)
+
+    def filter_trigger(self, label: str):
+        """Clickable multi-select root that wraps the readonly combobox `label`.
+
+        The readonly input is covered by the selected-values label container, which takes
+        the pointer events: a click on the root opens the panel.
+        """
+        return self.page.locator("div.p-multiselect").filter(
+            has=self.filter_combobox(label)
+        )
 
     def filter_textbox(self, label: str):
         """Date filter textbox by its label: From or To."""
@@ -155,7 +166,7 @@ class ProjectAuditSection(BasePage):
     @step
     def _choose_option(self, combobox_label: str, option_label: str):
         """Tick `option_label` in a multi-select filter and close its panel."""
-        self.filter_combobox(combobox_label).click()
+        self.filter_trigger(combobox_label).click()
         self.options.filter(
             has_text=re.compile(rf"^\s*{re.escape(option_label)}\s*$")
         ).first.click()
@@ -174,7 +185,7 @@ class ProjectAuditSection(BasePage):
     @step
     def filter_by_actor(self, email: str):
         """Search the Actor filter for `email` and choose the matching user."""
-        self.filter_combobox("Actor").click()
+        self.filter_trigger("Actor").click()
         self.page.get_by_placeholder("Search users").fill(email)
         self.page.get_by_role("option").filter(has_text=email).first.click()
         return self.close_dropdown()
@@ -216,8 +227,14 @@ class ProjectAuditSection(BasePage):
     def expand_all_values(self):
         """Click every '+N more' button, so each Values cell lists all its rows."""
         expect(self.data_rows.first).to_be_visible(timeout=20000)
-        for button in self.more_buttons.all():
-            button.click()
+        # A click turns a '+N more' button into 'Show less', so the next one is always the
+        # first of those left: a snapshot of nth() locators would go stale.
+        for _ in range(MAX_EXPANDS):
+            left = self.more_buttons.count()
+            if not left:
+                break
+            self.more_buttons.first.click()
+            expect(self.more_buttons).to_have_count(left - 1)
         expect(self.more_buttons).to_have_count(0)
         return self
 
