@@ -37,6 +37,7 @@ from codemie_sdk.models.assistant import (
     ToolPermissionsConfig,
 )
 from codemie_sdk.models.datasource import DataSource
+from codemie_sdk.models.llm import ModelStatus
 from codemie_sdk.models.mcp_config import MCPConfigUpdateRequest
 from codemie_sdk.models.integration import (
     IntegrationType,
@@ -71,6 +72,9 @@ from codemie_test_harness.tests.test_data.fixture_generator import (
 )
 from codemie_test_harness.tests.test_data.google_datasource_test_data import (
     get_google_doc_url,
+)
+from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
+    scheduler_credential_values,
 )
 from codemie_test_harness.tests.utils.admin_budget_utils import AdminBudgetUtils
 from codemie_test_harness.tests.utils.manual_budgets import ManualBudgets
@@ -125,6 +129,7 @@ from codemie_test_harness.tests.utils.hosted_application_utils import (
 from codemie_test_harness.tests.utils.hosted_sharing_utils import HostedPeople
 from codemie_test_harness.tests.utils.http_utils import RequestHandler
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
 from codemie_test_harness.tests.utils.scoped_integration_factory import (
     ScopedIntegrationFactory,
 )
@@ -136,6 +141,11 @@ from codemie_test_harness.tests.utils.jira_seed import (
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
 from codemie_test_harness.tests.utils.llm_model_status_utils import (
     LlmModelStatusUtils,
+)
+from codemie_test_harness.tests.utils.lite_llm_model_utils import (
+    LiteLLMModelUtils,
+    add_disposable_model,
+    remove_disposable_model,
 )
 from codemie_test_harness.tests.utils.cloud_seed import (
     SeedAwsBucket,
@@ -541,6 +551,12 @@ def integration_utils(client):
 @pytest.fixture(scope="session")
 def datasource_utils(client):
     return DataSourceUtils(client)
+
+
+@pytest.fixture(scope="session")
+def scheduler_utils(client):
+    """Scheduler and scheduler-run helpers of the harness account."""
+    return SchedulerUtils(client)
 
 
 @pytest.fixture
@@ -1113,6 +1129,29 @@ def scoped_integrations():
     factory = ScopedIntegrationFactory()
     yield factory
     factory.delete_all()
+
+
+@pytest.fixture
+def personal_scheduler(integration_utils, scoped_integrations):
+    """Factory: a USER scheduler of the harness account in the default project.
+
+    It shows on the User tab of the Schedulers page, the tab the page opens on, and is
+    deleted after the test. The arguments are those of ``scheduler_credential_values``.
+    """
+
+    def _create(resource_type, resource_id, prompt=None, **credentials):
+        return scoped_integrations.create(
+            integration_utils,
+            IntegrationType.USER,
+            PROJECT,
+            get_random_name(),
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=scheduler_credential_values(
+                resource_type, resource_id, prompt, **credentials
+            ),
+        )
+
+    return _create
 
 
 @pytest.fixture
@@ -1689,6 +1728,86 @@ def status_test_models(llm_model_status_utils, regular_client):
     llm_model_status_utils.restore_statuses([(m.base_name, m.status) for m in models])
 
 
+@pytest.fixture(scope="session")
+def lite_llm_model_utils():
+    """LiteLLM admin helper that adds and deletes disposable models."""
+    return LiteLLMModelUtils()
+
+
+@pytest.fixture
+def disposable_chat_model(llm_model_status_utils, lite_llm_model_utils):
+    """A throwaway chat model added to LiteLLM and loaded into CodeMie as Enabled.
+
+    Named ``retire-test-<hex>`` and labelled ``Retire Test <hex>`` (no "(Autotest)"
+    suffix, so no status test picks it). It has no real backend: never chat with it.
+    Deleted from LiteLLM on teardown, whatever status the test left it in.
+    """
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
+    yield model
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture
+def disposable_model_factory(llm_model_status_utils, lite_llm_model_utils):
+    """Factory: add a throwaway model of a type ("chat", "embedding", "audio_transcription").
+
+    Each call adds a new randomly named model to LiteLLM and waits until CodeMie lists
+    it as Enabled. `supports_image_generation=True` marks it as an image generation
+    model (LiteLLM `model_info.supports_image_generation`). No real backend: never call
+    the model. Every model is deleted from LiteLLM on teardown (best effort), whatever
+    status the test left it in.
+    """
+    created = []
+
+    def _create(model_type: str = "chat", supports_image_generation: bool = False):
+        model = add_disposable_model(
+            lite_llm_model_utils,
+            llm_model_status_utils,
+            model_type,
+            supports_image_generation,
+        )
+        created.append(model)
+        return model
+
+    yield _create
+    for model in created:
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
+@pytest.fixture(scope="session")
+def retired_seed_model(llm_model_status_utils, lite_llm_model_utils):
+    """A Retired chat model the tests may read: the admin list entry of a disposable model.
+
+    Retiring is irreversible, so no model the stand keeps is retired: a disposable
+    model is added to LiteLLM, set to Deprecated and retired to an Enabled "(Autotest)"
+    model (it has no assets, so nothing moves). One per worker; deleted from LiteLLM on
+    teardown. Tests only read it.
+    """
+    model = add_disposable_model(lite_llm_model_utils, llm_model_status_utils)
+    try:
+        targets = llm_model_status_utils.pick_autotest_models(1)
+        if not targets:
+            pytest.skip('No Enabled "(Autotest)" chat model on this stand')
+        llm_model_status_utils.apply_status(model.base_name, ModelStatus.DEPRECATED)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.DEPRECATED
+        )
+        llm_model_status_utils.retire_model(model.base_name, targets[0].base_name)
+        llm_model_status_utils.wait_until_status_listed(
+            model.base_name, ModelStatus.RETIRED
+        )
+        seed = next(
+            entry
+            for entry in llm_model_status_utils.list_statuses()
+            if entry.base_name == model.base_name
+        )
+    except BaseException:
+        remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+        raise
+    yield seed
+    remove_disposable_model(lite_llm_model_utils, llm_model_status_utils, model)
+
+
 @pytest.fixture
 def saved_global_default(llm_model_status_utils):
     """The saved global default model (None when there is none); put back on teardown."""
@@ -1759,6 +1878,18 @@ def gitlab_integration(
     yield integration
     if integration:
         integration_utils.delete_integration(integration)
+
+
+@pytest.fixture(scope="session")
+def gitlab_repo_link():
+    """URL of the seeded GitLab repository, as a Git tool takes it in `repo_link`."""
+    return CredentialsManager.get_parameter("GITLAB_PROJECT")
+
+
+@pytest.fixture(scope="session")
+def gitlab_server_url():
+    """Scheme and host of the GitLab server the `gitlab_integration` points at, without a trailing slash."""
+    return CredentialsManager.get_parameter("GITLAB_URL").rstrip("/")
 
 
 @pytest.fixture(scope="session")

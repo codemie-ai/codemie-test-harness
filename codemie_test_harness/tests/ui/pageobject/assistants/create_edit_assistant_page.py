@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from time import sleep
 from typing import Optional
 
@@ -388,9 +389,9 @@ class CreateEditAssistantPage(BasePage):
 
     @property
     def system_instructions_label(self) -> Locator:
-        """System Instructions label - now a <p> with class 'text-sm font-mono text-text-quaternary'"""
+        """System Instructions label - now a <p> with class 'text-sm font-ui-mono text-text-quaternary'"""
         return self.page.locator(
-            'p.text-sm.font-mono.text-text-quaternary:has-text("System Instructions")'
+            'p.text-sm.font-ui-mono.text-text-quaternary:has-text("System Instructions")'
         )
 
     @property
@@ -402,7 +403,7 @@ class CreateEditAssistantPage(BasePage):
     def generate_with_ai_system_instructions_button(self) -> Locator:
         """Generate with AI button scoped to the System Instructions row (second magical button)"""
         return (
-            self.page.locator('p.text-sm.font-mono:has-text("System Instructions")')
+            self.page.locator('p.text-sm.font-ui-mono:has-text("System Instructions")')
             .locator("..")
             .locator('button.bg-magical-button:has-text("Generate with AI")')
         )
@@ -416,14 +417,14 @@ class CreateEditAssistantPage(BasePage):
     def current_user_prompt_var_button(self) -> Locator:
         """Current User prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Current User")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Current User")'
         )
 
     @property
     def date_prompt_var_button(self) -> Locator:
         """Date prompt variable button"""
         return self.page.locator(
-            'button.cursor-pointer.font-mono.font-semibold:has-text("Date")'
+            'button.cursor-pointer.font-ui-mono.font-semibold:has-text("Date")'
         )
 
     @property
@@ -931,6 +932,36 @@ class CreateEditAssistantPage(BasePage):
         return self
 
     @step
+    def select_project(self, project_name: str):
+        """
+        Make `project_name` the project of the assistant form.
+
+        The form preselects a project of its own, and the toolkit integration picker lists
+        only integrations of the form's project, so a test that needs a given integration
+        selects its project here. Does nothing when that project is already selected: a
+        click on the selected option would clear it.
+
+        Args:
+            project_name: Project name; the option label may add the display name after it
+        """
+        label = self.project_selector.locator(".p-multiselect-label")
+        name_pattern = re.compile(rf"^\s*{re.escape(project_name)}(\s*\(.*\))?\s*$")
+        expect(label).not_to_be_empty()
+        if name_pattern.match(label.inner_text()):
+            return self
+
+        self.project_selector.click()
+        self.page.locator("input.p-multiselect-filter").fill(project_name)
+        option = (
+            self.page.locator("div.p-multiselect-items-wrapper li")
+            .filter(has_text=name_pattern)
+            .first
+        )
+        option.click()
+        expect(label).to_have_text(name_pattern)
+        return self
+
+    @step
     def fill_description(self, description: str):
         """
         Fill the assistant description field.
@@ -1087,6 +1118,28 @@ class CreateEditAssistantPage(BasePage):
         # Close the dropdown by clicking the page header (neutral area)
         self.page.locator("div.min-h-layout-header").click()
         self.page.wait_for_timeout(300)
+        return self
+
+    @property
+    def llm_model_options(self) -> Locator:
+        """Options of the open LLM model list (recon: [role=option] of the open multiselect)."""
+        return self.page.locator(".p-multiselect-panel").get_by_role("option")
+
+    @step
+    def open_llm_model_options(self):
+        """Expand 'Extra configuration', open the LLM model list and wait for its options."""
+        self.expand_extra_configuration()
+        combobox = self.llm_model_dropdown.locator('input[role="combobox"]')
+        if combobox.get_attribute("aria-expanded") != "true":
+            self.llm_model_dropdown.click()
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        return self
+
+    @step
+    def should_not_offer_llm_model(self, label: str):
+        """Assert the open LLM model list has options but none for this model label."""
+        expect(self.llm_model_options.first).to_be_visible(timeout=10000)
+        expect(self.llm_model_options.filter(has_text=label)).to_have_count(0)
         return self
 
     @step

@@ -184,3 +184,45 @@ class CostCenterUtils(BaseUtils):
     ) -> "LinkedProjectBudgetSummary | None":
         """Return the list's entry of a project, or None when the project is not listed."""
         return next((s for s in summaries if s.project_name == project_name), None)
+
+    @staticmethod
+    def platform_item(
+        summary: "LinkedProjectBudgetSummary",
+    ) -> "CostCenterAssignedBudgetSummary | None":
+        """Return the platform item of a project summary, or None when it has none."""
+        return next(
+            (b for b in summary.budgets if b.budget_category == "platform"), None
+        )
+
+    def wait_until_spend_listed(
+        self,
+        cost_center_id: UUID,
+        own_spend: dict[str, float],
+        tolerance: float,
+        timeout: float = 180.0,
+    ) -> "list[LinkedProjectBudgetSummary]":
+        """Poll the project-budgets list until each named project's summary and platform item
+        carry a figure within ``tolerance`` of that project's own spend, and return the last
+        list read.
+
+        The list reads the same ledger as the projects API, but a read can land on a pod with
+        a cold cache. The caller asserts the figures; this only absorbs that lag.
+        """
+
+        def listed(summaries) -> bool:
+            for name, own in own_spend.items():
+                summary = self.project_summary(summaries, name)
+                platform = None if summary is None else self.platform_item(summary)
+                if summary is None or platform is None:
+                    return False
+                for figure in (summary.current_spending, platform.current_spending):
+                    if figure is None or abs(float(figure) - own) > tolerance:
+                        return False
+            return True
+
+        return poll_until(
+            lambda: self.get_project_budgets(cost_center_id),
+            listed,
+            timeout=timeout,
+            interval=5.0,
+        )
