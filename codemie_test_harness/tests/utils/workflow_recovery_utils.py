@@ -40,8 +40,13 @@ TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "ABORTED", "INTERRUPTED"}
 
 
 def status_of(execution: dict) -> str:
-    """The status of a raw execution in one spelling: "Aborted" and "ABORTED" both read ABORTED."""
-    return str(execution.get("status") or "").upper().replace(" ", "_")
+    """The status of a raw execution in one spelling: "Aborted" and "ABORTED" both read ABORTED.
+
+    The raw execution GET returns the status under `overall_status`; `status` is read first
+    for payloads that use that key.
+    """
+    raw = execution.get("status") or execution.get("overall_status") or ""
+    return str(raw).upper().replace(" ", "_")
 
 
 STUB_HTTP_TIMEOUT = 10
