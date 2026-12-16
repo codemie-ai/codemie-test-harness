@@ -62,8 +62,9 @@ def test_list_sorted_by_name_pages_through_case_insensitive_order(
 ):
     # @case mcp-servers-sorting-name_TC_002
     # Grounding: lower(name) then id asc (mcp_config_repository.py:33,89-90); page N is
-    # the Nth slice of that order (mcp_config_repository.py:92). assumed: the id
-    # tie-break follows the string order of the id.
+    # the Nth slice of that order (mcp_config_repository.py:92). The id tie-break matches
+    # the string order of config.id: id is a str primary key (models/base.py:40) set to
+    # str(uuid4()), a lower-case canonical UUID (models/base.py:534).
     prefix, configs = name_sort_seed
     expected = names_by_name_sort(configs, sort_order)
     page_count = -(-len(configs) // API_PAGE_SIZE)
