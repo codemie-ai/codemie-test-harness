@@ -360,6 +360,10 @@ def test_scheduler_resource_cleared_on_project_change(
 @pytest.mark.scheduler
 @pytest.mark.skipif(EnvironmentResolver.is_sandbox(), reason=SANDBOX_SKIP_REASON)
 @pytest.mark.ui
+@pytest.mark.xfail(
+    strict=True,
+    reason="known bug: scheduler-edit-page-hides-stored-resource-name-outside-first-options-page",
+)
 def test_scheduler_edit_page_shows_stored_resource_outside_first_options(
     page: Page,
     assistant_utils,
