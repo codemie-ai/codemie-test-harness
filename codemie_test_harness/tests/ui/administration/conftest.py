@@ -31,11 +31,15 @@ import pytest
 
 from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
     PROJECT_MEMBERS,
+    SIMILAR_NAMES,
 )
 from codemie_test_harness.tests.test_data.budget_test_data import (
     DEFAULT_CLI_BUDGET_ID,
     DEFAULT_PREMIUM_BUDGET_ID,
     project_key_alias,
+)
+from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
+    ModelsManagementPage,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data import (
@@ -196,6 +200,23 @@ def project_with_ordered_members(ordered_users, project, project_utils):
     `ordered_users` is requested first, so the project is deleted before its users are.
     """
     users = ordered_users(PROJECT_MEMBERS)
+    created = project()
+    for user in users.users:
+        project_utils.assign_user_to_project(
+            created.name, user.id, is_project_admin=False
+        )
+        project_utils.wait_for_project_member(created.name, user.id)
+    return created.name, users
+
+
+@pytest.fixture
+def project_with_similar_named_members(ordered_users, project, project_utils):
+    """(project name, OrderedUsers): a project the users of SIMILAR_NAMES (display names
+    `Similar`, `Similar 2`, `Similar12`) are assigned to as plain members.
+
+    `ordered_users` is requested first, so the project is deleted before its users are.
+    """
+    users = ordered_users(SIMILAR_NAMES)
     created = project()
     for user in users.users:
         project_utils.assign_user_to_project(
@@ -554,3 +575,10 @@ def spending_assistant(spending_user, default_llm):
             assistant_utils.delete_assistant(assistant)
         except Exception as e:
             logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture
+def discard_staged_model_changes(page):
+    """Discard the status edits a Model management test staged but never applied."""
+    yield
+    ModelsManagementPage(page).discard_staged_changes()

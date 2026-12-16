@@ -29,6 +29,7 @@ from codemie_sdk.services.project import ProjectService
 from codemie_sdk.models.project import (
     BulkAssignmentResponse,
     BulkAssignmentUserItem,
+    BulkSetDefaultResponse,
     CsvImportValidationResponse,
     PaginatedProjectListResponse,
     ProjectAllowedModelsResponse,
@@ -524,6 +525,14 @@ class ProjectUtils(BaseUtils):
             project_name=project_name,
             user_id=user_id,
             is_project_admin=is_project_admin,
+        )
+
+    def set_default_for_members(
+        self, project_name: str, user_ids: List[str]
+    ) -> BulkSetDefaultResponse:
+        """Make the project the default project of these members (project admin route)."""
+        return self.client.projects.set_default_for_members(
+            project_name=project_name, user_ids=user_ids
         )
 
     def transfer_ownership(
