@@ -1052,9 +1052,11 @@ def hosted_temp_category(categories_utils):
 
 
 @pytest.fixture
-def platform_user(keycloak_utils):
+def platform_user(keycloak_utils, user_utils):
     """User with no platform role and no project beyond their own personal project."""
-    with new_logged_in_user(keycloak_utils, user_email("member"), admin=False) as user:
+    with new_logged_in_user(
+        keycloak_utils, user_email("member"), admin=False, admin_users=user_utils
+    ) as user:
         yield user
 
 
