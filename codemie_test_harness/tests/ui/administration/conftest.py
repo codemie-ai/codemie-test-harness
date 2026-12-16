@@ -31,8 +31,16 @@ import pytest
 
 from codemie_test_harness.tests.test_data.admin_users_order_test_data import (
     PROJECT_MEMBERS,
+    SIMILAR_NAMES,
 )
-from codemie_test_harness.tests.test_data.budget_test_data import project_key_alias
+from codemie_test_harness.tests.test_data.budget_test_data import (
+    DEFAULT_CLI_BUDGET_ID,
+    DEFAULT_PREMIUM_BUDGET_ID,
+    project_key_alias,
+)
+from codemie_test_harness.tests.ui.pageobject.administration.models_management_page import (
+    ModelsManagementPage,
+)
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data import (
     starting_budget_categories,
@@ -40,12 +48,16 @@ from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data i
 from codemie_test_harness.tests.utils.admin_project_budget_group_utils import (
     AdminProjectBudgetGroupUtils,
 )
+from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_principal_is,
     assert_roles_are_real,
     assert_stored_roles,
     wait_until_accessible,
+)
+from codemie_test_harness.tests.utils.cli_classification_utils import (
+    wait_until_profile,
 )
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.user_lifecycle_utils import (
@@ -198,6 +210,23 @@ def project_with_ordered_members(ordered_users, project, project_utils):
 
 
 @pytest.fixture
+def project_with_similar_named_members(ordered_users, project, project_utils):
+    """(project name, OrderedUsers): a project the users of SIMILAR_NAMES (display names
+    `Similar`, `Similar 2`, `Similar12`) are assigned to as plain members.
+
+    `ordered_users` is requested first, so the project is deleted before its users are.
+    """
+    users = ordered_users(SIMILAR_NAMES)
+    created = project()
+    for user in users.users:
+        project_utils.assign_user_to_project(
+            created.name, user.id, is_project_admin=False
+        )
+        project_utils.wait_for_project_member(created.name, user.id)
+    return created.name, users
+
+
+@pytest.fixture
 def acting_credentials(request):
     """(username, password) the browser logs in with. Override via indirect parametrization.
 
@@ -217,6 +246,8 @@ def acting_credentials(request):
         request.getfixturevalue("verified_auditor_client")  # asserts the role is real
         auditor = request.getfixturevalue("auditor_user")
         return auditor.email, auditor.password, auditor.user_id
+    if role == "cli_mixed_access_admin":
+        return request.getfixturevalue("mixed_access_admin").credentials
     if role.startswith("cli_"):
         return request.getfixturevalue("cli_ui_world").credentials[role]
     if role == "project_admin_member":
@@ -348,6 +379,49 @@ def cli_ui_world(keycloak_utils, user_utils, admin_utils, project_utils, client)
         )
 
 
+@dataclass(frozen=True)
+class MixedAccessAdmin:
+    """A fresh user without a platform role who administers one project and is only a plain
+    member of another one."""
+
+    credentials: tuple  # (email, password, user_id)
+    administered: str
+    member_only: str
+
+
+@pytest.fixture
+def mixed_access_admin(keycloak_utils, user_utils, admin_utils, project_utils):
+    """A fresh project admin of `administered` who is a plain member of `member_only`, both
+    projects fresh too, so the module-scoped `cli_ui_world` keeps its roles. The projects are
+    deleted before the user."""
+    names = [get_random_name() for _ in range(2)]
+    with ExitStack() as cleanup:
+        user = cleanup.enter_context(
+            new_logged_in_user(keycloak_utils, user_email("uimixed"), admin=False)
+        )
+        # Registered after the user, so it runs first: projects, then the user.
+        for name in names:
+            cleanup.callback(
+                project_utils.delete_project_with_all_members_quietly, name
+            )
+        for name in names:
+            admin_utils.create_project(name)
+        user_utils.assign_user_to_project(user.user_id, names[0], is_project_admin=True)
+        user_utils.assign_user_to_project(user.user_id, names[1])
+        wait_until_accessible(user.client, names)
+        # The admin grant decides whether the list shows the column and the status of the row.
+        wait_until_profile(
+            user.client,
+            lambda profile: names[0] in profile["applications_admin"],
+            f"the project admin grant on {names[0]}",
+        )
+        yield MixedAccessAdmin(
+            credentials=(user.email, user.password, user.user_id),
+            administered=names[0],
+            member_only=names[1],
+        )
+
+
 @pytest.fixture
 def own_project(request, cli_ui_world):
     """A project the acting role sees in the list (positive control for absence checks)."""
@@ -450,3 +524,61 @@ def budget_and_expected_display(request, admin_budget_utils):
         return admin_budget_utils.find_preconfigured_budget(), "System"
     budget_id = request.getfixturevalue("orphaned_creator_budget")
     return admin_budget_utils.get_budget(budget_id), "—"
+
+
+@pytest.fixture
+def spending_user(keycloak_utils, user_utils, lite_llm_budget_utils):
+    """A fresh platform admin that creates projects and spends in them, never the user the
+    browser is signed in as; yields a LoggedInUser (``client``, ``email``).
+
+    Built like ``personal_budget_user`` of tests/ui/budgets/conftest.py. After the user is
+    deleted, the LiteLLM customers its spending created are removed, best effort.
+    """
+    with new_logged_in_user(
+        keycloak_utils, user_email("budget"), admin=True, admin_users=user_utils
+    ) as user:
+        user_utils.update_admin_user(user.user_id, is_admin=True)
+        email = user.email
+        yield user
+    for customer_id in (
+        email,
+        f"{email}_{DEFAULT_CLI_BUDGET_ID}",
+        f"{email}_{DEFAULT_PREMIUM_BUDGET_ID}",
+    ):
+        try:
+            lite_llm_budget_utils.delete_customer(customer_id)
+        except Exception as e:
+            logger.warning(f"Failed to delete LiteLLM customer {customer_id}: {e}")
+
+
+@pytest.fixture
+def spending_assistant(spending_user, default_llm):
+    """Factory ``(project_name) -> (assistant, assistant_utils)`` of ``spending_user``.
+
+    Chatting with the assistant is charged to the user's budget in that project. A project
+    delete removes its assistants, so a failed assistant delete only logs.
+    """
+    assistant_utils = AssistantUtils(spending_user.client)
+    created = []
+
+    def _create(project_name: str):
+        assistant = assistant_utils.create_assistant(
+            llm_model_type=default_llm.base_name, project_name=project_name
+        )
+        created.append(assistant)
+        return assistant, assistant_utils
+
+    yield _create
+
+    for assistant in created:
+        try:
+            assistant_utils.delete_assistant(assistant)
+        except Exception as e:
+            logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
+
+
+@pytest.fixture
+def discard_staged_model_changes(page):
+    """Discard the status edits a Model management test staged but never applied."""
+    yield
+    ModelsManagementPage(page).discard_staged_changes()
