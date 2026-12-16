@@ -104,8 +104,9 @@ class CategoryFilteredListPage(BasePage):
 
     @step
     def should_not_be_filtered_by_category(self, category_name: str):
-        """No Categories filter shows the category."""
+        """The Categories filter is shown and none of its instances shows the category."""
         self.page.wait_for_load_state("networkidle")
+        expect(self.category_filter.first).to_be_visible(timeout=_LOAD_TIMEOUT_MS)
         for category_filter in self.category_filter.all():
             expect(category_filter).not_to_contain_text(
                 category_name, timeout=_LOAD_TIMEOUT_MS

@@ -66,11 +66,9 @@ class DuplicateCategoryCase:
     field: str
 
 
+# Assistants only: a workflow saved with the same category id twice stores it once.
 DUPLICATE_CATEGORY_CASES = [
     DuplicateCategoryCase(
         "project_assistant", "project_assistant", "project_assistant_count"
-    ),
-    DuplicateCategoryCase(
-        "project_workflow", "project_workflow", "project_workflow_count"
     ),
 ]

@@ -23,7 +23,7 @@ the ``category_usage`` fixture, items first.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to, has_item, is_not, not_none
+from hamcrest import assert_that, empty, equal_to, has_item, is_not, not_none
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.category_usage_test_data import (
@@ -33,6 +33,7 @@ from codemie_test_harness.tests.test_data.category_usage_test_data import (
     EVERY_KIND_ONCE,
     HOSTED_APPLICATIONS_IN_USE_TEXT,
     NO_USAGE,
+    TOTAL_FIELD,
     USAGE_COUNT_FIELDS,
     usage_counts,
     workflows_in_use_details,
@@ -46,6 +47,15 @@ from codemie_test_harness.tests.utils.category_usage_utils import counts_of
 HOSTED_CAPABILITY = "features:hostedApplications"
 
 
+def stored_category_ids(category_usage, seed: str, item) -> list[str]:
+    """The category ids the item stores, re-read from the server, in stored order."""
+    if seed == "project_assistant":
+        stored = category_usage.assistant_utils.get_assistant_by_id(item.id).categories
+    else:
+        raise ValueError(f"no re-read for seed {seed!r}")
+    return [entry if isinstance(entry, str) else entry.id for entry in stored or []]
+
+
 @pytest.mark.requires_capability(HOSTED_CAPABILITY)
 @pytest.mark.api
 def test_category_used_by_every_kind_reports_per_kind_and_total_counts(
@@ -53,6 +63,12 @@ def test_category_used_by_every_kind_reports_per_kind_and_total_counts(
 ):
     # @case one-category-usage-count-across_TC_001
     created = category_usage.category()
+    # The SDK defaults every count to 0, so first prove the server sent all seven.
+    assert_that(
+        sorted({*USAGE_COUNT_FIELDS, TOTAL_FIELD} - created.model_fields_set),
+        empty(),
+        "the create response carries the six usage counts and the total",
+    )
     assert_that(counts_of(created), equal_to(NO_USAGE), "a new category counts nothing")
 
     category_usage.seed(created.id, {field: 1 for field in USAGE_COUNT_FIELDS})
@@ -170,8 +186,13 @@ def test_item_listing_the_same_category_twice_counts_once(
     # @case one-category-usage-count-across_TC_004
     category = category_usage.category()
 
-    getattr(category_usage, case.seed)([category.id, category.id])
+    item = getattr(category_usage, case.seed)([category.id, category.id])
 
+    assert_that(
+        stored_category_ids(category_usage, case.seed, item),
+        equal_to([category.id, category.id]),
+        "the item stores the category twice",
+    )
     assert_that(
         counts_of(categories_utils.get_category(category.id)),
         equal_to(usage_counts(**{case.field: 1})),
