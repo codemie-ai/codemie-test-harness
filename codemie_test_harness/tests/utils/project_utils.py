@@ -493,6 +493,22 @@ class ProjectUtils(BaseUtils):
         """Remove the project's model restriction and default model."""
         return self.client.projects.reset_allowed_models(project_name)
 
+    def set_user_model_override(
+        self,
+        project_name: str,
+        user_id: str,
+        allowed_models: list[str],
+        default_model: Optional[str] = None,
+    ):
+        """Set (replace) the models one project member may use."""
+        return self.client.projects.set_user_model_override(
+            project_name, user_id, allowed_models, default_model
+        )
+
+    def delete_user_model_override(self, project_name: str, user_id: str) -> None:
+        """Remove the model override of one project member."""
+        self.client.projects.delete_user_model_override(project_name, user_id)
+
     def delete_project_with_all_members(self, project_name: str) -> None:
         """Remove every member, then delete the project.
 

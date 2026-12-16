@@ -117,6 +117,57 @@ class AdminProjectBudgetUtils(BaseUtils):
         resp.raise_for_status()
         return resp.json()
 
+    def reset_budget(self, budget_id: str) -> dict:
+        """Reset the spend counters of one project budget (maintainer only).
+
+        The SDK has no call for it, so this goes through the route directly, like
+        ``rebalance_budget``.
+        """
+        resp = requests.post(
+            f"{API_DOMAIN}/v1/admin/project-budgets/{budget_id}/reset",
+            headers=self._headers,
+            verify=VERIFY_SSL,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def reset_budget_group(self, group_id: str) -> dict:
+        """Reset the spend counters of every category budget of a group (maintainer only)."""
+        resp = requests.post(
+            f"{API_DOMAIN}/v1/admin/project-budget-groups/{group_id}/reset",
+            headers=self._headers,
+            verify=VERIFY_SSL,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    def update_group_total(
+        self, group_id: str, total_amount: float, split: dict[str, float]
+    ) -> dict:
+        """Change the total of a group and send its categories' split with it.
+
+        ``split`` maps category name to its percentage of the new total, e.g.
+        ``{"cli": 50.0, "platform": 50.0}``. The backend recomputes the amounts of the
+        categories only when the request carries ``categories``.
+        """
+        return self.client.project_budget_groups._update_raw(
+            group_id,
+            {
+                "total_amount": total_amount,
+                "categories": {
+                    category: {"pct": pct} for category, pct in split.items()
+                },
+            },
+        )
+
+    def update_group_split(self, group_id: str, split: dict[str, float]) -> dict:
+        """Change how the group's total is split across its categories.
+
+        ``split`` maps category name to its percentage of the total, e.g.
+        ``{"cli": 40.0, "platform": 60.0}``; the total itself is left as it is.
+        """
+        return self.client.project_budget_groups.update(group_id, split)
+
     def create_budget_group(
         self,
         project_name: str,
