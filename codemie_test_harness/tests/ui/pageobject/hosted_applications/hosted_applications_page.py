@@ -42,8 +42,9 @@ SHARED_WITH_ME = "Shared with me"
 # A collection page can render slowly on a loaded stand.
 PAGE_READY_TIMEOUT_MS = 30000
 NO_ACTIVE_VERSION = "No active version yet"
-# A card holds its own role=button element, the favorite star and the More options button.
-CARD_BUTTONS_WITHOUT_NEXT_STEP = 3
+# A card holds its own role=button element and the More options button. The favorite star is
+# one more button only when the favorites feature is on.
+CARD_BUTTONS_WITHOUT_NEXT_STEP = 2
 FAVORITE_STAR_NAME = re.compile(r"^(Add to|Remove from) favorites$")
 
 
@@ -270,13 +271,15 @@ class HostedApplicationsPage(HostedPageBase):
 
     @step
     def should_have_only_card_and_menu_buttons(self, name: str):
-        """The card has no button besides itself, its favorite star and More options."""
-        expect(self.card(name).get_by_role("button")).to_have_count(
-            CARD_BUTTONS_WITHOUT_NEXT_STEP
+        """The card has no button besides itself, More options and, when favorites are on, its star."""
+        expect(self.card(name)).to_be_visible()
+        star_count = (
+            self.card(name).get_by_role("button", name=FAVORITE_STAR_NAME).count()
         )
-        expect(
-            self.card(name).get_by_role("button", name=FAVORITE_STAR_NAME)
-        ).to_have_count(1)
+        assert star_count <= 1, f"Card {name} has {star_count} favorite stars"
+        expect(self.card(name).get_by_role("button")).to_have_count(
+            CARD_BUTTONS_WITHOUT_NEXT_STEP + star_count
+        )
         expect(
             self.open_card_button(name).or_(self.unopenable_card_button(name))
         ).to_have_count(1)
