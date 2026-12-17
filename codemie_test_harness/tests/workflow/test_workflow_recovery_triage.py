@@ -81,6 +81,9 @@ SINGLE_ATTEMPT_RETRY_POLICY = {
 }
 
 
+# How long the stub call count must stay fixed after an abort.
+ABORT_OBSERVATION_SECONDS = 10
+
 # One budget for every wait of the resume case, which waits three times.
 RESUME_BUDGET = 2 * RECOVERY_TIMEOUT
 # The pytest limit of one test covers its waits plus setup and observation time.
@@ -232,6 +235,35 @@ def test_wait_for_status_rejects_a_read_that_returns_after_the_deadline():
 
     with pytest.raises(AssertionError, match="did not reach"):
         utils.wait_for_status("wf", "ex", {NEEDS_TRIAGE}, timeout=0.3, read=slow_read)
+
+
+class _ScriptedStub(McpStub):
+    """A stub whose call count follows a script, then stays on its last value."""
+
+    def __init__(self, counts):
+        super().__init__("http://unused")
+        self._counts = list(counts)
+
+    def calls(self, key, attempts=3):
+        return self._counts.pop(0) if len(self._counts) > 1 else self._counts[0]
+
+
+@pytest.mark.workflow
+@pytest.mark.api
+def test_assert_calls_stay_accepts_a_fixed_count(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    _ScriptedStub([2, 2, 2]).assert_calls_stay("k", 2, seconds=0.01)
+
+
+@pytest.mark.workflow
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "counts", [[2, 3, 3, 3], [3, 3], [2, 2, 3]], ids=["at-once", "before", "late"]
+)
+def test_assert_calls_stay_rejects_any_change_of_the_count(monkeypatch, counts):
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with pytest.raises(AssertionError, match="expected 2 to stay"):
+        _ScriptedStub(counts).assert_calls_stay("k", 2, seconds=0.01)
 
 
 @pytest.mark.workflow
@@ -404,13 +436,17 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_abort(
     )
     assert_that(status_of(triage), equal_to(NEEDS_TRIAGE))
 
+    # The count is taken before the abort, once the run waits in triage: a retry that starts
+    # right after the abort is then a change of this fixed count and not a new baseline.
+    calls_before_abort = mcp_stub.settled_calls(key)
+    assert_that(calls_before_abort, greater_than(0), "the stub saw the failing step")
+
     response = recovery_utils.abort(workflow.id, execution_id)
     assert_that(response.status_code, equal_to(200))
     aborted = recovery_utils.get(workflow.id, execution_id)
     assert_that(status_of(aborted), equal_to(ABORTED))
 
-    # Nothing launches the step again once the run is aborted.
-    calls_after_abort = mcp_stub.settled_calls(key)
-    assert_that(calls_after_abort, greater_than(0), "the stub saw the failing step")
-    time.sleep(10)
-    assert_that(mcp_stub.calls(key), equal_to(calls_after_abort))
+    # Nothing launches the step again once the run is aborted: no increase through the end.
+    mcp_stub.assert_calls_stay(
+        key, calls_before_abort, seconds=ABORT_OBSERVATION_SECONDS
+    )

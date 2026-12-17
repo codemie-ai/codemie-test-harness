@@ -125,6 +125,19 @@ class McpStub:
             f"The call count of {key!r} did not settle within {timeout}s"
         )
 
+    def assert_calls_stay(self, key: str, expected: int, seconds: int) -> None:
+        """Fail when the call count of `key` differs from `expected` at any read within `seconds`."""
+        deadline = time.monotonic() + seconds
+        while True:
+            count = self.calls(key)
+            if count != expected:
+                raise AssertionError(
+                    f"The stub saw {count} calls for {key!r}, expected {expected} to stay"
+                )
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(1)
+
 
 class WorkflowRecoveryUtils:
     def __init__(self, client):
