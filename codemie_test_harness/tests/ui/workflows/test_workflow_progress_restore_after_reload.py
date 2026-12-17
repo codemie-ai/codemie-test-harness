@@ -198,7 +198,6 @@ def test_recovering_execution_shows_in_progress_thought_after_reload(
         chat_page.navigate_to(conversation_id)
 
         chat_page.should_have_in_progress_thought_visible()
-        chat_page.should_not_have_workflow_restore_failed_message()
     finally:
         try:
             conversation_utils.delete_conversation(conversation_id)
@@ -232,6 +231,40 @@ def test_needs_triage_execution_does_not_show_in_progress_thought_after_reload(
         chat_page.navigate_to(conversation_id)
 
         chat_page.should_not_have_in_progress_thought_visible()
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            pass
+
+
+@pytest.mark.workflow
+@pytest.mark.conversations
+@pytest.mark.ui
+@pytest.mark.parametrize("execution_status", ["RECOVERING", "NEEDS_TRIAGE"])
+def test_recovery_statuses_without_thoughts_do_not_show_restore_failed_message(
+    page, test_workflow, conversation_utils, execution_status
+):
+    """A turn with no thoughts and no output in a recovery status is not a failed restore.
+
+    The turn has no thoughts on purpose: the UI shows the restore-failed message only for
+    such a turn, so this is the case where a status missing from its running-like list would
+    show the message (the "Not Started" case above is the positive control).
+    """
+    created_conv = conversation_utils.create_conversation(
+        initial_assistant_id=test_workflow.id,
+        is_workflow_conversation=True,
+    )
+    conversation_id = created_conv["id"]
+
+    try:
+        chat_page = ChatPage(page)
+        chat_page.intercept_conversation_with_execution_status(
+            conversation_id, test_workflow.id, execution_status
+        )
+        chat_page.navigate_to(conversation_id)
+
+        chat_page.should_have_assistant_turn_visible()
         chat_page.should_not_have_workflow_restore_failed_message()
     finally:
         try:

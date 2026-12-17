@@ -2799,6 +2799,12 @@ class ChatPage(BasePage):
         return self
 
     @step
+    def should_have_assistant_turn_visible(self, timeout: int = 15000):
+        """Wait for the assistant turn, so a later "absent" check runs on a rendered turn."""
+        expect(self.assistant_turn.last).to_be_visible(timeout=timeout)
+        return self
+
+    @step
     def should_not_have_in_progress_thought_visible(self, timeout: int = 15000):
         """Wait for the assistant message and verify no thought is in progress."""
         expect(self.assistant_turn.last).to_be_visible(timeout=timeout)
