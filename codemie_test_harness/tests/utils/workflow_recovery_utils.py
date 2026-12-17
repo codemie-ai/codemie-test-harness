@@ -57,29 +57,6 @@ STUB_HTTP_TIMEOUT = 10
 # Connect and read timeouts of the HTTP calls in teardown.
 CLEANUP_HTTP_TIMEOUT = (5, 15)
 
-RECOVERY_FEATURE_ID = "features:workflowRecovery"
-
-
-def is_recovery_enabled() -> bool:
-    """Whether the stand has the workflow recovery feature on, read from the public `/v1/config`.
-
-    A missing component or an unreadable answer counts as off.
-    """
-    try:
-        response = requests.get(
-            f"{API_DOMAIN.rstrip('/')}/v1/config",
-            timeout=STUB_HTTP_TIMEOUT,
-            verify=VERIFY_SSL,
-        )
-        response.raise_for_status()
-        components = response.json()
-    except (requests.RequestException, ValueError):
-        return False
-    for component in components if isinstance(components, list) else []:
-        if component.get("id") == RECOVERY_FEATURE_ID:
-            return bool((component.get("settings") or {}).get("enabled"))
-    return False
-
 
 class Deadline:
     """One time budget shared by the waits of a single test."""

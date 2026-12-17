@@ -57,7 +57,6 @@ from codemie_test_harness.tests.utils.workflow_recovery_utils import (
     Deadline,
     McpStub,
     WorkflowRecoveryUtils,
-    is_recovery_enabled,
     status_of,
 )
 
@@ -88,16 +87,18 @@ RESUME_BUDGET = 2 * RECOVERY_TIMEOUT
 # The pytest limit of one test covers its waits plus setup and observation time.
 TEST_TIMEOUT = RECOVERY_TIMEOUT + 120
 
+RECOVERY_CAPABILITY = "features:workflowRecovery"
+
 # Recovery needs the enterprise package, so the enterprise preset selects these checks.
 pytestmark = [
     pytest.mark.enterprise,
-    pytest.mark.requires_capability("features:workflowRecovery"),
+    pytest.mark.requires_capability(RECOVERY_CAPABILITY),
     pytest.mark.timeout(TEST_TIMEOUT),
 ]
 
 
 @pytest.fixture(scope="module")
-def mcp_stub():
+def mcp_stub(resolver_runtime_capabilities):
     stub_url = CredentialsManager.get_parameter("WORKFLOW_RECOVERY_STUB_URL", "")
     if not stub_url:
         pytest.skip(
@@ -106,7 +107,8 @@ def mcp_stub():
     stub = McpStub(stub_url)
     if not stub.is_healthy():
         pytest.skip("the MCP stub of the multi-pod stack does not answer on /health")
-    if not is_recovery_enabled():
+    # The capability comes from the one /v1/config read of the session, not a second request.
+    if not resolver_runtime_capabilities.get(RECOVERY_CAPABILITY):
         pytest.skip("workflow recovery is off on this stand (/v1/config)")
     return stub
 
