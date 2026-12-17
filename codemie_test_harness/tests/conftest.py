@@ -18,6 +18,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -48,6 +49,9 @@ from codemie_sdk.models.integration import (
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode, Workflow
 from codemie_test_harness import capability_gate
 from codemie_test_harness.tests.utils.categories_utils import CategoriesUtils
+from codemie_test_harness.tests.utils.category_usage_utils import (
+    CategoryUsageSeeder,
+)
 from requests import HTTPError
 
 from codemie_test_harness.tests import (
@@ -1046,6 +1050,23 @@ def hosted_temp_category(categories_utils):
             logger.warning(f"Failed to delete category {category_id}: {error}")
 
 
+@pytest.fixture
+def category_usage(
+    categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+):
+    """Categories created for the test and the items that use them; see ``CategoryUsageSeeder``.
+
+    After the test the items are unpublished and deleted, then the categories. Category creation
+    and deletion need an administrator, which the session client is; hosted apps belong to a
+    fresh plain user from ``hosted_people``, removed after this fixture's cleanup.
+    """
+    seeder = CategoryUsageSeeder(
+        categories_utils, assistant_utils, workflow_utils, hosted_people, default_llm
+    )
+    yield seeder
+    seeder.cleanup()
+
+
 # Role fixtures. Each yields a LoggedInUser (email, password, user_id, client) of a fresh
 # user, created through keycloak_utils (local IdP or Keycloak, by domain) and deleted after
 # the test. A test that needs two users of one role takes the second_* fixture as well.
@@ -1390,7 +1411,9 @@ def _module_user_client(keycloak_utils, user_utils, label, **role):
     with new_logged_in_user(keycloak_utils, user_email(label), admin=False) as user:
         if role:
             user_utils.update_admin_user(user.user_id, **role)
-            UserUtils(user.client).wait_until_user_management_effective()
+            UserUtils(user.client).wait_until_user_management_effective(
+                changed_at=time.monotonic()
+            )
         yield user.client
 
 
