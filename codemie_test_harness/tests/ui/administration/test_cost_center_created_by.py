@@ -83,7 +83,7 @@ def test_cost_center_details_and_linked_projects_show_creator_name(
     "acting_credentials",
     [
         pytest.param("cli_auditor", id="auditor", marks=pytest.mark.auditor),
-        pytest.param("cli_maintainer", id="maintainer"),
+        pytest.param("maintainer", id="maintainer"),
     ],
     indirect=True,
 )
