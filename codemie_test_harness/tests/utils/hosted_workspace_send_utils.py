@@ -14,8 +14,8 @@
 
 """Chat workspaces for the "send to hosted applications" tests, built without a model turn.
 
-``ChatWorkspaceSeeder`` creates a conversation, gives it one user message (carrying the chat
-uploads, when there are any), creates its workspace and writes the files into it through the API.
+``ChatWorkspaceSeeder`` creates a conversation, gives it one completed turn (a user message carrying the chat
+uploads, when there are any, and a reply), creates its workspace and writes the files into it through the API.
 The same seeder serves the API tests and the UI tests, so a chat holds exactly the files the test
 names. ``RawHostedRequest`` posts to the hosted-applications API the way the SDK does not: with a
 header left out, with no login, or with a foreign ``Origin``.
@@ -52,6 +52,7 @@ from codemie_test_harness.tests.utils.workspace_script_utils import upload_text_
 logger = logging.getLogger(__name__)
 
 SEED_MESSAGE = "Chat seeded by an automated test"
+SEED_REPLY = "Chat seeded by an automated test, reply"
 REQUEST_TIMEOUT_SECONDS = 60
 HOSTED_BASE = "/v1/hosted-applications"
 WORKSPACE_SENDS_PATH = f"{HOSTED_BASE}/workspace-sends"
@@ -83,7 +84,7 @@ class ChatWorkspaceSeeder(BaseUtils):
 
         ``files`` maps a workspace path to its text; they are written the way the workspace panel
         writes, so they are not listed as uploaded to the chat. ``uploads`` maps a file name to its
-        text; each is uploaded and attached to the conversation's one user message, so the workspace
+        text; each is uploaded and attached to the conversation's user message, so the workspace
         lists it at the root as uploaded to the chat. Without an ``assistant_id`` the history route's
         documented placeholder for imports names the message's assistant.
         """
@@ -109,7 +110,17 @@ class ChatWorkspaceSeeder(BaseUtils):
                     historyIndex=0,
                     date=datetime.now(),
                     fileNames=list(upload_urls.values()),
-                )
+                ),
+                # A user message with no reply is shown as a turn still in progress, which
+                # leaves the composer read-only; the reply completes the turn.
+                HistoryItem(
+                    role="Assistant",
+                    message=SEED_REPLY,
+                    historyIndex=0,
+                    date=datetime.now(),
+                    fileNames=[],
+                    assistantId=assistant_id or CLI_IMPORT_ASSISTANT_ID,
+                ),
             ],
             assistant_id=assistant_id or CLI_IMPORT_ASSISTANT_ID,
         )
@@ -175,6 +186,9 @@ class RawHostedRequest:
             headers=headers,
             verify=VERIFY_SSL,
             timeout=REQUEST_TIMEOUT_SECONDS,
+            # A request with no login is answered by the login gateway with a redirect; following it
+            # would end on the login page with a 200 and hide the refusal.
+            allow_redirects=False,
         )
 
 

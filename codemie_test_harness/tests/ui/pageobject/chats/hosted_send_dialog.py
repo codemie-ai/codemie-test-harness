@@ -72,6 +72,15 @@ class HostedSendDialog(BasePage):
         return self.dialog.get_by_role("combobox", name="Project", exact=True)
 
     @property
+    def project_trigger(self) -> Locator:
+        """The PrimeReact multiselect that opens the project list.
+
+        The combobox input of ``project_selector`` is read-only and sits under the label container,
+        so a click has to go to the component itself, as the assistant form does.
+        """
+        return self.dialog.locator("div#project-selector.p-multiselect")
+
+    @property
     def application_picker(self) -> Locator:
         """The "Application" picker of a new version."""
         return self.dialog.locator("#hosted-send-app")
@@ -145,9 +154,10 @@ class HostedSendDialog(BasePage):
     @step
     def choose_project(self, project: str):
         """Pick the project of the new application by searching the project list."""
-        self.project_selector.click()
+        self.project_trigger.click()
         self.page.get_by_role("searchbox", name="Search for project").fill(project)
         self.project_option(project).click()
+        expect(self.project_selector).to_have_value(re.compile(re.escape(project)))
         return self
 
     @step
@@ -333,6 +343,7 @@ class HostedSendDialog(BasePage):
     @step
     def should_not_offer_application(self, name: str):
         """Verify the open picker does not list this application."""
-        expect(self.page.get_by_role("option").first).to_be_visible()
+        picker_options = self.page.get_by_role("listbox").get_by_role("option")
+        expect(picker_options.first).to_be_visible()
         expect(self.application_option(name)).to_have_count(0)
         return self

@@ -35,6 +35,10 @@ from codemie_test_harness.tests.utils.hosted_workspace_send_utils import (
 
 WORKSPACE_SEND_INVALID_CODE = "WORKSPACE_SEND_INVALID"
 PROJECT_ACCESS_DENIED_CODE = "PROJECT_ACCESS_DENIED"
+# A hosted request that fails validation is refused with this code, naming each field by its location.
+INVALID_REQUEST_CODE = "INVALID_REQUEST"
+# The send key travels in this header; the refusal names it by its location, in any letter case.
+SEND_KEY_HEADER = "idempotency-key"
 # An origin that is not the web application's: a write from it is a cross-site request.
 CROSS_SITE_ORIGIN = "https://cross-site.example.com"
 
@@ -250,6 +254,11 @@ def _raw_upload(world: Any, token: str | None, origin: str | None) -> Refusal:
     )
 
 
+# On the stands the login gateway answers a request with no login itself, with a redirect to its
+# sign-in page, before the API could answer 401.
+GATEWAY_REDIRECT_STATUS = 302
+
+
 @dataclass(frozen=True)
 class RefusedCaller:
     """A caller the hosted-applications API turns away: how it sends, how it uploads, and the status."""
@@ -264,7 +273,7 @@ REFUSED_CALLERS = [
     RefusedCaller("external-account", 403, _external_send, _external_upload),
     RefusedCaller(
         "no-login",
-        401,
+        GATEWAY_REDIRECT_STATUS,
         lambda world: _raw_send(world, None, None),
         lambda world: _raw_upload(world, None, None),
     ),

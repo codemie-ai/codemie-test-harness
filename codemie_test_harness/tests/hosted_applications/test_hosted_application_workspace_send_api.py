@@ -27,10 +27,12 @@ from hamcrest import (
     equal_to,
     has_entries,
     has_item,
+    greater_than_or_equal_to,
     has_items,
     has_length,
     is_,
     is_not,
+    less_than,
     none,
 )
 from requests import HTTPError
@@ -45,9 +47,11 @@ from codemie_test_harness.tests.test_data.hosted_workspace_send_test_data import
     FOLDER_SEND_ENTRIES,
     FOLDER_SEND_SELECTED,
     INVALID_SELECTION_FILES,
+    INVALID_REQUEST_CODE,
     INVALID_SELECTIONS,
     REFUSED_CALLERS,
     REFUSED_SENDS,
+    SEND_KEY_HEADER,
     WORKSPACE_SEND_INVALID_CODE,
     folder_send_files,
 )
@@ -60,6 +64,7 @@ from codemie_test_harness.tests.utils.hosted_application_utils import (
 from codemie_test_harness.tests.utils.hosted_workspace_send_utils import (
     WORKSPACE_SENDS_PATH,
     RawHostedRequest,
+    Refusal,
     new_send_key,
     zip_entries,
 )
@@ -424,27 +429,47 @@ def test_send_without_a_send_key_is_refused_and_creates_nothing(
     chat = workspace_chats(hosted_owner).seed({"index.html": html_page("no-key")})
     ids_before = hosted_owner.apps.all_app_ids()
 
-    response = RawHostedRequest(hosted_owner.client.token).post(
-        WORKSPACE_SENDS_PATH,
-        {
-            "conversation_id": chat.conversation_id,
-            "mode": "file",
-            "folder": "",
-            "paths": ["index.html"],
-            "new_app": {
-                "name": get_random_name(),
-                "description": "Application created by an automated test",
-                "project": hosted_owner.personal_project,
-            },
+    body = {
+        "conversation_id": chat.conversation_id,
+        "mode": "file",
+        "folder": "",
+        "paths": ["index.html"],
+        "new_app": {
+            "name": get_random_name(),
+            "description": "Application created by an automated test",
+            "project": hosted_owner.personal_project,
         },
-    )
+    }
+    request = RawHostedRequest(hosted_owner.client.token)
 
-    assert_that(response.status_code, equal_to(422), "the request is refused")
+    response = request.post(WORKSPACE_SENDS_PATH, body)
+
+    refusal = Refusal.of_response(response)
+    assert_that(refusal.status, equal_to(422), "the request is refused")
+    assert_that(refusal.code, equal_to(INVALID_REQUEST_CODE), "as an invalid request")
+    fields = response.json()["error"]["details"]["fields"]
+    assert_that(
+        [[part.lower() for part in field["location"]] for field in fields],
+        equal_to([["header", SEND_KEY_HEADER]]),
+        "the only invalid part is the send key header",
+    )
     assert_that(
         hosted_owner.apps.all_app_ids(),
         equal_to(ids_before),
         "no application was created",
     )
+
+    # Control: the same body with a send key is accepted, so the key was the only thing missing.
+    accepted = request.post(WORKSPACE_SENDS_PATH, body, idempotency_key=new_send_key())
+    for app_id in hosted_owner.apps.all_app_ids():
+        if app_id not in ids_before:
+            hosted_owner.apps.track(app_id)
+    assert_that(
+        accepted.status_code,
+        is_(greater_than_or_equal_to(200)),
+        "the same body with a send key is sent",
+    )
+    assert_that(accepted.status_code, is_(less_than(300)), "and is accepted")
 
 
 @pytest.mark.requires_capability(CAPABILITY)
