@@ -90,11 +90,12 @@ TEST_TIMEOUT = RECOVERY_TIMEOUT + 120
 RECOVERY_CAPABILITY = "features:workflowRecovery"
 
 # Recovery needs the enterprise package, so the enterprise preset selects these checks.
+# The capability gate sits on the live tests only: the checks of the helpers need no stand.
 pytestmark = [
     pytest.mark.enterprise,
-    pytest.mark.requires_capability(RECOVERY_CAPABILITY),
     pytest.mark.timeout(TEST_TIMEOUT),
 ]
+requires_recovery = pytest.mark.requires_capability(RECOVERY_CAPABILITY)
 
 
 @pytest.fixture(scope="module")
@@ -181,11 +182,15 @@ WELL_FORMED_RECOVERY = {
 }
 
 
+@pytest.mark.workflow
+@pytest.mark.api
 def test_recovery_object_check_accepts_well_formed_and_null_values():
     _assert_recovery_object({"recovery": WELL_FORMED_RECOVERY})
     _assert_recovery_object({"recovery": dict.fromkeys(RECOVERY_KEYS)})
 
 
+@pytest.mark.workflow
+@pytest.mark.api
 @pytest.mark.parametrize(
     "field,bad_value",
     [
@@ -203,6 +208,8 @@ def test_recovery_object_check_rejects_malformed_value(field, bad_value):
         )
 
 
+@pytest.mark.workflow
+@pytest.mark.api
 def test_wait_for_status_accepts_an_on_time_read():
     utils = WorkflowRecoveryUtils(client=None)
     execution = utils.wait_for_status(
@@ -215,6 +222,8 @@ def test_wait_for_status_accepts_an_on_time_read():
     assert_that(status_of(execution), equal_to(NEEDS_TRIAGE))
 
 
+@pytest.mark.workflow
+@pytest.mark.api
 def test_wait_for_status_rejects_a_read_that_returns_after_the_deadline():
     utils = WorkflowRecoveryUtils(client=None)
 
@@ -236,6 +245,7 @@ def _assert_recovery_absent_on_list(recovery_utils, workflow_id, execution_id):
 
 
 @pytest.mark.workflow
+@requires_recovery
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 def test_rate_limited_step_with_short_retry_after_is_retried_inline(
@@ -262,6 +272,7 @@ def test_rate_limited_step_with_short_retry_after_is_retried_inline(
 
 
 @pytest.mark.workflow
+@requires_recovery
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 def test_rate_limited_step_with_long_retry_after_is_handed_over_and_can_be_aborted(
@@ -294,6 +305,7 @@ def test_rate_limited_step_with_long_retry_after_is_handed_over_and_can_be_abort
 
 
 @pytest.mark.workflow
+@requires_recovery
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 @pytest.mark.timeout(RESUME_BUDGET + 120)
@@ -331,6 +343,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
 
 
 @pytest.mark.workflow
+@requires_recovery
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
@@ -365,6 +378,7 @@ def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
 
 
 @pytest.mark.workflow
+@requires_recovery
 @pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
 @pytest.mark.api
 def test_step_failing_with_503_stops_in_triage_and_operator_can_abort(
