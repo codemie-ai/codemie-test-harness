@@ -176,8 +176,10 @@ def test_recovering_execution_shows_in_progress_thought_after_reload(
 ):
     """A recovering workflow turn shows an in-progress thought after reload.
 
-    The restore-failed message is absent. The conversation response is intercepted
-    because the status has no producer yet and the pinned SDK does not know it.
+    The conversation response is intercepted: the status comes from the backend only while a
+    step is handed over, and a run cannot be held in it long enough to reload the page.
+    The restore-failed message is not asserted here: the UI hides it when the turn has
+    thoughts, so this turn cannot show it. The turn without thoughts is the case below.
     """
     created_conv = conversation_utils.create_conversation(
         initial_assistant_id=test_workflow.id,
@@ -211,7 +213,10 @@ def test_recovering_execution_shows_in_progress_thought_after_reload(
 def test_needs_triage_execution_does_not_show_in_progress_thought_after_reload(
     page, test_workflow, conversation_utils
 ):
-    """A workflow turn awaiting triage shows neither in-progress nor restore-failed."""
+    """A workflow turn awaiting triage shows no in-progress thought, although its thought is open.
+
+    The restore-failed message is not asserted here: the turn has thoughts, so the UI hides it.
+    """
     created_conv = conversation_utils.create_conversation(
         initial_assistant_id=test_workflow.id,
         is_workflow_conversation=True,
