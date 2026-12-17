@@ -21,7 +21,8 @@ is set, the stub answers on `/health` and the stand reports the workflow recover
 as enabled on `/v1/config`.
 
 Only the API contract is asserted: the statuses RECOVERING, NEEDS_TRIAGE and ABORTED, the
-shape of the `recovery` object on the single-execution GET (absent on the list), the answers
+shape of the `recovery` object on the single-execution GET, the `recovery` key of every list item
+(the triage reason for NEEDS_TRIAGE, null once the run succeeded or was aborted), the answers
 of resume and abort. Reason texts, exact timings and log or metric names are not asserted.
 """
 
@@ -34,7 +35,6 @@ from hamcrest import (
     equal_to,
     greater_than,
     has_item,
-    has_length,
     instance_of,
     is_,
     is_not,
@@ -277,13 +277,120 @@ def test_wait_for_status_returns_a_failed_end_so_the_wanted_status_check_fails()
         assert_that(status_of(execution), equal_to(SUCCEEDED))
 
 
-def _assert_recovery_absent_on_list(recovery_utils, workflow_id, execution_id):
-    items = recovery_utils.list_executions(workflow_id)
-    ours = [item for item in items if item.get("execution_id") == execution_id]
-    assert_that(ours, has_length(1), "the run is on the list")
+def _assert_list_item_shows_triage_reason(item: dict, reason):
+    """A list item of a run in NEEDS_TRIAGE carries the same reason as the single GET.
+
+    The list view comes from the row only, so the record fields stay null on it.
+    """
+    assert_that("recovery" in item, is_(True), "list items carry the recovery key")
+    recovery = item["recovery"]
     assert_that(
-        "recovery" in ours[0], is_(False), "list items carry no recovery object"
+        recovery, instance_of(dict), "a triaged list item has a recovery object"
     )
+    assert_that(
+        recovery.get("reason"), equal_to(reason), "list reason is the triage reason"
+    )
+    assert_that(recovery.get("interrupted_step"), equal_to(None))
+    assert_that(recovery.get("computed_next_attempt_at"), equal_to(None))
+
+
+def _assert_list_item_has_no_recovery(item: dict):
+    """A list item of a run that is not in triage carries `recovery: null`, the key present."""
+    assert_that("recovery" in item, is_(True), "list items carry the recovery key")
+    assert_that(item["recovery"], equal_to(None))
+
+
+def _assert_triage_reason_on_list(recovery_utils, workflow_id, execution_id, triage):
+    """Read the list and check that its item shows the reason the single GET gave."""
+    reason = triage["recovery"]["reason"]
+    assert_that(reason, instance_of(str), "the triaged run has a reason")
+    item = recovery_utils.list_item(workflow_id, execution_id)
+    _assert_list_item_shows_triage_reason(item, reason)
+
+
+def _assert_recovering_list_item_has_no_reason(item: dict):
+    """In RECOVERING the list item has the recovery key; a triage reason is set only in NEEDS_TRIAGE."""
+    assert_that("recovery" in item, is_(True), "list items carry the recovery key")
+    if item["recovery"] is not None:
+        assert_that(item["recovery"].get("reason"), equal_to(None))
+
+
+def _assert_no_recovery_on_list(recovery_utils, workflow_id, execution_id):
+    _assert_list_item_has_no_recovery(
+        recovery_utils.list_item(workflow_id, execution_id)
+    )
+
+
+TRIAGE_ITEM = {
+    "execution_id": "ex",
+    "recovery": {
+        "reason": "step_error",
+        "interrupted_step": None,
+        "attempt": 1,
+        "last_checkpoint_at": None,
+        "computed_next_attempt_at": None,
+    },
+}
+
+
+@pytest.mark.workflow
+@pytest.mark.api
+def test_list_item_checks_accept_a_well_formed_item():
+    _assert_list_item_shows_triage_reason(TRIAGE_ITEM, "step_error")
+    _assert_list_item_has_no_recovery({"execution_id": "ex", "recovery": None})
+
+
+@pytest.mark.workflow
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"execution_id": "ex"},
+        {"execution_id": "ex", "recovery": None},
+        {
+            "execution_id": "ex",
+            "recovery": {**TRIAGE_ITEM["recovery"], "reason": "other"},
+        },
+        {"execution_id": "ex", "recovery": {**TRIAGE_ITEM["recovery"], "reason": None}},
+        {
+            "execution_id": "ex",
+            "recovery": {**TRIAGE_ITEM["recovery"], "interrupted_step": "step2"},
+        },
+        {
+            "execution_id": "ex",
+            "recovery": {
+                **TRIAGE_ITEM["recovery"],
+                "computed_next_attempt_at": "2026-12-16T10:00:00Z",
+            },
+        },
+    ],
+    ids=[
+        "no-key",
+        "null",
+        "other-reason",
+        "null-reason",
+        "step-set",
+        "next-attempt-set",
+    ],
+)
+def test_list_triage_check_rejects_a_forged_item(item):
+    with pytest.raises(AssertionError):
+        _assert_list_item_shows_triage_reason(item, "step_error")
+
+
+@pytest.mark.workflow
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"execution_id": "ex"},
+        {"execution_id": "ex", "recovery": TRIAGE_ITEM["recovery"]},
+    ],
+    ids=["no-key", "with-recovery"],
+)
+def test_list_no_recovery_check_rejects_a_forged_item(item):
+    with pytest.raises(AssertionError):
+        _assert_list_item_has_no_recovery(item)
 
 
 @pytest.mark.workflow
@@ -312,6 +419,7 @@ def test_rate_limited_step_with_short_retry_after_is_retried_inline(
     # The rate limit clears inside the inline wait, so the controlled workflow succeeds: any
     # other end, FAILED included, means the retry did not recover.
     assert_that(status_of(final), equal_to(SUCCEEDED))
+    _assert_no_recovery_on_list(recovery_utils, workflow.id, execution_id)
     assert_that(mcp_stub.calls(key), greater_than(1), "the stub saw a retry")
 
 
@@ -340,12 +448,15 @@ def test_rate_limited_step_with_long_retry_after_is_handed_over_and_can_be_abort
     interrupted_step = recovering["recovery"]["interrupted_step"]
     if interrupted_step is not None:
         assert_that(interrupted_step, equal_to("step2"))
-    _assert_recovery_absent_on_list(recovery_utils, workflow.id, execution_id)
+    _assert_recovering_list_item_has_no_reason(
+        recovery_utils.list_item(workflow.id, execution_id)
+    )
 
     response = recovery_utils.abort(workflow.id, execution_id)
     assert_that(response.status_code, equal_to(200))
     aborted = recovery_utils.get(workflow.id, execution_id)
     assert_that(status_of(aborted), equal_to(ABORTED))
+    _assert_no_recovery_on_list(recovery_utils, workflow.id, execution_id)
 
 
 @pytest.mark.workflow
@@ -365,7 +476,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
     )
     assert_that(status_of(triage), equal_to(NEEDS_TRIAGE))
     _assert_recovery_object(triage)
-    _assert_recovery_absent_on_list(recovery_utils, workflow.id, execution_id)
+    _assert_triage_reason_on_list(recovery_utils, workflow.id, execution_id, triage)
 
     calls_before_resume = mcp_stub.settled_calls(key)
     assert_that(calls_before_resume, greater_than(0), "the stub saw the failing step")
@@ -384,6 +495,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
     # The stub keeps answering 503, so the run stops in triage again and does not succeed.
     assert_that(status_of(after), equal_to(NEEDS_TRIAGE))
     _assert_recovery_object(after)
+    _assert_triage_reason_on_list(recovery_utils, workflow.id, execution_id, after)
 
 
 def _check_single_attempt_stops_in_triage_with_a_reason(
@@ -409,6 +521,7 @@ def _check_single_attempt_stops_in_triage_with_a_reason(
     reason = triage["recovery"]["reason"]
     assert_that(reason, instance_of(str))
     assert_that(len(reason), greater_than(0))
+    _assert_triage_reason_on_list(recovery_utils, workflow.id, execution_id, triage)
     assert_that(mcp_stub.settled_calls(key), equal_to(1), "one attempt, no retry")
 
 
@@ -457,6 +570,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_abort(
         workflow.id, execution_id, {NEEDS_TRIAGE}, timeout=RECOVERY_TIMEOUT
     )
     assert_that(status_of(triage), equal_to(NEEDS_TRIAGE))
+    _assert_triage_reason_on_list(recovery_utils, workflow.id, execution_id, triage)
 
     # The count is taken before the abort, once the run waits in triage: a retry that starts
     # right after the abort is then a change of this fixed count and not a new baseline.
@@ -467,6 +581,7 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_abort(
     assert_that(response.status_code, equal_to(200))
     aborted = recovery_utils.get(workflow.id, execution_id)
     assert_that(status_of(aborted), equal_to(ABORTED))
+    _assert_no_recovery_on_list(recovery_utils, workflow.id, execution_id)
 
     # Nothing launches the step again once the run is aborted: no increase through the end.
     mcp_stub.assert_calls_stay(

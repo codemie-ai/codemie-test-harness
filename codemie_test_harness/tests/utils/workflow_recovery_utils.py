@@ -222,6 +222,18 @@ class WorkflowRecoveryUtils:
         body = response.json()
         return body if isinstance(body, list) else body.get("data", [])
 
+    def list_item(self, workflow_id: str, execution_id: str) -> dict:
+        """The one list item of this execution, as the list GET returns it."""
+        ours = [
+            item
+            for item in self.list_executions(workflow_id)
+            if item.get("execution_id") == execution_id
+        ]
+        assert len(ours) == 1, (
+            f"Expected one list item for execution {execution_id}, got {len(ours)}"
+        )
+        return ours[0]
+
     def resume(self, workflow_id: str, execution_id: str) -> requests.Response:
         return self._http().put(
             f"/v1/workflows/{workflow_id}/executions/{execution_id}/resume",
