@@ -26,6 +26,7 @@ trail the browser shows from the SDK.
 """
 
 import contextlib
+from collections import Counter
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Dict, List
@@ -36,20 +37,31 @@ from hamcrest import assert_that, empty, equal_to, not_
 
 from codemie_test_harness.tests.test_data.project_activity_test_data import (
     ADMIN_UPDATES,
+    ENFORCEMENT_EVENT,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
+    ASSIGNED_EVENT_TYPE,
     BUDGET_CATEGORY,
+    BUDGET_REBALANCED_EVENT_TYPE,
+    BUDGET_RESET_EVENT_TYPE,
+    BUDGET_UPDATED_EVENT_TYPE,
     CHARGEBACK_COST_CENTER,
     CHARGEBACK_PROJECT,
     DEFAULT_PAGE_SIZE,
     EVEN_SPLIT,
+    GROUP_DELETED_EVENT_TYPE,
+    GROUP_REBALANCED_EVENT_TYPE,
+    GROUP_RESET_EVENT_TYPE,
     GROUP_UPDATE_DESCRIPTION,
     GROUP_UPDATE_DURATION,
     GROUP_UPDATE_MAX_BUDGET,
     GROUP_UPDATE_SOFT_BUDGET,
+    GROUP_UPDATED_EVENT_TYPE,
     MEMBER_ALLOCATED_MAX_BUDGET,
     MEMBER_ALLOCATED_SOFT_BUDGET,
+    MEMBER_OVERRIDDEN_EVENT_TYPE,
+    MEMBER_OVERRIDE_CLEARED_EVENT_TYPE,
     PAGE_OVERFLOW_MARGIN,
     PROJECT_DESCRIPTION,
     PROJECT_DISPLAY_NAME,
@@ -372,17 +384,36 @@ class TrailRecorder:
             self._instance_id, sort_dir="desc"
         )
 
-    def run(self, step_name: str, call, *args, **kwargs):
-        """Make `call`, wait for its events and keep them under `step_name`."""
+    def run(self, step_name: str, call, *args, expect_types=(), **kwargs):
+        """Make `call`, wait for its events and keep them under `step_name`.
+
+        `expect_types` are the event types the call records, one entry per event (a type listed
+        twice must appear twice). The recorder waits until every one of them has been read,
+        and fails naming the missing types once `EVENT_RECORD_WAIT` seconds have passed. With
+        no `expect_types` it waits for at least one new event.
+        """
+        expected = Counter(expect_types)
         known = {event.id for event in self._read()}
         result = call(*args, **kwargs)
+
+        def missing(events) -> Counter:
+            return expected - Counter(event.event_type for event in events)
+
         recorded = poll_until(
             lambda: [event for event in self._read() if event.id not in known],
-            bool,
+            lambda events: bool(events) and not missing(events),
             timeout=EVENT_RECORD_WAIT,
             interval=1.0,
         )
         assert_that(recorded, not_(empty()), f"step {step_name!r} records an event")
+        still_missing = sorted(missing(recorded).elements())
+        assert_that(
+            still_missing,
+            empty(),
+            f"step {step_name!r} records every expected event within "
+            f"{EVENT_RECORD_WAIT}s; missing {still_missing}, "
+            f"recorded {sorted(event.event_type for event in recorded)}",
+        )
         self.steps[step_name] = recorded
         return result
 
@@ -525,6 +556,7 @@ def member_trail(history_project, platform_user, project_utils, client, activity
         name,
         user_id,
         is_project_admin=False,
+        expect_types=[ASSIGNED_EVENT_TYPE],
     )
     recorder.run(
         "role",
@@ -570,7 +602,11 @@ def budget_switch_trail(
     recorder = TrailRecorder(activity_utils, history_project.instance_id)
     initial = group_amounts(admin_project_budget_utils.get_group(group_id))
     recorder.run(
-        "enforcement_on", project_utils.set_enforce_member_spend_limits, name, True
+        "enforcement_on",
+        project_utils.set_enforce_member_spend_limits,
+        name,
+        True,
+        expect_types=[ENFORCEMENT_EVENT],
     )
     recorder.run(
         "total_change",
@@ -578,6 +614,7 @@ def budget_switch_trail(
         group_id,
         RAISED_GROUP_TOTAL,
         EVEN_SPLIT,
+        expect_types=[GROUP_UPDATED_EVENT_TYPE, BUDGET_UPDATED_EVENT_TYPE],
     )
     raised = group_amounts(admin_project_budget_utils.get_group(group_id))
     recorder.run(
@@ -585,10 +622,15 @@ def budget_switch_trail(
         admin_project_budget_utils.update_group_split,
         group_id,
         UNEVEN_SPLIT,
+        expect_types=[GROUP_UPDATED_EVENT_TYPE, BUDGET_UPDATED_EVENT_TYPE],
     )
     split = group_amounts(admin_project_budget_utils.get_group(group_id))
     recorder.run(
-        "enforcement_off", project_utils.set_enforce_member_spend_limits, name, False
+        "enforcement_off",
+        project_utils.set_enforce_member_spend_limits,
+        name,
+        False,
+        expect_types=[ENFORCEMENT_EVENT],
     )
     return recorder.trail(
         name,
@@ -621,12 +663,16 @@ def budget_actions_trail(
     assert_that(permitted, equal_to(True), "the member allocation accepts an override")
     recorder = TrailRecorder(activity_utils, history_project.instance_id)
     recorder.run(
-        "rebalance_budget", admin_project_budget_utils.rebalance_budget, budget_id
+        "rebalance_budget",
+        admin_project_budget_utils.rebalance_budget,
+        budget_id,
+        expect_types=[BUDGET_REBALANCED_EVENT_TYPE],
     )
     recorder.run(
         "rebalance_group",
         admin_project_budget_utils.rebalance_budget_group,
         budget.group_id,
+        expect_types=[GROUP_REBALANCED_EVENT_TYPE],
     )
     recorder.run(
         "override",
@@ -635,21 +681,36 @@ def budget_actions_trail(
         member_id,
         MEMBER_ALLOCATED_MAX_BUDGET,
         MEMBER_ALLOCATED_SOFT_BUDGET,
+        expect_types=[MEMBER_OVERRIDDEN_EVENT_TYPE],
     )
     recorder.run(
         "clear_override",
         admin_project_budget_utils.clear_member_override,
         budget_id,
         member_id,
+        expect_types=[MEMBER_OVERRIDE_CLEARED_EVENT_TYPE],
     )
-    recorder.run("reset_budget", admin_project_budget_utils.reset_budget, budget_id)
     recorder.run(
-        "reset_group", admin_project_budget_utils.reset_budget_group, budget.group_id
+        "reset_budget",
+        admin_project_budget_utils.reset_budget,
+        budget_id,
+        expect_types=[BUDGET_RESET_EVENT_TYPE],
+    )
+    recorder.run(
+        "reset_group",
+        admin_project_budget_utils.reset_budget_group,
+        budget.group_id,
+        expect_types=[GROUP_RESET_EVENT_TYPE],
     )
     recorder.run(
         "remove_member", project_utils.remove_user_from_project, name, member_id
     )
-    recorder.run("delete_group", project_budget_groups.delete, budget)
+    recorder.run(
+        "delete_group",
+        project_budget_groups.delete,
+        budget,
+        expect_types=[GROUP_DELETED_EVENT_TYPE],
+    )
     return recorder.trail(
         name,
         member_id=member_id,

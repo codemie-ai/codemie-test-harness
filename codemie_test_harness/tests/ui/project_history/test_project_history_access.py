@@ -59,6 +59,7 @@ def test_maintainer_and_project_admin_see_the_same_history(
     audit.should_show_total(len(events))
     audit.should_list_events(events)
     audit.should_show_no_internal_values()
+    audit.should_show_no_raw_json()
 
 
 # @case project-audit-tab_TC_011

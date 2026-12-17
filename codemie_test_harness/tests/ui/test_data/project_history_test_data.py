@@ -120,6 +120,9 @@ MEMBER_OVERRIDE_CLEARED_EVENT_TYPE = "budget.member_allocation.override_cleared"
 DESCRIPTION_CHANGED_TEXT = "Description changed"
 CATEGORY_ALLOCATION_CHANGED_TEXT = "Category allocation changed"
 ACTOR_ID_LABEL = "Actor ID"
+# The label of a changed cost center on the stand (recon-report.md): the field change is not
+# upper-cased like the attribute rows ('Actor ID'; the member row reads 'User id').
+COST_CENTER_CHANGE_LABEL = "Cost center id"
 # Never shown in a Values cell: plumbing attributes and the domain of the event.
 HIDDEN_VALUES_TEXT = re.compile(r"Correlation|currency|Domain", re.IGNORECASE)
 
@@ -263,8 +266,8 @@ def _fragment(value) -> str:
 
 
 def _label(label: str) -> str:
-    """A field label as a regex; 'ID' also matches 'Id' and 'id', as the build may show either."""
-    return re.sub(r"(?<![A-Za-z])ID(?![A-Za-z])", "[Ii][Dd]", re.escape(label))
+    """A field label as a regex that matches it as it is written, case included."""
+    return re.escape(label)
 
 
 def models_text(models: list[str]) -> re.Pattern:

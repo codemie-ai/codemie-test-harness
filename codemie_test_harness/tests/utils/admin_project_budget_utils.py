@@ -118,28 +118,13 @@ class AdminProjectBudgetUtils(BaseUtils):
         return resp.json()
 
     def reset_budget(self, budget_id: str) -> dict:
-        """Reset the spend counters of one project budget (maintainer only).
-
-        The SDK has no call for it, so this goes through the route directly, like
-        ``rebalance_budget``.
-        """
-        resp = requests.post(
-            f"{API_DOMAIN}/v1/admin/project-budgets/{budget_id}/reset",
-            headers=self._headers,
-            verify=VERIFY_SSL,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        """Reset the spend counters of one project budget (maintainer only), through the SDK."""
+        return self.client.project_budgets.reset(budget_id)
 
     def reset_budget_group(self, group_id: str) -> dict:
-        """Reset the spend counters of every category budget of a group (maintainer only)."""
-        resp = requests.post(
-            f"{API_DOMAIN}/v1/admin/project-budget-groups/{group_id}/reset",
-            headers=self._headers,
-            verify=VERIFY_SSL,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        """Reset the spend counters of every category budget of a group (maintainer only),
+        through the SDK."""
+        return self.client.project_budget_groups.reset(group_id)
 
     def update_group_total(
         self, group_id: str, total_amount: float, split: dict[str, float]

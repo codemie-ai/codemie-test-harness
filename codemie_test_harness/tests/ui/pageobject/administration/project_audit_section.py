@@ -59,6 +59,7 @@ VALUES_CELL_INDEX = 5
 DATE_PATTERN = re.compile(r"\d{2}/\d{2}/\d{4}")
 DATE_TIME_PATTERN = r"\d{2}/\d{2}/\d{4},?\s*\d{2}:\d{2}:\d{2}"
 MORE_BUTTON = re.compile(r"^\+\d+ more$")
+JSON_BRACES = re.compile(r"[{}]")
 ERROR_STATE_TIMEOUT = 20000
 MAX_EXPANDS = 200
 
@@ -282,6 +283,15 @@ class ProjectAuditSection(BasePage):
         return self
 
     @step
+    def should_offer_areas(self, categories):
+        """The Area dropdown offers exactly `categories` (the categories the API reports), in
+        this order."""
+        self.filter_trigger("Area").click()
+        expect(self.options).to_have_text(list(categories), timeout=10000)
+        self.close_dropdown()
+        return self
+
+    @step
     def should_not_offer_domain_filter(self):
         """There is no Domain filter."""
         expect(self.page.get_by_label(DOMAIN_FILTER_LABEL, exact=True)).to_have_count(0)
@@ -437,10 +447,19 @@ class ProjectAuditSection(BasePage):
 
     @step
     def should_show_no_internal_values(self):
-        """No Values cell shows a plumbing attribute (correlation id, currency) or a Domain row."""
-        expect(self.data_rows.first).to_be_visible(timeout=20000)
+        """No Values cell shows a plumbing attribute (correlation id, currency) or a Domain row,
+        including the rows behind '+N more'."""
+        self.expand_all_values()
         for row in self.data_rows.all():
             expect(self.values_cell(row)).not_to_contain_text(HIDDEN_VALUES_TEXT)
+        return self
+
+    @step
+    def should_show_no_raw_json(self):
+        """No Values cell shows raw JSON (a '{' or '}'), including the rows behind '+N more'."""
+        self.expand_all_values()
+        for row in self.data_rows.all():
+            expect(self.values_cell(row)).not_to_contain_text(JSON_BRACES)
         return self
 
     @step

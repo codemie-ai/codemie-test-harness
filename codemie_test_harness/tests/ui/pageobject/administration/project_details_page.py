@@ -402,7 +402,6 @@ class ProjectDetailsPage(BasePage):
         return self
 
     @step
-    @step
     def navigate_to_audit(self, project_name: str) -> ProjectAuditSection:
         """Open the Audit tab of a project directly by its URL (.../<project>/audit)."""
         self.page.goto(f"{self.BASE_PATH}/{project_name}/audit")
@@ -429,6 +428,7 @@ class ProjectDetailsPage(BasePage):
         self.page.unroute(ACTIVITY_EVENTS_LIST_URL)
         return self
 
+    @step
     def reload(self):
         """Reload the page and wait for it to settle."""
         self.refresh_page()

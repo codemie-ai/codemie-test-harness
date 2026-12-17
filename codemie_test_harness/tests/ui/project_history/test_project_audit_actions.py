@@ -42,6 +42,7 @@ from codemie_test_harness.tests.ui.test_data.project_history_test_data import (
     CATEGORY_ALLOCATION_CHANGED_TEXT,
     CHARGEBACK_COST_CENTER,
     CHARGEBACK_PROJECT,
+    COST_CENTER_CHANGE_LABEL,
     DESCRIPTION_CHANGED_TEXT,
     ENFORCEMENT_ACTION,
     GROUP_DELETED_EVENT_TYPE,
@@ -112,12 +113,16 @@ def test_settings_actions_all_appear_in_the_audit_tab(page, settings_trail):
     )
     audit.should_show_event(
         PROJECT_UPDATED_ACTION,
-        [change_line("Cost center ID", NO_VALUE, facts.cost_center_a)],
+        [change_line(COST_CENTER_CHANGE_LABEL, NO_VALUE, facts.cost_center_a)],
         area=SETTINGS_AREA,
     )
     audit.should_show_event(
         PROJECT_UPDATED_ACTION,
-        [change_line("Cost center ID", facts.cost_center_a, facts.cost_center_b)],
+        [
+            change_line(
+                COST_CENTER_CHANGE_LABEL, facts.cost_center_a, facts.cost_center_b
+            )
+        ],
         area=SETTINGS_AREA,
     )
     audit.should_show_event(
@@ -140,7 +145,7 @@ def test_settings_actions_all_appear_in_the_audit_tab(page, settings_trail):
     )
     audit.should_show_event(
         PROJECT_UPDATED_ACTION,
-        [change_line("Cost center ID", facts.cost_center_b, NO_VALUE)],
+        [change_line(COST_CENTER_CHANGE_LABEL, facts.cost_center_b, NO_VALUE)],
         area=SETTINGS_AREA,
     )
     audit.should_show_event(
@@ -314,7 +319,7 @@ def test_budget_rebalance_override_reset_and_delete_actions_appear_in_the_audit_
     project_name = attribute_line("Project name", budget_actions_trail.project_name)
     category = attribute_line("Category", BUDGET_CATEGORY)
     category_count = attribute_line("Category count", facts.category_count)
-    member = attribute_line("User ID", facts.member_id)
+    member = attribute_line("User id", facts.member_id)
     audit = open_trail(page, budget_actions_trail)
 
     # Each Action is the text the page shows for the event the call recorded: the concise

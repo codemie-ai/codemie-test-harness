@@ -24,6 +24,7 @@ Covers:
     Paging keeps the applied filter and the total
     A failed request shows an error with Retry
     The events reload after the project is saved
+    The Who column shows the actor's name over their e-mail
     A Values cell shows no Actor ID row (the actor is in the Who column)
 
 The trail is made through the API (see conftest.py) and every expectation about rows and
@@ -32,7 +33,16 @@ and not with a number written in the test.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to, greater_than, has_items, is_, less_than
+from hamcrest import (
+    assert_that,
+    empty,
+    equal_to,
+    greater_than,
+    has_items,
+    is_,
+    less_than,
+    not_,
+)
 
 from codemie_test_harness.tests.test_data.project_activity_test_data import (
     ADMIN_UPDATES,
@@ -168,6 +178,7 @@ def test_event_details_list_their_attributes_and_a_description_change_shows_one_
         area=MEMBERS_AREA,
     )
     audit.should_show_no_internal_values()
+    audit.should_show_no_raw_json()
 
 
 # @case project-audit-tab_TC_006
@@ -337,6 +348,12 @@ def test_filter_without_a_match_shows_the_empty_state_and_there_is_no_domain_fil
     audit.should_show_total(len(history_trail.events))
 
     audit.should_offer_filters()
+    assert_that(
+        metadata.categories,
+        not_(empty()),
+        "the API reports the categories the Area filter offers",
+    )
+    audit.should_offer_areas(metadata.categories)
     audit.should_not_offer_domain_filter()
 
     audit.set_from(far_future_datetime())
@@ -457,25 +474,39 @@ def test_audit_events_reload_after_a_project_save(page, history_trail, activity_
 
 
 # @case project-audit-tab_TC_014
+@AS_PROJECT_ADMIN
+@pytest.mark.activity
+@pytest.mark.project
+@pytest.mark.ui
+def test_who_column_shows_the_actors_name_over_their_email(
+    page, budget_history_trail, client
+):
+    trail, _ = budget_history_trail
+    maintainer_id = client.users.about_me().user_id
+    _, audit = open_audit(page, trail.project.name)
+    audit.should_show_total(len(trail.events))
+    assert_that(
+        {event.actor_id for event in trail.events},
+        has_items(trail.admin_user_id, maintainer_id),
+        "the trail has events of the project administrator and of the maintainer",
+    )
+
+    audit.should_show_actors(trail.events)
+
+
+# @case project-audit-tab_TC_014
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="Project Audit tab: Actor ID is shown in the Values column, duplicating the Who column",
 )
 @AS_PROJECT_ADMIN
 @pytest.mark.activity
 @pytest.mark.project
 @pytest.mark.ui
-def test_values_cells_show_no_actor_id_row_and_who_shows_the_actor(
-    page, budget_history_trail
-):
+def test_values_cells_show_no_actor_id_row(page, budget_history_trail):
     trail, _ = budget_history_trail
     _, audit = open_audit(page, trail.project.name)
     audit.should_show_total(len(trail.events))
-    assert_that(
-        {event.actor_id for event in trail.events},
-        has_items(trail.admin_user_id),
-        "the trail has events of the project administrator and of the maintainer",
-    )
 
-    audit.should_show_actors(trail.events)
     audit.should_show_no_actor_id()
