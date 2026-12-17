@@ -386,23 +386,14 @@ def test_step_failing_with_503_stops_in_triage_and_operator_can_resume(
     _assert_recovery_object(after)
 
 
-@pytest.mark.workflow
-@requires_recovery
-@pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
-@pytest.mark.api
-def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
-    run_stub_workflow, recovery_utils, mcp_stub
+def _check_single_attempt_stops_in_triage_with_a_reason(
+    run_stub_workflow, recovery_utils, mcp_stub, via_sdk
 ):
-    # The run is started and read through the SDK; the installed SDK must carry `recovery`.
-    if not recovery_utils.sdk_knows_recovery():
-        pytest.skip(
-            "the installed codemie-sdk has no `recovery` on the execution model"
-        )
     key = stub_key("is-error")
     workflow, execution_id = run_stub_workflow(
         stub_arguments("is_error", key),
         retry_policy=SINGLE_ATTEMPT_RETRY_POLICY,
-        via_sdk=True,
+        via_sdk=via_sdk,
     )
 
     triage = recovery_utils.wait_for_status(
@@ -410,7 +401,7 @@ def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
         execution_id,
         {NEEDS_TRIAGE},
         timeout=RECOVERY_TIMEOUT,
-        read=recovery_utils.get_via_sdk,
+        read=recovery_utils.get_via_sdk if via_sdk else None,
     )
     assert_that(status_of(triage), equal_to(NEEDS_TRIAGE))
     _assert_recovery_object(triage)
@@ -419,6 +410,37 @@ def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
     assert_that(reason, instance_of(str))
     assert_that(len(reason), greater_than(0))
     assert_that(mcp_stub.settled_calls(key), equal_to(1), "one attempt, no retry")
+
+
+@pytest.mark.workflow
+@requires_recovery
+@pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
+@pytest.mark.api
+def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason(
+    run_stub_workflow, recovery_utils, mcp_stub
+):
+    # Started and read over plain HTTP: the pinned SDK execution model has no `recovery` field.
+    _check_single_attempt_stops_in_triage_with_a_reason(
+        run_stub_workflow, recovery_utils, mcp_stub, via_sdk=False
+    )
+
+
+@pytest.mark.workflow
+@requires_recovery
+@pytest.mark.requires_setting("WORKFLOW_RECOVERY_STUB_URL")
+@pytest.mark.api
+def test_tool_error_result_with_single_attempt_stops_in_triage_with_a_reason_via_sdk(
+    run_stub_workflow, recovery_utils, mcp_stub
+):
+    # The same check through the SDK model; it skips until the pin carries `recovery`.
+    if not recovery_utils.sdk_knows_recovery():
+        pytest.skip(
+            "until the SDK pin with recovery: the installed codemie-sdk has no `recovery` "
+            "on the execution model"
+        )
+    _check_single_attempt_stops_in_triage_with_a_reason(
+        run_stub_workflow, recovery_utils, mcp_stub, via_sdk=True
+    )
 
 
 @pytest.mark.workflow
