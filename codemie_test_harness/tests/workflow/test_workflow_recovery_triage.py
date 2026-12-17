@@ -37,7 +37,6 @@ from hamcrest import (
     has_length,
     instance_of,
     is_,
-    is_in,
     is_not,
     less_than_or_equal_to,
 )
@@ -53,7 +52,7 @@ from codemie_test_harness.tests.utils.workflow_recovery_utils import (
     ABORTED,
     NEEDS_TRIAGE,
     RECOVERING,
-    TERMINAL_STATUSES,
+    SUCCEEDED,
     Deadline,
     McpStub,
     WorkflowRecoveryUtils,
@@ -235,6 +234,17 @@ def test_wait_for_status_rejects_a_read_that_returns_after_the_deadline():
         utils.wait_for_status("wf", "ex", {NEEDS_TRIAGE}, timeout=0.3, read=slow_read)
 
 
+@pytest.mark.workflow
+@pytest.mark.api
+def test_wait_for_status_returns_a_failed_end_so_the_wanted_status_check_fails():
+    utils = WorkflowRecoveryUtils(client=None)
+    execution = utils.wait_for_status(
+        "wf", "ex", {SUCCEEDED}, timeout=5, read=lambda *_: {"overall_status": "Failed"}
+    )
+    with pytest.raises(AssertionError):
+        assert_that(status_of(execution), equal_to(SUCCEEDED))
+
+
 def _assert_recovery_absent_on_list(recovery_utils, workflow_id, execution_id):
     items = recovery_utils.list_executions(workflow_id)
     ours = [item for item in items if item.get("execution_id") == execution_id]
@@ -260,14 +270,16 @@ def test_rate_limited_step_with_short_retry_after_is_retried_inline(
     final = recovery_utils.wait_for_status(
         workflow.id,
         execution_id,
-        set(),
+        {SUCCEEDED},
         timeout=RECOVERY_TIMEOUT,
         on_poll=lambda execution: seen.add(status_of(execution)),
     )
 
     assert_that(seen, is_not(has_item(RECOVERING)))
     assert_that(seen, is_not(has_item(NEEDS_TRIAGE)))
-    assert_that(status_of(final), is_in(TERMINAL_STATUSES))
+    # The rate limit clears inside the inline wait, so the controlled workflow succeeds: any
+    # other end, FAILED included, means the retry did not recover.
+    assert_that(status_of(final), equal_to(SUCCEEDED))
     assert_that(mcp_stub.calls(key), greater_than(1), "the stub saw a retry")
 
 

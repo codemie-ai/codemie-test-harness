@@ -40,6 +40,7 @@ from codemie_test_harness.tests.utils.http_utils import RequestHandler
 RECOVERING = "RECOVERING"
 NEEDS_TRIAGE = "NEEDS_TRIAGE"
 ABORTED = "ABORTED"
+SUCCEEDED = "SUCCEEDED"
 TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "ABORTED", "INTERRUPTED"}
 
 
