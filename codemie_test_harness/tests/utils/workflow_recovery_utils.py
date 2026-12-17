@@ -85,11 +85,11 @@ class Deadline:
     """One time budget shared by the waits of a single test."""
 
     def __init__(self, seconds: float):
-        self._end = time.time() + seconds
+        self._end = time.monotonic() + seconds
 
     def remaining(self) -> float:
         """Seconds left, never below one so a wait still makes one poll."""
-        return max(1.0, self._end - time.time())
+        return max(1.0, self._end - time.monotonic())
 
 
 class McpStub:
@@ -258,12 +258,17 @@ class WorkflowRecoveryUtils:
         Fails when the timeout elapses first. A terminal status that is not wanted is
         returned too, so the caller's assertion names it. `read` replaces the raw GET, for
         example with `get_via_sdk`.
+
+        The deadline is monotonic and is checked again after each read: a slow read that
+        returns after the deadline is not accepted, even when its status is the wanted one.
         """
         read = read or self.get
-        deadline = time.time() + timeout
+        deadline = time.monotonic() + timeout
         last = {}
-        while time.time() < deadline:
+        while time.monotonic() < deadline:
             last = read(workflow_id, execution_id)
+            if time.monotonic() > deadline:
+                break
             if on_poll:
                 on_poll(last)
             if status_of(last) in wanted | TERMINAL_STATUSES:

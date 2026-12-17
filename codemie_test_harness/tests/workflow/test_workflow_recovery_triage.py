@@ -201,6 +201,29 @@ def test_recovery_object_check_rejects_malformed_value(field, bad_value):
         )
 
 
+def test_wait_for_status_accepts_an_on_time_read():
+    utils = WorkflowRecoveryUtils(client=None)
+    execution = utils.wait_for_status(
+        "wf",
+        "ex",
+        {NEEDS_TRIAGE},
+        timeout=5,
+        read=lambda *_: {"overall_status": "NEEDS_TRIAGE"},
+    )
+    assert_that(status_of(execution), equal_to(NEEDS_TRIAGE))
+
+
+def test_wait_for_status_rejects_a_read_that_returns_after_the_deadline():
+    utils = WorkflowRecoveryUtils(client=None)
+
+    def slow_read(*_):
+        time.sleep(0.6)
+        return {"overall_status": "NEEDS_TRIAGE"}
+
+    with pytest.raises(AssertionError, match="did not reach"):
+        utils.wait_for_status("wf", "ex", {NEEDS_TRIAGE}, timeout=0.3, read=slow_read)
+
+
 def _assert_recovery_absent_on_list(recovery_utils, workflow_id, execution_id):
     items = recovery_utils.list_executions(workflow_id)
     ours = [item for item in items if item.get("execution_id") == execution_id]
