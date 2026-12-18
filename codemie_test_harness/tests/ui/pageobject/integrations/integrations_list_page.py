@@ -276,6 +276,20 @@ class IntegrationsListPage(BasePage):
         return self
 
     @step
+    def should_show_alias_exactly(self, alias: str):
+        """The row's Alias cell starts with the alias as given, letter case included.
+
+        `row` matches by `filter(has_text=)`, which ignores case, so a row shown in a different
+        case is still found; this compares the cell text with a case-sensitive pattern. The
+        cell may carry a badge after the alias (recon: "<alias>" then "Just saved").
+        """
+        expect(self.row(alias)).to_have_count(1)
+        expect(self.row(alias).get_by_role("cell").nth(1)).to_have_text(
+            re.compile(rf"^\s*{re.escape(alias)}(\s|$)")
+        )
+        return self
+
+    @step
     def should_show_rows(self, aliases: list[str]):
         """The table lists a row for each alias."""
         expect(self.body_rows).to_have_count(len(aliases))

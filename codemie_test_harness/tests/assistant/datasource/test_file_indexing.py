@@ -29,6 +29,7 @@ from codemie_test_harness.tests.test_data.file_test_data import (
     RESPONSE_FOR_TWO_FILES_INDEXED,
 )
 from codemie_test_harness.tests.utils.base_utils import (
+    get_random_mixed_case_name,
     get_random_name,
     assert_response,
     assert_tool_triggered,
@@ -264,4 +265,44 @@ def test_file_datasource_rejects_mp4_on_create_and_update(
         after.update_date,
         equal_to(before.update_date),
         "A rejected update wrote to the datasource or started a reindex",
+    )
+
+
+# @case consistent-case-datasource-integration-names_TC_005
+@pytest.mark.datasource
+@pytest.mark.file
+@pytest.mark.api
+def test_file_datasource_rejects_name_differing_only_in_case(
+    datasource_utils, created_datasources
+):
+    name = get_random_mixed_case_name()
+    lower_case_name = name.lower()
+    datasource = datasource_utils.create_file_datasource(
+        name=name,
+        description="[Autotest] File datasource with a mixed-case name",
+        files=[str(FILES_PATH / "test.txt")],
+    )
+    created_datasources.append(datasource)
+
+    with pytest.raises(HTTPError) as create_error:
+        datasource_utils.send_create_file_datasource_request(
+            name=lower_case_name,
+            description="[Autotest] File datasource whose name differs only in case",
+            files=[str(FILES_PATH / "test.txt")],
+        )
+    assert_that(
+        create_error.value.response.status_code,
+        equal_to(409),
+        "A name that differs only in letter case must be rejected as already existing",
+    )
+
+    assert_that(
+        datasource_utils.count_datasources_by_name(name),
+        equal_to(1),
+        "The first datasource must still be the only one with this name",
+    )
+    assert_that(
+        datasource_utils.count_datasources_by_name(lower_case_name),
+        equal_to(0),
+        "A rejected create request left a datasource behind",
     )

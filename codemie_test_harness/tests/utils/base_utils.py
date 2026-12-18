@@ -85,6 +85,17 @@ def get_random_name():
     return random_name
 
 
+def get_random_mixed_case_name():
+    """Like get_random_name(), with the first five letters of the random tail upper-cased.
+
+    The "autotest-<session prefix>" head stays lowercase (the session sweep matches it), so the
+    name is mixed-case, and its ``.lower()`` is the name get_random_name() would have made.
+    """
+    name = get_random_name()
+    head, tail = name[:-15], name[-15:]
+    return f"{head}{tail[:5].upper()}{tail[5:]}"
+
+
 def to_camel_case(input_string):
     # Remove non-letter characters
     cleaned = re.sub(r"[^a-zA-Z]", " ", input_string)

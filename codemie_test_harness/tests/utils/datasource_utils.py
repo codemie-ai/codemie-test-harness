@@ -348,6 +348,30 @@ class DataSourceUtils(BaseUtils):
 
         return self.wait_for_indexing(datasource_id)
 
+    def send_move_file_datasource_request(
+        self, datasource_id: str, new_project_name: str
+    ) -> None:
+        """Send the update request that moves a file datasource to another project.
+
+        Returns as soon as the request is answered; a rejected move (for example a 409 for a
+        name already taken in the target project) raises the SDK's HTTPError. Use
+        `move_file_datasource` when the move is expected to succeed.
+        """
+        datasource = self.get_datasource(datasource_id)
+
+        update_request_params = {
+            "name": datasource.name,
+            "project_name": datasource.project_name,
+            "description": datasource.description,
+            "project_space_visible": datasource.shared_with_project,
+            "embeddings_model": datasource.embeddings_model,
+            "skip_reindex": True,
+            "new_project_name": new_project_name,
+        }
+
+        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
+        self.client.datasources.update(datasource_id, update_datasource_request)
+
     def move_file_datasource(
         self, datasource_id: str, new_project_name: str
     ) -> DataSource:
@@ -374,20 +398,7 @@ class DataSourceUtils(BaseUtils):
             TimeoutError: If the project_name change is not reflected within timeout.
             AssertionError: If the returned datasource ID does not match the input.
         """
-        datasource = self.get_datasource(datasource_id)
-
-        update_request_params = {
-            "name": datasource.name,
-            "project_name": datasource.project_name,
-            "description": datasource.description,
-            "project_space_visible": datasource.shared_with_project,
-            "embeddings_model": datasource.embeddings_model,
-            "skip_reindex": True,
-            "new_project_name": new_project_name,
-        }
-
-        update_datasource_request = UpdateFileDataSourceRequest(**update_request_params)
-        self.client.datasources.update(datasource_id, update_datasource_request)
+        self.send_move_file_datasource_request(datasource_id, new_project_name)
 
         timeout = int(CredentialsManager.get_parameter("DEFAULT_TIMEOUT", "120"))
         start_time = time.time()
