@@ -417,7 +417,6 @@ def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_runs_restricted_text_injected_through_tojson(
     workflow_utils, yaml_workflow, payload, author_code
 ):
@@ -470,7 +469,6 @@ def test_workflow_code_executor_runs_restricted_text_injected_through_tojson(
 @pytest.mark.direct_tool
 @pytest.mark.code_executor
 @pytest.mark.api
-@WRITE_TESTS_ONLY_ON_PREVIEW
 def test_workflow_code_executor_blocks_real_call_after_tojson_literal(
     workflow_utils, yaml_workflow, author_code, fragment_pattern
 ):
