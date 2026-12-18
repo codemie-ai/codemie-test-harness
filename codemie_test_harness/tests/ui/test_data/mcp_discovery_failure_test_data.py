@@ -111,6 +111,7 @@ def build_sign_in_required_mcp_config_request(
             type=MCP_HTTP_TRANSPORT_TYPE,
             auth_config=dict(OAUTH2_AUTH_CONFIG),
         ),
+        is_public=True,
     )
 
 

@@ -133,25 +133,34 @@ def source_and_clone(mcp_config_utils, private_source, source_data, created_clon
     ],
     ids=["original_parameters", "edited_parameters"],
 )
+@pytest.mark.parametrize(
+    "source_fixture, source_is_public",
+    [("public_source", True), ("private_source", False)],
+    ids=["public_source", "private_source"],
+)
 @pytest.mark.api
 def test_clone_mcp_config_persists_payload_and_inherits_visibility(
+    request,
     client,
     mcp_config_utils,
-    public_source,
     source_data,
     created_clone_ids,
+    source_fixture,
+    source_is_public,
     description,
     categories,
 ):
+    source = request.getfixturevalue(source_fixture)
+    assert_that(source.is_public, equal_to(source_is_public), "source visibility")
     clone_name = get_random_name()
 
     clone = mcp_config_utils.clone(
-        public_source.id,
+        source.id,
         source_data.clone_payload(clone_name, description, categories),
     )
 
     created_clone_ids.append(clone.id)
-    assert_that(clone.id, is_not(equal_to(public_source.id)))
+    assert_that(clone.id, is_not(equal_to(source.id)))
     assert_that(clone.name, equal_to(clone_name))
     assert_that(clone.usage_count, equal_to(0), "usage counters are not copied")
     assert_that(clone.description, equal_to(description))
@@ -163,11 +172,10 @@ def test_clone_mcp_config_persists_payload_and_inherits_visibility(
     assert_that(fetched.config.url, equal_to(source_data.url))
     assert_that(
         fetched.is_public,
-        equal_to(public_source.is_public),
+        equal_to(source_is_public),
         "is_public is copied from the source, not taken from the request",
     )
-    assert_that(fetched.is_public, equal_to(True))
-    assert_that(fetched.is_system, equal_to(public_source.is_system))
+    assert_that(fetched.is_system, equal_to(source.is_system))
 
 
 @pytest.mark.mcp
