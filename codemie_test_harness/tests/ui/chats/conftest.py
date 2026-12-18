@@ -21,6 +21,10 @@ from requests import HTTPError
 
 from codemie_sdk.models.conversation import ConversationCreateRequest
 from codemie_test_harness.rp_guard import get_rp_logger, log_with_attachment
+from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
+    empty_answer_retry,
+    failed_earlier_turn_history,
+)
 from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import (
     AssistantsPage,
 )
@@ -42,7 +46,7 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
     build_sign_in_required_mcp_config_request,
     build_untrusted_inline_mcp_server,
 )
-from codemie_test_harness.tests.utils.base_utils import wait_for_entity
+from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_for_entity
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.logger_util import setup_logger
@@ -528,6 +532,33 @@ def prebuilt_assistant_names(client):
         for item in listed
         if icon_urls.get(item.slug) == item.icon_url
     }
+
+
+@pytest.fixture
+def failed_earlier_turn_workflow_chat(
+    workflow_with_virtual_assistant, conversation_utils
+):
+    """``(conversation id, texts)`` of a workflow chat whose stored history is
+    ``failed_earlier_turn_history``: a failed empty-answer turn (status ``error``) at history
+    index 1 between two successful turns. The history is written through the upsert (no
+    workflow run); the conversation keeps its workflow flag. Deleted on teardown."""
+    workflow = workflow_with_virtual_assistant(get_random_name().replace("_", "-"))
+    conversation_id = conversation_utils.create_conversation(
+        initial_assistant_id=workflow.id, is_workflow_conversation=True
+    )["id"]
+    texts = empty_answer_retry()
+    try:
+        conversation_utils.upsert_history(
+            conversation_id,
+            failed_earlier_turn_history(texts),
+            assistant_id=workflow.id,
+        )
+        yield conversation_id, texts
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except HTTPError as e:
+            logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
 
 
 @pytest.fixture

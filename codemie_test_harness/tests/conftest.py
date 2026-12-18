@@ -65,8 +65,10 @@ from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data im
     ERROR_STATUS,
     empty_answer_retry,
     empty_message_history,
+    failed_earlier_turn_history,
     failed_turn_after_success_history,
     failed_turn_history,
+    failed_variant_after_answer_history,
 )
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
@@ -1932,6 +1934,23 @@ def failed_turn_after_success_conversation(seed_conversation_history):
     turn (status ``error``) at index 1, plus the assistant. Same shape as
     ``failed_empty_answer_conversation``; the earlier turn's texts are in the third item."""
     return seed_conversation_history(failed_turn_after_success_history)
+
+
+@pytest.fixture
+def failed_earlier_turn_conversation(seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and a failed
+    empty-answer turn (status ``error``) at index 1 between them, plus the assistant. Same
+    shape as ``failed_empty_answer_conversation``; the later turn's texts are
+    ``later_question`` and ``later_answer``."""
+    return seed_conversation_history(failed_earlier_turn_history)
+
+
+@pytest.fixture
+def failed_variant_after_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    the answer ``earlier_answer``, then a failed empty-answer variant (status ``error``),
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_after_answer_history)
 
 
 @pytest.fixture

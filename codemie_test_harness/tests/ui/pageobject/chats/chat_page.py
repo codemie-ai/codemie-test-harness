@@ -3318,3 +3318,189 @@ class ChatPage(BasePage):
         expect(self.user_message).to_have_count(user_messages)
         expect(self.assistant_message).to_have_count(assistant_messages)
         return self
+
+    # ==================== FAILED TURN: ONE TURN OF SEVERAL ====================
+    # `retry_button` matches Retry in any reply block. The methods below scope Retry, the
+    # reply text and the version switcher (ChatHistoryControls.tsx: "Previous version",
+    # "N / M", "Next version") to one turn. Turns are numbered from 1 in page order; each
+    # turn shows one reply block, the variant currently selected. They also work on the
+    # shared read-only page, which has the same reply blocks.
+
+    def ai_turn(self, turn_number: int) -> Locator:
+        """The reply block of turn ``turn_number`` (1 for the first)."""
+        return self.ai_message.nth(turn_number - 1)
+
+    def retry_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Retry" button inside the reply block of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role(
+            "button", name=RETRY_BUTTON_NAME, exact=True
+        )
+
+    def previous_version_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Previous version" button of the version switcher of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role("button", name="Previous version")
+
+    def next_version_button_in_turn(self, turn_number: int) -> Locator:
+        """The "Next version" button of the version switcher of turn ``turn_number``."""
+        return self.ai_turn(turn_number).get_by_role("button", name="Next version")
+
+    def version_counter_in_turn(self, turn_number: int) -> Locator:
+        """The version switcher of turn ``turn_number``; its text is the counter ("2 / 2"),
+        since its two buttons hold only icons."""
+        return self.previous_version_button_in_turn(turn_number).locator("xpath=..")
+
+    @step
+    def should_show_text_in_ai_turn(
+        self, turn_number: int, text: str, timeout: int = 30000
+    ):
+        """The reply block of turn ``turn_number`` shows ``text``."""
+        expect(self.ai_turn(turn_number)).to_contain_text(text, timeout=timeout)
+        return self
+
+    @step
+    def should_have_turn_count(self, turns: int, timeout: int = 30000):
+        """The chat shows ``turns`` reply blocks, one per turn."""
+        expect(self.ai_message).to_have_count(turns, timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button_in_turn(self, turn_number: int, timeout: int = 30000):
+        """Turn ``turn_number`` shows a Retry button."""
+        expect(self.retry_button_in_turn(turn_number)).to_be_visible(timeout=timeout)
+        return self
+
+    @step
+    def should_have_retry_button_only_in_turn(
+        self, turn_number: int, timeout: int = 30000
+    ):
+        """Turn ``turn_number`` shows a Retry button, and no other turn shows one."""
+        self.should_have_retry_button_in_turn(turn_number, timeout=timeout)
+        expect(self.retry_button).to_have_count(1)
+        return self
+
+    @step
+    def should_not_have_retry_button_in_turn(self, turn_number: int):
+        """Turn ``turn_number`` shows no Retry button."""
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def click_retry_in_turn(self, turn_number: int):
+        """Click Retry on turn ``turn_number``, after closing any modal (e.g. the Guided Tour
+        dialog) that would intercept the click."""
+        self.should_have_retry_button_in_turn(turn_number)
+        self._dismiss_release_notification_if_present()
+        self.retry_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def click_retry_in_turn_and_capture_model_request(
+        self, turn_number: int
+    ) -> Request:
+        """Click Retry on turn ``turn_number`` and return the request that starts the reply
+        (POST .../conversations/{id}/messages)."""
+        self.should_have_retry_button_in_turn(turn_number)
+        self._dismiss_release_notification_if_present()
+        with self.page.expect_request(
+            lambda request: request.method == "POST"
+            and bool(CHAT_SEND_REQUEST_URL.search(request.url)),
+            timeout=30000,
+        ) as request_info:
+            self.retry_button_in_turn(turn_number).click()
+        return request_info.value
+
+    @step
+    def should_show_answer_in_turn(self, turn_number: int, timeout: int = 30000):
+        """Turn ``turn_number`` shows reply text that is neither the backend's empty-answer
+        text nor the frontend's error text, and no Retry button."""
+        turn = self.ai_turn(turn_number)
+        expect(
+            turn.locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        ).to_be_visible(timeout=timeout)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        expect(turn).not_to_contain_text(FRONTEND_ERROR_TEXT)
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_answered_retry_in_turn(
+        self, turn_number: int, turns: int, timeout: int = 120000
+    ):
+        """After Retry on turn ``turn_number``: that turn's reply has finished (its
+        "Processed in" line is shown and the composer is idle), it shows reply text that is
+        not an error, and the chat still shows ``turns`` turns."""
+        turn = self.ai_turn(turn_number)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT, timeout=timeout)
+        expect(
+            turn.locator("div.text-text-quaternary").filter(has_text="Processed in")
+        ).to_be_visible(timeout=timeout)
+        self.wait_for_idle_state(timeout=timeout)
+        self.should_show_answer_in_turn(turn_number)
+        self.should_have_turn_count(turns)
+        return self
+
+    @step
+    def should_have_no_version_switcher_in_turn(self, turn_number: int):
+        """Turn ``turn_number`` has a single variant: no version switcher, so no counter."""
+        expect(self.previous_version_button_in_turn(turn_number)).to_have_count(0)
+        expect(self.next_version_button_in_turn(turn_number)).to_have_count(0)
+        return self
+
+    @step
+    def should_have_version_counter_in_turn(
+        self, turn_number: int, counter: str, timeout: int = 30000
+    ):
+        """The version switcher of turn ``turn_number`` shows ``counter`` (e.g. "1 / 2")."""
+        expect(self.version_counter_in_turn(turn_number)).to_have_text(
+            counter, timeout=timeout
+        )
+        return self
+
+    @step
+    def show_previous_version_in_turn(self, turn_number: int):
+        """Click "Previous version" in the version switcher of turn ``turn_number``."""
+        self._dismiss_release_notification_if_present()
+        self.previous_version_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def show_next_version_in_turn(self, turn_number: int):
+        """Click "Next version" in the version switcher of turn ``turn_number``."""
+        self._dismiss_release_notification_if_present()
+        self.next_version_button_in_turn(turn_number).click()
+        return self
+
+    @step
+    def should_hide_retry_in_turn_while_generating(
+        self, turn_number: int, timeout: int = 10000
+    ):
+        """While a reply is generating (the Stop button is shown), turn ``turn_number`` shows
+        no Retry button. The Stop button is checked again afterwards, so the absence was seen
+        during the generation and not after it ended."""
+        expect(self.stop_button).to_be_visible(timeout=timeout)
+        expect(self.retry_button_in_turn(turn_number)).to_have_count(0)
+        expect(self.stop_button).to_be_visible()
+        return self
+
+    @step
+    def get_answer_text_in_turn(self, turn_number: int) -> str:
+        """The reply text of turn ``turn_number`` (its text content, the text
+        ``should_show_text_in_ai_turn`` compares), once it is shown and not blank."""
+        answer = (
+            self.ai_turn(turn_number)
+            .locator(".markdown.text-text-primary")
+            .filter(has_text=re.compile(r"\S"))
+            .first
+        )
+        expect(answer).to_be_visible(timeout=30000)
+        return answer.text_content().strip()
+
+    @step
+    def should_show_user_messages_in_order(self, *messages: str):
+        """The chat shows as many user messages as given, and they contain these texts in
+        this order."""
+        expect(self.user_message).to_have_count(len(messages))
+        expect(self.user_message).to_contain_text(list(messages))
+        return self

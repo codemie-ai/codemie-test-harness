@@ -35,12 +35,15 @@ RETRY_BUTTON_NAME = "Retry"
 @dataclass
 class EmptyAnswerRetry:
     """The texts of a failed turn: its question, the question sent to retry it through the
-    API, and an earlier successful turn that some seeds hold before it."""
+    API, an earlier successful turn that some seeds hold before it, and a later successful
+    turn that some seeds hold after it."""
 
     original_question: str
     retry_question: str
     earlier_question: str
     earlier_answer: str
+    later_question: str
+    later_answer: str
 
 
 def empty_answer_retry() -> EmptyAnswerRetry:
@@ -50,7 +53,14 @@ def empty_answer_retry() -> EmptyAnswerRetry:
         retry_question=f"retry question {suffix}",
         earlier_question=f"earlier question {suffix}",
         earlier_answer=f"earlier answer {suffix}",
+        later_question=f"later question {suffix}",
+        later_answer=f"later answer {suffix}",
     )
+
+
+def version_counter(position: int, total: int) -> str:
+    """The text of a turn's version switcher, e.g. ``2 / 2`` (ChatHistoryControls.tsx)."""
+    return f"{position} / {total}"
 
 
 def _item(
@@ -81,6 +91,32 @@ def failed_turn_after_success_history(texts: EmptyAnswerRetry) -> list[HistoryIt
         _item("Assistant", texts.earlier_answer, 0),
         _item("User", texts.original_question, 1),
         _item("Assistant", EMPTY_ANSWER_TEXT, 1, ERROR_STATUS),
+    ]
+
+
+def failed_earlier_turn_history(texts: EmptyAnswerRetry) -> list[HistoryItem]:
+    """A successful turn at index 0, the failed turn at index 1, and a successful turn at
+    index 2: the failed turn is not the last one."""
+    return [
+        _item("User", texts.earlier_question, 0),
+        _item("Assistant", texts.earlier_answer, 0),
+        _item("User", texts.original_question, 1),
+        _item("Assistant", EMPTY_ANSWER_TEXT, 1, ERROR_STATUS),
+        _item("User", texts.later_question, 2),
+        _item("Assistant", texts.later_answer, 2),
+    ]
+
+
+def failed_variant_after_answer_history(texts: EmptyAnswerRetry) -> list[HistoryItem]:
+    """One turn at index 0 with two variants of the same question: an answered one, then a
+    failed one. The chat groups the rows of one index into (User, Assistant) pairs, one pair
+    per variant, so the four rows go in one upsert of a new conversation (the backend keeps
+    one row per index and role when it appends to an existing conversation)."""
+    return [
+        _item("User", texts.original_question, 0),
+        _item("Assistant", texts.earlier_answer, 0),
+        _item("User", texts.original_question, 0),
+        _item("Assistant", EMPTY_ANSWER_TEXT, 0, ERROR_STATUS),
     ]
 
 

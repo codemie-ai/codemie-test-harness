@@ -757,6 +757,7 @@ def test_recent_assistants_keeps_full_name_and_icon_of_prebuilt_assistants(
 
 
 # @case safari-chat-composer-remains-disabled_TC_001
+# @case offer-retry-on-earlier-failed_TC_006
 @pytest.mark.chat
 @pytest.mark.ui_login_as("isolated_user")
 @pytest.mark.ui
@@ -783,6 +784,10 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     has succeeded, so the reopen is the check of the failed turn. The mid-reply failure
     first shows its partial reply in the turn, then the held stream is made to fail, so
     the recovery is checked after a partial reply was on screen.
+
+    Once the second turn has its reply, the failed first turn is an earlier failed turn:
+    Retry is offered on it, answers it in place (the server never stored that turn), and
+    the second turn keeps its reply, also after the chat is reopened.
     """
     chat_id = isolated_user_new_conversation.get("id")
     chat_page = ChatPage(page)
@@ -817,3 +822,23 @@ def test_composer_recovers_and_failed_first_turn_stays_after_response_failure(
     # not only in a render from before the refetch was applied.
     chat_page.should_have_message_sent(FAILED_FIRST_MESSAGE)
     chat_page.should_show_text_in_assistant_turn(1, CHAT_ERROR_MESSAGE)
+
+    second_reply = chat_page.get_answer_text_in_turn(2)
+    chat_page.should_have_retry_button_only_in_turn(1)
+
+    chat_page.click_retry_in_turn(1)
+
+    chat_page.should_have_answered_retry_in_turn(1, turns=2)
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )
+
+    chat_page.reopen_chat_from_sidebar(chat_id)
+
+    chat_page.should_show_text_in_ai_turn(2, second_reply)
+    chat_page.should_have_turn_count(2)
+    chat_page.should_show_answer_in_turn(1)
+    chat_page.should_show_user_messages_in_order(
+        FAILED_FIRST_MESSAGE, RECOVERY_SECOND_MESSAGE
+    )
