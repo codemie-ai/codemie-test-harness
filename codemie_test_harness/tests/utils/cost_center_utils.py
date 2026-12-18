@@ -21,8 +21,10 @@ import string
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+import requests
+
 from codemie_sdk.models.cost_center import CostCenterResponse
-from codemie_test_harness.tests import autotest_entity_prefix
+from codemie_test_harness.tests import API_DOMAIN, VERIFY_SSL, autotest_entity_prefix
 from codemie_test_harness.tests.test_data.budget_test_data import BUDGET_CACHE_DELAY
 from codemie_test_harness.tests.utils.base_utils import BaseUtils, poll_until
 
@@ -267,3 +269,89 @@ class CostCenterUtils(BaseUtils):
             timeout=timeout,
             interval=5.0,
         )
+
+    def list_cost_centers_with_budgets(
+        self,
+        search: str | None = None,
+        include_budgets: bool = True,
+        page: int = 0,
+        per_page: int = 10,
+    ) -> dict:
+        """List cost centers as the raw JSON body, asking for the per-item budget figures.
+
+        Raw HTTP exception to the SDK-first rule: ``CostCenterService.list_cost_centers`` has
+        no ``include_budgets`` parameter and ``CostCenterResponse`` drops the ``budgets`` and
+        ``projects_without_budget`` fields. Move this call to ``client.cost_centers`` once the
+        SDK carries them; the SDK change is a separate pull request.
+
+        Args:
+            search: Optional name filter.
+            include_budgets: Send ``include_budgets=true``; the flag is left out when False,
+                which is the default list request.
+            page: Page number (0-indexed).
+            per_page: Page size (the API requires 10 or more).
+
+        Returns:
+            The parsed body, ``{"data": [...], "pagination": {...}}``; the keys of every item
+            are exactly the keys the API sent.
+        """
+        params: dict = {"page": page, "per_page": per_page}
+        if search is not None:
+            params["search"] = search
+        if include_budgets:
+            params["include_budgets"] = "true"
+        response = requests.get(
+            f"{API_DOMAIN}/v1/admin/cost-centers",
+            params=params,
+            headers={"Authorization": f"Bearer {self.client.token}"},
+            verify=VERIFY_SSL,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def is_budget_provider_active(self) -> bool:
+        """Whether a budget provider is active on the target stand.
+
+        ``GET /v1/projects?has_assigned_budgets=true`` answers 200 when one is and 400
+        ("requires budget enforcement provider configuration") when none is.
+        """
+        try:
+            self.client.projects.list_projects(has_assigned_budgets=True, per_page=10)
+        except requests.HTTPError as error:
+            if error.response is not None and error.response.status_code == 400:
+                return False
+            raise
+        return True
+
+    @staticmethod
+    def budget_entries_by_key(item: dict) -> dict[tuple[str, str], dict]:
+        """Index a cost center item's ``budgets`` by (budget_category, budget_duration).
+
+        Entries are matched by that pair, never by position. A pair that occurs twice would
+        collapse here, so compare ``len`` of the result with ``len(item["budgets"])``.
+        """
+        return {
+            (b["budget_category"], b["budget_duration"]): b for b in item["budgets"]
+        }
+
+    @staticmethod
+    def list_item(body: dict, cost_center_id: UUID) -> dict:
+        """Return the item of a raw list body with this cost center id, or raise StopIteration."""
+        return next(i for i in body["data"] if i["id"] == str(cost_center_id))
+
+    @staticmethod
+    def sum_project_budget_figures(
+        projects,
+    ) -> dict[tuple[str, str], tuple[float, float]]:
+        """Sum the figures a Projects list (``include_budgets=true``) reports.
+
+        Keyed by (budget_category, budget_duration), valued (soft_budget, max_budget), each
+        rounded to 2 decimals.
+        """
+        totals: dict[tuple[str, str], list[float]] = {}
+        for project in projects:
+            for budget in project.budgets or []:
+                key = (budget.budget_category, budget.budget_duration)
+                soft, hard = totals.setdefault(key, [0.0, 0.0])
+                totals[key] = [soft + budget.soft_budget, hard + budget.max_budget]
+        return {key: (round(s, 2), round(m, 2)) for key, (s, m) in totals.items()}
