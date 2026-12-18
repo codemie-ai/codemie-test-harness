@@ -134,22 +134,7 @@ def test_count_badge_opens_list_filtered_by_the_mcp_server(
     filtered_list.should_not_show_assets([link_asset.name, custom_copy_asset.name])
 
 
-@pytest.mark.parametrize(
-    "asset_type",
-    [
-        # Strict xfail on the known defect, scoped to this test only: XPASS fails the run
-        # once the product is fixed.
-        pytest.param(
-            "assistant",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="Clear all puts the mcp_config_ids filter back in the URL; known product defect",
-            ),
-        ),
-        "skill",
-        "workflow",
-    ],
-)
+@pytest.mark.parametrize("asset_type", ["assistant", "skill", "workflow"])
 @pytest.mark.mcp
 @pytest.mark.ui
 def test_clear_all_drops_the_mcp_filter_from_url_and_saved_filter(
@@ -235,7 +220,7 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
     mcp_page.should_have_requested_sort(None)
     mcp_page.should_list_servers_in_order(prefix, catalog.by_name)
 
-    # The Name header drops an active usage sort and returns to the name order.
+    # The Name header drops an active usage sort and starts the name sort ascending.
     mcp_page.sort_by_assignments()
     mcp_page.should_have_requested_sort("asc")
     mcp_page.sort_by_assignments()
@@ -243,4 +228,5 @@ def test_assignments_header_sorts_by_summed_counts_through_backend(
     mcp_page.should_list_servers_in_order(prefix, catalog.descending)
     mcp_page.sort_by_name()
     mcp_page.should_have_requested_sort(None)
+    mcp_page.should_have_requested_name_sort("asc")
     mcp_page.should_list_servers_in_order(prefix, catalog.by_name)
