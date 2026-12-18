@@ -28,6 +28,9 @@ EMPTY_ANSWER_TEXT = (
 )
 # Text the frontend shows for a stored turn with an empty answer and no stored error status.
 FRONTEND_ERROR_TEXT = "Oops! Something went wrong"
+# Text the frontend shows when the user stops a reply (GENERATION_CANCELLED_MESSAGE,
+# src/constants/chats.ts); a stopped turn must not show it as its reply.
+GENERATION_CANCELLED_TEXT = "Completion generation has been cancelled"
 ERROR_STATUS = "error"
 RETRY_BUTTON_NAME = "Retry"
 

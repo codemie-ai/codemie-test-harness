@@ -39,6 +39,7 @@ from reportportal_client import step
 from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data import (
     EMPTY_ANSWER_TEXT,
     FRONTEND_ERROR_TEXT,
+    GENERATION_CANCELLED_TEXT,
     RETRY_BUTTON_NAME,
 )
 from codemie_test_harness.tests.ui import conversation_ids
@@ -71,6 +72,9 @@ from codemie_test_harness.tests.ui.test_data.mcp_discovery_failure_test_data imp
 # Request the chat sends a message on: POST v1/conversations/{id}/messages, answered with
 # an application/x-ndjson stream (src/store/chatGeneration.ts, src/utils/api.ts stream()).
 _SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
+# Request Stop sends to stop the conversation's turn on the backend
+# (src/store/conversationStream.ts stop()).
+_STOP_URL = re.compile(r"/v1/conversations/[^/]+/stop(?:\?.*)?$")
 
 # Wraps window.fetch so that, while window.__messageFailure.mode is set, the send-message
 # request is answered in the page with a failure and is not forwarded to the server:
@@ -78,7 +82,13 @@ _SEND_MESSAGE_URL = re.compile(r"/v1/conversations/[^/]+/messages(?:\?.*)?$")
 # whose generated_chunk is window.__messageFailure.partialReply, then the stream stays open
 # until window.__messageFailure.release() errors it, "http_500" = HTTP 500 with a JSON body
 # (the api client throws buildStreamError). With no mode set every request goes through
-# unchanged. A generated_chunk is pushed to the turn's Stream, which ChatAiMessage renders
+# unchanged. "hold_first_text" is not a failure: the request goes to the server, and its
+# NDJSON lines are passed on until the first line that carries reply text (a non-blank
+# generated_chunk or generated); that line and everything after it are held until
+# window.__messageFailure.release() passes them on, or the request's AbortSignal (Stop) errors
+# the stream with an AbortError, the error a stopped native fetch raises. While held, no
+# reply text has reached the page (window.__messageFailure.textForwarded stays false).
+# A generated_chunk is pushed to the turn's Stream, which ChatAiMessage renders
 # while the turn streams (src/store/chatGeneration.ts _applyFrames, ChatAiMessage.tsx).
 # The api client calls the global fetch at request time (src/utils/api.ts), so wrapping it
 # in the loaded document is enough.
@@ -87,7 +97,9 @@ _MESSAGE_FAILURE_SCRIPT = r"""
   if (window.__messageFailure) return;
   const encoder = new TextEncoder();
   const nativeFetch = window.fetch.bind(window);
-  const state = { mode: null, partialReply: null, injected: [], release: null };
+  const state = {
+    mode: null, partialReply: null, injected: [], release: null, textForwarded: false,
+  };
   window.__messageFailure = state;
   const isSendMessage = (input, init) => {
     const url = String(typeof input === 'string' ? input : (input && input.url) || input);
@@ -99,6 +111,94 @@ _MESSAGE_FAILURE_SCRIPT = r"""
     const mode = state.mode;
     if (!mode || !isSendMessage(input, init)) return nativeFetch(input, init);
     state.injected.push(mode);
+    if (mode === 'hold_first_text') {
+      const signal = (init && init.signal) || (input && input.signal) || null;
+      return nativeFetch(input, init).then((response) => {
+        if (!response.body) return response;
+        const upstream = response.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = '';
+        let holding = false;
+        let passThrough = false;
+        let releaseHeld = null;
+        const held = new Promise((resolve) => { releaseHeld = resolve; });
+        const hasReplyText = (line) => {
+          try {
+            const frame = JSON.parse(line);
+            return [frame.generated_chunk, frame.generated].some(
+              (value) => typeof value === 'string' && value.trim() !== '');
+          } catch (error) {
+            return false;
+          }
+        };
+        const body = new ReadableStream({
+          start(controller) {
+            state.release = () => { state.release = null; releaseHeld(); };
+            if (signal) {
+              signal.addEventListener('abort', () => {
+                state.release = null;
+                try {
+                  controller.error(new DOMException('The user aborted a request.', 'AbortError'));
+                } catch (error) { /* already closed */ }
+                upstream.cancel().catch(() => {});
+              }, { once: true });
+            }
+          },
+          // Loops until it has passed something on, reached the end, or been stopped: a
+          // pull that returns with nothing enqueued is not called again.
+          async pull(controller) {
+            for (;;) {
+              if (holding) {
+                await held;
+                if (signal && signal.aborted) return;
+                holding = false;
+                passThrough = true;
+                state.textForwarded = true;
+                controller.enqueue(encoder.encode(pending));
+                pending = '';
+                return;
+              }
+              const { done, value } = await upstream.read();
+              if (done) {
+                if (pending) {
+                  if (hasReplyText(pending)) state.textForwarded = true;
+                  controller.enqueue(encoder.encode(pending));
+                }
+                controller.close();
+                return;
+              }
+              if (passThrough) {
+                controller.enqueue(value);
+                return;
+              }
+              pending += decoder.decode(value, { stream: true });
+              let enqueued = false;
+              let newline = pending.indexOf('\n');
+              while (newline !== -1) {
+                const line = pending.slice(0, newline);
+                if (hasReplyText(line)) {
+                  holding = true;
+                  break;
+                }
+                controller.enqueue(encoder.encode(line + '\n'));
+                enqueued = true;
+                pending = pending.slice(newline + 1);
+                newline = pending.indexOf('\n');
+              }
+              if (enqueued) return;
+            }
+          },
+          cancel(reason) {
+            return upstream.cancel(reason);
+          },
+        });
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      });
+    }
     if (mode === 'http_500') {
       return Promise.resolve(new Response(JSON.stringify({ detail: 'injected failure' }), {
         status: 500,
@@ -2927,7 +3027,9 @@ class ChatPage(BasePage):
         """Answer the next sent messages in the page with the failure ``mode``.
 
         Args:
-            mode: "first_read", "mid_stream" or "http_500" (see _MESSAGE_FAILURE_SCRIPT).
+            mode: "first_read", "mid_stream", "http_500" or "hold_first_text" (see
+                _MESSAGE_FAILURE_SCRIPT; "hold_first_text" forwards the message to the
+                server and holds its reply before the first text).
             partial_reply: The text "mid_stream" streams before it holds the stream open
                 for release_message_failure; ignored by the other modes.
         """
@@ -2967,6 +3069,37 @@ class ChatPage(BasePage):
             return self
         self.should_show_text_in_assistant_turn(1, partial_reply, timeout=timeout)
         self.release_message_failure()
+        return self
+
+    @step
+    def should_not_have_forwarded_reply_text(self):
+        """Verify a "hold_first_text" request reached the page's injector and no reply text
+        has been passed on to the chat yet (test-rig check)."""
+        self.page.wait_for_function(
+            "() => window.__messageFailure.injected.length > 0", timeout=15000
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.injected"),
+            equal_to(["hold_first_text"]),
+            "The sent message did not go through the held stream",
+        )
+        assert_that(
+            self.page.evaluate("() => window.__messageFailure.textForwarded"),
+            equal_to(False),
+            "Reply text had already reached the chat",
+        )
+        return self
+
+    @step
+    def click_stop_generation_and_wait_for_backend_stop(self, timeout: int = 30000):
+        """Click Stop and wait for the backend stop call it makes
+        (POST v1/conversations/{id}/stop, src/store/conversationStream.ts) to complete."""
+        with self.page.expect_response(
+            lambda response: response.request.method == "POST"
+            and bool(_STOP_URL.search(response.url)),
+            timeout=timeout,
+        ):
+            self.click_stop_generation()
         return self
 
     @step
@@ -3259,12 +3392,17 @@ class ChatPage(BasePage):
         return self
 
     @step
-    def should_not_show_empty_answer_error(self):
-        """A reply block is shown, and it holds neither error text nor a Retry button."""
-        expect(self.ai_message.first).to_be_visible()
-        self.should_not_show_text_in_chat(EMPTY_ANSWER_TEXT)
-        self.should_not_show_text_in_chat(FRONTEND_ERROR_TEXT)
-        self.should_not_have_retry_button()
+    def should_not_show_error_text_in_turn(
+        self, turn_number: int, timeout: int = 30000
+    ):
+        """The reply block of turn ``turn_number`` is shown and holds none of the error texts
+        (the backend's empty-answer text, the frontend's error text, the stop text). The
+        Retry button is checked separately with ``should_not_have_retry_button_in_turn``."""
+        turn = self.ai_turn(turn_number)
+        expect(turn).to_be_visible(timeout=timeout)
+        expect(turn).not_to_contain_text(EMPTY_ANSWER_TEXT)
+        expect(turn).not_to_contain_text(FRONTEND_ERROR_TEXT)
+        expect(turn).not_to_contain_text(GENERATION_CANCELLED_TEXT)
         return self
 
     @step

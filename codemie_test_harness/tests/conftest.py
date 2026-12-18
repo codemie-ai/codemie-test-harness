@@ -1900,12 +1900,18 @@ def seed_conversation_history(assistant, conversation_utils):
 
     A history that holds a turn with status ``error`` is read back after the upsert, and
     the seed fails when that turn is not stored as failed.
+    The assistant is created once, on the first call, and every conversation seeded in the
+    same test belongs to it: the ``assistant`` factory deletes only the last assistant it
+    created, so one per call would leak the earlier ones.
     Each conversation is deleted after the test, also when it fails.
     """
     created_ids = []
+    seeded_assistant = []
 
     def _seed(history_builder):
-        assistant_obj = assistant()
+        if not seeded_assistant:
+            seeded_assistant.append(assistant())
+        assistant_obj = seeded_assistant[0]
         texts = empty_answer_retry()
         conversation_id = f"test_conv_{get_random_name()}"
         created_ids.append(conversation_id)
@@ -1972,17 +1978,24 @@ def failed_variant_before_answer_conversation(seed_conversation_history):
     return seed_conversation_history(failed_variant_before_answer_history)
 
 
+# Fixed so every run overwrites one stored file: uploads cannot be deleted.
+RETRY_ATTACHMENT_FILE_NAME = "autotest-retry-attachment.txt"
+
+
 @pytest.fixture
 def failed_attachment_only_turn_conversation(client, seed_conversation_history):
     """A conversation with successful turns at history indexes 0 and 2 and, between them,
     a failed empty-answer turn whose question is an uploaded text file and no text, plus
     the assistant and the file's name: ``(assistant, conversation id, texts, file name)``.
 
-    The upload API has no delete call, so the small file stays in the user's files; the
-    conversation is deleted after the test, also when it fails.
+    The backend has no delete route for uploaded files, so the file cannot be cleaned up.
+    It is uploaded under one fixed name, ``RETRY_ATTACHMENT_FILE_NAME``: the file
+    reference encodes the owner and the name, so every run overwrites the same stored
+    file and each test user keeps exactly one. The conversation is deleted after the
+    test, also when it fails.
     """
     file_reference = upload_text_file(
-        client, f"{get_random_name()}.txt", "attachment for a retried turn"
+        client, RETRY_ATTACHMENT_FILE_NAME, "attachment for a retried turn"
     )
     # The name the chat shows on the file chip is the one the reference carries.
     _mime_type, _owner, file_name = parse_file_token(file_reference)
