@@ -404,9 +404,12 @@ def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
         pytest.param("os.environ[", "", id="injected-os-environ"),
         pytest.param("requests.get", "", id="injected-requests-get"),
         pytest.param("__builtins__", "", id="injected-builtins"),
-        pytest.param("import pickle", "", id="injected-import-pickle"),
+        # A double-quoted docstring is not stripped like a ''' block or a # comment, so
+        # its text reached the regexes and blocked the run before string content was masked.
         pytest.param(
-            "", '# subprocess.run(["ls"])\n', id="author-comment-restricted-text"
+            "",
+            '"""subprocess.run(["ls"])"""\n',
+            id="author-docstring-restricted-text",
         ),
     ],
 )
@@ -418,7 +421,7 @@ def test_workflow_tool_without_user_input_field_fails_on_pass_user_input(
 def test_workflow_code_executor_runs_restricted_text_injected_through_tojson(
     workflow_utils, yaml_workflow, payload, author_code
 ):
-    """Restricted-policy text inside a string literal or a comment is not a violation: the state runs."""
+    """Restricted-policy text inside a string literal or a docstring is not a violation: the state runs."""
     data = injected_data(payload)
     workflow_yaml, state_id = _single_tool_state_workflow(
         FileManagementTool.CODE_EXECUTOR.value,
@@ -453,6 +456,9 @@ def test_workflow_code_executor_runs_restricted_text_injected_through_tojson(
             id="real-subprocess-run-blocked",
         ),
         pytest.param('exec("1")\n', r"exec\(", id="real-exec-blocked"),
+        pytest.param(
+            "import pickle\n", r"import pickle", id="real-import-pickle-blocked"
+        ),
         pytest.param(
             'x = "#"; os.system("ls")\n',
             r"os\.system\(",
