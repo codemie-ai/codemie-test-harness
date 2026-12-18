@@ -65,10 +65,12 @@ from codemie_test_harness.tests.test_data.conversation_empty_answer_test_data im
     ERROR_STATUS,
     empty_answer_retry,
     empty_message_history,
+    failed_attachment_only_turn_history,
     failed_earlier_turn_history,
     failed_turn_after_success_history,
     failed_turn_history,
     failed_variant_after_answer_history,
+    failed_variant_before_answer_history,
 )
 from codemie_test_harness.tests.test_data.customer_config_test_data import (
     get_web_search_settings_data,
@@ -239,6 +241,10 @@ from codemie_test_harness.tests.utils.user_utils import UserUtils
 from codemie_test_harness.tests.utils.webhook_utils import WebhookUtils
 from codemie_test_harness.tests.utils.vendor_runtime_utils import VendorRuntimeUtils
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
+from codemie_test_harness.tests.utils.workspace_script_utils import (
+    parse_file_token,
+    upload_text_file,
+)
 from codemie_test_harness.tests.utils.yaml_utils import (
     WorkflowYamlModel,
     AssistantModel,
@@ -1862,21 +1868,26 @@ def conversation_utils(client):
 
 def _assert_seeded_turn_status(conversation_utils, conversation_id, history):
     """Read the conversation back and check the seeded failed turn is stored as failed:
-    each Assistant item seeded with ``ERROR_STATUS`` carries it, no User item does."""
+    for each Assistant item seeded with ``ERROR_STATUS`` the turn holds a stored Assistant
+    item that carries it (a turn may hold several variants), and no User item carries it."""
     stored = conversation_utils.get_conversation_by_id(conversation_id).history
-    stored_by_key = {(item.role, item.historyIndex): item for item in stored}
+    stored_statuses = {}
+    for item in stored:
+        stored_statuses.setdefault((item.role, item.historyIndex), []).append(
+            item.status
+        )
     for seeded in history:
-        stored_item = stored_by_key[(seeded.role, seeded.historyIndex)]
+        statuses = stored_statuses[(seeded.role, seeded.historyIndex)]
         if seeded.role == "Assistant" and seeded.status == ERROR_STATUS:
             assert_that(
-                stored_item.status,
-                equal_to(ERROR_STATUS),
+                statuses,
+                has_item(ERROR_STATUS),
                 f"seeded Assistant turn {seeded.historyIndex} must be stored as failed",
             )
         elif seeded.role == "User":
             assert_that(
-                stored_item.status,
-                is_not(equal_to(ERROR_STATUS)),
+                statuses,
+                is_not(has_item(ERROR_STATUS)),
                 f"User item {seeded.historyIndex} must not be stored as failed",
             )
 
@@ -1951,6 +1962,36 @@ def failed_variant_after_answer_conversation(seed_conversation_history):
     the answer ``earlier_answer``, then a failed empty-answer variant (status ``error``),
     plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
     return seed_conversation_history(failed_variant_after_answer_history)
+
+
+@pytest.fixture
+def failed_variant_before_answer_conversation(seed_conversation_history):
+    """A conversation whose only turn (history index 0) has two variants of one question:
+    a failed empty-answer variant (status ``error``), then the answer ``earlier_answer``,
+    plus the assistant. Same shape as ``failed_empty_answer_conversation``."""
+    return seed_conversation_history(failed_variant_before_answer_history)
+
+
+@pytest.fixture
+def failed_attachment_only_turn_conversation(client, seed_conversation_history):
+    """A conversation with successful turns at history indexes 0 and 2 and, between them,
+    a failed empty-answer turn whose question is an uploaded text file and no text, plus
+    the assistant and the file's name: ``(assistant, conversation id, texts, file name)``.
+
+    The upload API has no delete call, so the small file stays in the user's files; the
+    conversation is deleted after the test, also when it fails.
+    """
+    file_reference = upload_text_file(
+        client, f"{get_random_name()}.txt", "attachment for a retried turn"
+    )
+    # The name the chat shows on the file chip is the one the reference carries.
+    _mime_type, _owner, file_name = parse_file_token(file_reference)
+    assistant_obj, conversation_id, texts = seed_conversation_history(
+        lambda seeded_texts: failed_attachment_only_turn_history(
+            seeded_texts, file_reference
+        )
+    )
+    return assistant_obj, conversation_id, texts, file_name
 
 
 @pytest.fixture

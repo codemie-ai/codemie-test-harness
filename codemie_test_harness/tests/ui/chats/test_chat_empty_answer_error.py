@@ -23,6 +23,8 @@ Covers:
   Retry on a failed turn that is not the last one, or on a failed variant of a turn,
   replaces that failed answer in place: the other turns and variants are kept. Retry is
   hidden while a reply generates, and never offered on the shared page or in a workflow chat.
+  Retry on a failed variant that is not the latest of its turn adds a version and keeps the
+  failed one; Retry is also offered on an earlier failed turn sent with only an attachment.
 
 The failed turns are written to the conversation history through the API (no model call
 produces them), then opened in the browser. Each test seeds and deletes its own conversation.
@@ -380,3 +382,121 @@ def test_retry_on_earlier_failed_turn_hidden_while_reply_generates(
     chat_page.wait_for_idle_state(timeout=180000)
     chat_page.should_have_turn_count(4)
     chat_page.should_have_retry_button_in_turn(2)
+
+
+# @case offer-retry-on-earlier-failed_TC_009
+@pytest.mark.chat
+@pytest.mark.conversations
+@pytest.mark.ui
+def test_retry_on_failed_variant_not_latest_adds_version_and_keeps_failed_one(
+    page, failed_variant_before_answer_conversation, conversation_utils
+):
+    """A turn whose failed variant comes before its answered one opens on the answered
+    variant ("2 / 2"). Retry on the failed variant adds a third variant: the turn shows a
+    new answer at "3 / 3", also after a reload, where the seeded answer and the failed
+    variant with its Retry are still reachable. The stored history holds three answers at
+    the turn's index: the failed one still failed, the seeded one unchanged."""
+    _assistant, conversation_id, texts = failed_variant_before_answer_conversation
+    chat_page = ChatPage(page)
+
+    chat_page.open_conversation(conversation_id)
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.should_have_version_counter_in_turn(1, version_counter(2, 2))
+    chat_page.should_show_text_in_ai_turn(1, texts.earlier_answer)
+
+    chat_page.show_previous_version_in_turn(1)
+
+    chat_page.should_have_version_counter_in_turn(1, version_counter(1, 2))
+    chat_page.should_show_text_in_ai_turn(1, EMPTY_ANSWER_TEXT)
+    chat_page.should_have_retry_button_only_in_turn(1)
+
+    chat_page.click_retry_in_turn(1)
+
+    # The counter reads "1 / 2" for a moment before the new variant is counted.
+    chat_page.should_have_answered_retry_in_turn(1, turns=1)
+    chat_page.should_have_version_counter_in_turn(1, version_counter(3, 3))
+
+    chat_page.refresh_page()
+
+    chat_page.should_have_version_counter_in_turn(1, version_counter(3, 3))
+    chat_page.should_show_answer_in_turn(1)
+    chat_page.show_previous_version_in_turn(1)
+    chat_page.should_have_version_counter_in_turn(1, version_counter(2, 3))
+    chat_page.should_show_text_in_ai_turn(1, texts.earlier_answer)
+    chat_page.show_previous_version_in_turn(1)
+    chat_page.should_have_version_counter_in_turn(1, version_counter(1, 3))
+    chat_page.should_show_text_in_ai_turn(1, EMPTY_ANSWER_TEXT)
+    chat_page.should_have_retry_button_in_turn(1)
+
+    stored_answers = _stored_rows(conversation_utils, conversation_id, "Assistant", 0)
+    assert_that(
+        stored_answers, has_length(3), "history index 0 must hold three answers"
+    )
+    assert_that(
+        [item.status for item in stored_answers].count(ERROR_STATUS),
+        equal_to(1),
+        "the failed answer must still be stored as failed",
+    )
+    stored_messages = [item.message for item in stored_answers]
+    assert_that(stored_messages, has_item(EMPTY_ANSWER_TEXT))
+    assert_that(
+        stored_messages,
+        has_item(texts.earlier_answer),
+        "the seeded answer must be unchanged",
+    )
+
+
+# @case offer-retry-on-earlier-failed_TC_010
+@pytest.mark.chat
+@pytest.mark.conversations
+@pytest.mark.timeout(600)
+@pytest.mark.ui
+def test_retry_on_earlier_failed_attachment_only_turn_answers_it_in_place(
+    page, failed_attachment_only_turn_conversation, conversation_utils
+):
+    """An earlier failed turn whose question is only an attached file shows the file and
+    Retry. Retry answers that turn, and the turns before and after it keep their answers.
+    After a reload the turn shows one answer and no version switcher, and the stored
+    history holds one answer, not failed, at the turn's index.
+
+    The version switcher is not checked right after Retry: until a reload the chat still
+    lists the failed answer as a second version (the known defect the xfail tests above
+    cover)."""
+    _assistant, conversation_id, texts, file_name = (
+        failed_attachment_only_turn_conversation
+    )
+    chat_page = ChatPage(page)
+
+    chat_page.open_conversation(conversation_id)
+    chat_page.dismiss_guided_tour_if_shown()
+    chat_page.should_show_inline_file_chip(file_name)
+    chat_page.should_show_text_in_ai_turn(2, EMPTY_ANSWER_TEXT)
+    chat_page.should_have_retry_button_only_in_turn(2)
+    chat_page.should_show_text_in_ai_turn(3, texts.later_answer)
+
+    chat_page.click_retry_in_turn(2)
+
+    chat_page.should_have_answered_retry_in_turn(2, turns=3)
+    chat_page.should_show_text_in_ai_turn(1, texts.earlier_answer)
+    chat_page.should_show_text_in_ai_turn(3, texts.later_answer)
+
+    chat_page.refresh_page()
+
+    chat_page.should_show_text_in_ai_turn(3, texts.later_answer)
+    chat_page.should_have_turn_count(3)
+    chat_page.should_show_answer_in_turn(2)
+    chat_page.should_have_no_version_switcher_in_turn(2)
+    chat_page.should_show_text_in_ai_turn(1, texts.earlier_answer)
+
+    stored_answers = _stored_rows(conversation_utils, conversation_id, "Assistant", 1)
+    assert_that(
+        stored_answers, has_length(1), "history index 1 must hold only the new answer"
+    )
+    assert_that(stored_answers[0].status, is_not(equal_to(ERROR_STATUS)))
+    assert_that(stored_answers[0].message, is_not(equal_to(EMPTY_ANSWER_TEXT)))
+    later_answers = _stored_rows(conversation_utils, conversation_id, "Assistant", 2)
+    assert_that(
+        [item.message for item in later_answers],
+        equal_to([texts.later_answer]),
+        "the later turn must keep its answer",
+    )

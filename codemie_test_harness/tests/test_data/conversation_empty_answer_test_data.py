@@ -64,14 +64,18 @@ def version_counter(position: int, total: int) -> str:
 
 
 def _item(
-    role: str, message: str, history_index: int, status: str | None = None
+    role: str,
+    message: str,
+    history_index: int,
+    status: str | None = None,
+    file_names: list[str] | None = None,
 ) -> HistoryItem:
     return HistoryItem(
         role=role,
         message=message,
         historyIndex=history_index,
         date=datetime.now(),
-        fileNames=[],
+        fileNames=file_names or [],
         status=status,
     )
 
@@ -117,6 +121,34 @@ def failed_variant_after_answer_history(texts: EmptyAnswerRetry) -> list[History
         _item("Assistant", texts.earlier_answer, 0),
         _item("User", texts.original_question, 0),
         _item("Assistant", EMPTY_ANSWER_TEXT, 0, ERROR_STATUS),
+    ]
+
+
+def failed_variant_before_answer_history(texts: EmptyAnswerRetry) -> list[HistoryItem]:
+    """One turn at index 0 with two variants of the same question: a failed one, then an
+    answered one, so the failed variant is not the latest of its turn. Written in one
+    upsert of a new conversation, like ``failed_variant_after_answer_history``."""
+    return [
+        _item("User", texts.original_question, 0),
+        _item("Assistant", EMPTY_ANSWER_TEXT, 0, ERROR_STATUS),
+        _item("User", texts.original_question, 0),
+        _item("Assistant", texts.earlier_answer, 0),
+    ]
+
+
+def failed_attachment_only_turn_history(
+    texts: EmptyAnswerRetry, file_reference: str
+) -> list[HistoryItem]:
+    """A successful turn at index 0, a failed turn at index 1 whose question is only an
+    attached file (``file_reference``, the reference an upload returns) and no text, and a
+    successful turn at index 2."""
+    return [
+        _item("User", texts.earlier_question, 0),
+        _item("Assistant", texts.earlier_answer, 0),
+        _item("User", "", 1, file_names=[file_reference]),
+        _item("Assistant", EMPTY_ANSWER_TEXT, 1, ERROR_STATUS),
+        _item("User", texts.later_question, 2),
+        _item("Assistant", texts.later_answer, 2),
     ]
 
 
