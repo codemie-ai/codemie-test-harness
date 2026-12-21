@@ -80,12 +80,10 @@ def assign_test_budgets(user_id: str) -> None:
     """
     if EnvironmentResolver.get_environment() != Environment.PREVIEW:
         return
-    budget_utils = AdminBudgetUtils(_budget_admin_client())
     try:
-        # One category per request: a request that carries both platform and cli hangs
-        # until the connection drops (~60 s) on preview, each category alone answers 204.
-        for category, budget_id in AUTOTESTS_BUDGET_IDS.items():
-            budget_utils.assign_user_budget(user_id, category, budget_id)
+        AdminBudgetUtils(_budget_admin_client()).assign_user_budgets(
+            user_id, AUTOTESTS_BUDGET_IDS
+        )
     except requests.HTTPError as error:
         body = error.response.text if error.response is not None else ""
         raise RuntimeError(
