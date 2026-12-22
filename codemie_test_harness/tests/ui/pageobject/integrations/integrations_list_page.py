@@ -30,6 +30,7 @@ from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 
 PAGE_URL = "/integrations"
+ALIAS_COLUMN_HEADER = "Alias"
 
 
 def _label_pattern(label: str):
@@ -151,6 +152,26 @@ class IntegrationsListPage(BasePage):
     def row(self, alias: str) -> Locator:
         """Table row whose Alias cell holds the alias."""
         return self.body_rows.filter(has_text=alias)
+
+    def _column_index(self, header_text: str) -> int:
+        """0-based index of the column whose header text contains `header_text`.
+
+        Read from the live header row, so a reordered or inserted column does not point a cell
+        lookup at the wrong column.
+        """
+        headers = self.table.get_by_role("columnheader").all_text_contents()
+        for index, text in enumerate(headers):
+            if header_text in text:
+                return index
+        raise AssertionError(f"No column header matches '{header_text}'; got {headers}")
+
+    def alias_cell(self, alias: str) -> Locator:
+        """Alias cell of the row whose Alias cell holds the alias, found by its column header."""
+        return (
+            self.row(alias)
+            .get_by_role("cell")
+            .nth(self._column_index(ALIAS_COLUMN_HEADER))
+        )
 
     def type_option(self, label: str) -> Locator:
         """Option of the open Type filter whose text starts with the label."""
@@ -284,7 +305,7 @@ class IntegrationsListPage(BasePage):
         cell may carry a badge after the alias (recon: "<alias>" then "Just saved").
         """
         expect(self.row(alias)).to_have_count(1)
-        expect(self.row(alias).get_by_role("cell").nth(1)).to_have_text(
+        expect(self.alias_cell(alias)).to_have_text(
             re.compile(rf"^\s*{re.escape(alias)}(\s|$)")
         )
         return self

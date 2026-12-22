@@ -538,11 +538,21 @@ class DataSourceUtils(BaseUtils):
         return self.get_datasource(listed.id)
 
     def count_datasources_by_name(self, name: str, project_name: str = PROJECT) -> int:
-        """Number of datasources in a project whose name equals `name`."""
-        datasources = self.client.datasources.list(
-            per_page=200, projects=[project_name]
-        )
-        return len([ds for ds in datasources if ds.name == name])
+        """Number of datasources in a project whose name equals `name`.
+
+        The list call has no name filter, so every page of the project's datasources is read.
+        """
+        per_page = 200
+        count = 0
+        page = 0
+        while True:
+            datasources = self.client.datasources.list(
+                page=page, per_page=per_page, projects=[project_name]
+            )
+            count += len([ds for ds in datasources if ds.name == name])
+            if len(datasources) < per_page:
+                return count
+            page += 1
 
     def create_confluence_datasource(self, **kwargs):
         name = kwargs.get("name", get_random_name())

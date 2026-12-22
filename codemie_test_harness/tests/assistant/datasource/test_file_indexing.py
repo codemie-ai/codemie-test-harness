@@ -37,6 +37,8 @@ from codemie_test_harness.tests.utils.base_utils import (
 from codemie_test_harness.tests.test_data.index_test_data import index_test_data
 from codemie_test_harness.tests.utils.constants import FILES_PATH
 
+_TXT_FILE = "test.txt"
+
 
 def pytest_generate_tests(metafunc):
     if "embeddings_model" in metafunc.fixturenames:
@@ -239,7 +241,7 @@ def test_file_datasource_rejects_mp4_on_create_and_update(
     datasource = datasource_utils.create_file_datasource(
         name=get_random_name(),
         description="[Autotest] File datasource updated with an MP4 file",
-        files=[str(FILES_PATH / "test.txt")],
+        files=[str(FILES_PATH / _TXT_FILE)],
     )
     created_datasources.append(datasource)
     before = datasource_utils.get_datasource(datasource.id)
@@ -275,12 +277,18 @@ def test_file_datasource_rejects_mp4_on_create_and_update(
 def test_file_datasource_rejects_name_differing_only_in_case(
     datasource_utils, created_datasources
 ):
+    """A file datasource name is unique per project regardless of letter case.
+
+    Contract: creating a datasource whose name differs from an existing one only in letter case
+    is rejected with HTTP 409 (conflict, name already exists), and nothing is stored under the
+    rejected name; the first datasource stays the only one with its name.
+    """
     name = get_random_mixed_case_name()
     lower_case_name = name.lower()
     datasource = datasource_utils.create_file_datasource(
         name=name,
         description="[Autotest] File datasource with a mixed-case name",
-        files=[str(FILES_PATH / "test.txt")],
+        files=[str(FILES_PATH / _TXT_FILE)],
     )
     created_datasources.append(datasource)
 
@@ -288,7 +296,7 @@ def test_file_datasource_rejects_name_differing_only_in_case(
         datasource_utils.send_create_file_datasource_request(
             name=lower_case_name,
             description="[Autotest] File datasource whose name differs only in case",
-            files=[str(FILES_PATH / "test.txt")],
+            files=[str(FILES_PATH / _TXT_FILE)],
         )
     assert_that(
         create_error.value.response.status_code,

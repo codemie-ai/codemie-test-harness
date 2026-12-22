@@ -178,7 +178,7 @@ def test_manual_alias_override_retained(page):
     create_integration_page.navigate_to_user_integration_creation()
     create_integration_page.select_project(integration_test_data.project)
     create_integration_page.select_credential_type(CredentialTypes.GIT)
-    page.wait_for_timeout(500)
+    create_integration_page.should_wait_for_alias_auto_population()
 
     # Clear the pre-populated alias and enter a custom value
     create_integration_page.fill_alias(custom_alias)

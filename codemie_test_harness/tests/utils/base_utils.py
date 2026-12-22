@@ -75,12 +75,17 @@ def call_until(call, predicate, max_attempts):
     return value
 
 
+RANDOM_NAME_TAIL_LENGTH = 15
+
+
 def get_random_name():
     """Generate a random entity name, always "autotest-"-prefixed for fast
     search-based org-wide cleanup discovery (see cleanup.py, pytest_sessionfinish).
     """
     characters = string.ascii_lowercase
-    random_string = "".join(random.choice(characters) for _ in range(15))
+    random_string = "".join(
+        random.choice(characters) for _ in range(RANDOM_NAME_TAIL_LENGTH)
+    )
     random_name = f"autotest-{autotest_entity_prefix}{random_string}"
     return random_name
 
@@ -92,7 +97,7 @@ def get_random_mixed_case_name():
     name is mixed-case, and its ``.lower()`` is the name get_random_name() would have made.
     """
     name = get_random_name()
-    head, tail = name[:-15], name[-15:]
+    head, tail = name[:-RANDOM_NAME_TAIL_LENGTH], name[-RANDOM_NAME_TAIL_LENGTH:]
     return f"{head}{tail[:5].upper()}{tail[5:]}"
 
 
