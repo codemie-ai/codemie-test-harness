@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import contextmanager
+
 import pytest
 from hamcrest import assert_that, contains_string, not_
 
@@ -73,6 +75,79 @@ tool_inclusion_orders = [
 ]
 
 
+def _name_the_tool(task: str, tool_name: VcsTool, other_tool_name: VcsTool) -> str:
+    """Tell the model which of the two VCS tools serves this request, and to really call it."""
+    return (
+        f"{task}. This assistant has two tools, '{tool_name.value}' and "
+        f"'{other_tool_name.value}'. Call the '{tool_name.value}' tool for this request "
+        f"and answer only from its result; do not use the '{other_tool_name.value}' tool "
+        "and do not answer without calling a tool."
+    )
+
+
+@contextmanager
+def _recorded_chat_responses(assistant_utils):
+    """Keep every chat response the assistant client returns, to explain a missing tool call.
+
+    ``ask_assistant`` hands back only the reply text and the triggered tool names, so the
+    thoughts (a tool entry with an error is not a triggered tool) would otherwise be lost.
+    """
+    assistants = assistant_utils.client.assistants
+    original_chat = assistants.chat
+    responses = []
+
+    def recording_chat(*args, **kwargs):
+        response = original_chat(*args, **kwargs)
+        responses.append(response)
+        return response
+
+    assistants.chat = recording_chat
+    try:
+        yield responses
+    finally:
+        assistants.chat = original_chat
+
+
+def _describe_reply(reply_text, responses, limit: int = 300) -> str:
+    thoughts = []
+    for response in responses:
+        for thought in getattr(response, "thoughts", None) or []:
+            author = thought.get("author_name") or "?"
+            if author == "Codemie Thoughts":
+                continue
+            message = str(thought.get("message") or "")[:limit]
+            thoughts.append(
+                f"{author} (error={bool(thought.get('error', False))}): {message}"
+            )
+    return (
+        f"reply[:{limit}]={str(reply_text)[:limit]!r}; "
+        f"tool thoughts={thoughts if thoughts else 'none'}"
+    )
+
+
+def _ask_and_assert_tool_triggered(
+    assistant_utils, assistant, task, tool_name: VcsTool, other_tool_name: VcsTool
+):
+    """Ask for ``task`` through ``tool_name`` and assert that tool was triggered.
+
+    When it was not, the failure carries the reply and the tool thoughts, so the next
+    failure shows whether the tool errored or the model never called it.
+    """
+    with _recorded_chat_responses(assistant_utils) as responses:
+        response, triggered_tools = assistant_utils.ask_assistant(
+            assistant,
+            _name_the_tool(task, tool_name, other_tool_name),
+            minimal_response=False,
+        )
+    try:
+        assert_tool_triggered(tool_name, triggered_tools)
+    except AssertionError as error:
+        raise AssertionError(
+            f"{error}\nThe '{tool_name.value}' ask: {_describe_reply(response, responses)}"
+        ) from error
+    return response
+
+
 def _ask_github_then_gitlab_tool(
     assistant_utils, assistant, similarity_check, seeded
 ) -> None:
@@ -80,10 +155,13 @@ def _ask_github_then_gitlab_tool(
 
     Each answer must come from its own tool and its own seed, with no authentication failure.
     """
-    github_response, github_triggered_tools = assistant_utils.ask_assistant(
-        assistant, seeded(GITHUB_TOOL_TASK), minimal_response=False
+    github_response = _ask_and_assert_tool_triggered(
+        assistant_utils,
+        assistant,
+        seeded(GITHUB_TOOL_TASK),
+        VcsTool.GITHUB,
+        VcsTool.GITLAB,
     )
-    assert_tool_triggered(VcsTool.GITHUB, github_triggered_tools)
     assert_that(
         github_response,
         not_(contains_string("Bad credentials")),
@@ -91,10 +169,13 @@ def _ask_github_then_gitlab_tool(
     )
     similarity_check.check_similarity(github_response, seeded(RESPONSE_FOR_GITHUB))
 
-    gitlab_response, gitlab_triggered_tools = assistant_utils.ask_assistant(
-        assistant, seeded(GITLAB_TOOL_TASK), minimal_response=False
+    gitlab_response = _ask_and_assert_tool_triggered(
+        assistant_utils,
+        assistant,
+        seeded(GITLAB_TOOL_TASK),
+        VcsTool.GITLAB,
+        VcsTool.GITHUB,
     )
-    assert_tool_triggered(VcsTool.GITLAB, gitlab_triggered_tools)
     assert_that(
         gitlab_response,
         not_(contains_string("Bad credentials")),
