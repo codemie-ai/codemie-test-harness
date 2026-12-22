@@ -169,9 +169,11 @@ class CreateEditDatasourcePage(BasePage):
         """Content Processing Strategy combobox of the Git form (options Default and FAQ).
 
         Recon: `#contentProcessingStrategy`, accessible name "Select processing strategy";
-        the listbox opens on click followed by ArrowDown, not on a plain click.
+        the id sits on the Autocomplete wrapper span, so the text input inside it is the
+        element that holds the value. The listbox opens on click followed by ArrowDown,
+        not on a plain click.
         """
-        return self.page.locator("#contentProcessingStrategy")
+        return self.page.locator('span#contentProcessingStrategy input[type="text"]')
 
     @property
     def datasource_type_selector(self):
@@ -619,8 +621,19 @@ class CreateEditDatasourcePage(BasePage):
         """Pick a Content Processing Strategy option of the Git form."""
         self.content_processing_strategy_input.click()
         self.content_processing_strategy_input.press("ArrowDown")
-        # VERIFY: the option click is not observed in recon (the option list is: Default, FAQ).
         self.page.get_by_role("option", name=value, exact=True).click()
+        self.should_see_content_processing_strategy(value)
+        return self
+
+    @step
+    def should_see_content_processing_strategy(self, value: str):
+        """Assert the Content Processing Strategy combobox holds the given option.
+
+        The control is a combobox like the type and embeddings-model pickers, which
+        expose their selection as the field value; the strategy decides the create route
+        (FAQ goes to the Git FAQ endpoint), so it is checked, not assumed.
+        """
+        expect(self.content_processing_strategy_input).to_have_value(value)
         return self
 
     @step
@@ -813,6 +826,7 @@ class CreateEditDatasourcePage(BasePage):
             self.fill_branch(branch)
         if embeddings_model:
             self.select_embeddings_model(embeddings_model)
+        self.should_see_content_processing_strategy(ContentProcessingStrategy.FAQ.value)
         self.click_create()
         return name
 
