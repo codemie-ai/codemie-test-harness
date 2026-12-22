@@ -26,7 +26,10 @@ from codemie_test_harness.tests.test_data.git_tools_test_data import (
     list_branches_set_active_branch_test_data,
 )
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
-from codemie_test_harness.tests.utils.base_utils import assert_tool_triggered
+from codemie_test_harness.tests.utils.base_utils import (
+    assert_tool_triggered,
+    get_random_name,
+)
 from codemie_test_harness.tests.utils.gitlab_seed import (
     SEED_BRANCH_NAMES,
     SEED_TARGET_BRANCH,
@@ -44,9 +47,16 @@ GITLAB_SEED_BRANCHES = (SEED_TARGET_BRANCH, *SEED_BRANCH_NAMES)
 GITHUB_SEED_BRANCHES = (SEED_TARGET_BRANCH,)
 
 
-def _list_branches_prompt(repo_link: str) -> str:
+def _list_branches_prompt(repo_link: str, datasource_name: str | None = None) -> str:
+    # With several repositories attached, each Git tool is named after its data source
+    # (list_branches_in_repo_<data source name>), so the question names that tool.
+    tool_hint = (
+        f"the list_branches_in_repo_{datasource_name} tool"
+        if datasource_name
+        else "the tool of that repository"
+    )
     return (
-        f"List the branches of the repository {repo_link}, using the tool of that repository. "
+        f"List the branches of the repository {repo_link}, using {tool_hint}. "
         "Do not pass any parameters to the tool, like: {}"
     )
 
@@ -423,13 +433,17 @@ def test_assistant_with_gitlab_and_github_data_sources_reads_each_repository_wit
     # @case git-tools-integration-context-leakage_TC_002
     gitlab_integration, github_integration = user_git_integrations
 
+    # Provider-bearing names make the two list_branches_in_repo_<name> tools tell which
+    # repository each serves; nothing else in a tool ties it to its repository link.
     gitlab_datasource = isolated_user.datasource_utils.create_gitlab_datasource(
+        name=f"{get_random_name()}-gitlab-repo",
         setting_id=gitlab_integration.id,
         embeddings_model=default_embedding_llm.base_name,
         project_name=isolated_user.project_a,
     )
     isolated_datasources.append(gitlab_datasource)
     github_datasource = isolated_user.datasource_utils.create_github_datasource(
+        name=f"{get_random_name()}-github-repo",
         setting_id=github_integration.id,
         embeddings_model=default_embedding_llm.base_name,
         project_name=isolated_user.project_a,
@@ -449,14 +463,14 @@ def test_assistant_with_gitlab_and_github_data_sources_reads_each_repository_wit
     gitlab_response, gitlab_triggered_tools = (
         isolated_user.assistant_utils.ask_assistant(
             git_assistant,
-            _list_branches_prompt(gitlab_repo_link),
+            _list_branches_prompt(gitlab_repo_link, gitlab_datasource.name),
             minimal_response=False,
         )
     )
     github_response, github_triggered_tools = (
         isolated_user.assistant_utils.ask_assistant(
             git_assistant,
-            _list_branches_prompt(github_repo_link),
+            _list_branches_prompt(github_repo_link, github_datasource.name),
             minimal_response=False,
         )
     )
