@@ -23,10 +23,17 @@ The model has no real backend (its API base does not resolve), so a test must ne
 chat with it: only catalog, status and retire flows work. CodeMie keeps the status
 row of a model by base name even after the model is gone, so every disposable model
 gets a new random name and a name is never reused.
+
+A disposable model is also a catalog price the test owns: CLI Analytics prices a
+session of the model at its LiteLLM `model_info` prices. Pass `ModelPrices` to set
+them, and `change_disposable_model_price` to change them; no other test reads the
+model, so this is safe in parallel. CodeMie prices with the model list of whichever
+instance does the work, so both wait until every instance serves the price
+(`LlmModelStatusUtils.wait_until_price_served`).
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import requests
 
@@ -50,13 +57,44 @@ DISPOSABLE_MODEL_TYPES = ("chat", "embedding", "audio_transcription")
 
 
 @dataclass(frozen=True)
+class ModelPrices:
+    """USD per token of a disposable model, as LiteLLM `model_info` takes them.
+
+    CodeMie prices a model only when it has both an input and an output rate. A cache
+    rate left as None is not sent; CodeMie then prices that kind at the input rate.
+    """
+
+    input: float = 1e-9
+    output: float = 1e-9
+    cache_read: float | None = None
+    cache_write: float | None = None
+    cache_write_1h: float | None = None
+
+    def model_info(self) -> dict[str, float]:
+        """The LiteLLM `model_info` price keys; a cache rate left as None is left out."""
+        prices = {
+            "input_cost_per_token": self.input,
+            "output_cost_per_token": self.output,
+            "cache_read_input_token_cost": self.cache_read,
+            "cache_creation_input_token_cost": self.cache_write,
+            "cache_creation_input_token_cost_above_1hr": self.cache_write_1h,
+        }
+        return {key: value for key, value in prices.items() if value is not None}
+
+
+# The prices of a disposable model whose test does not care about cost.
+DEFAULT_MODEL_PRICES = ModelPrices()
+
+
+@dataclass(frozen=True)
 class DisposableModel:
-    """A model the test added to LiteLLM: CodeMie base name, label and type, and its LiteLLM id."""
+    """A model the test added to LiteLLM: CodeMie base name, label and type, its LiteLLM id and prices."""
 
     base_name: str
     label: str
     model_id: str
     model_type: str = "chat"
+    prices: ModelPrices = DEFAULT_MODEL_PRICES
 
 
 def new_disposable_model_names() -> tuple[str, str]:
@@ -92,8 +130,9 @@ class LiteLLMModelUtils:
         label: str,
         model_type: str = "chat",
         supports_image_generation: bool = False,
+        prices: ModelPrices = DEFAULT_MODEL_PRICES,
     ) -> str:
-        """Add a model of `model_type` with no real backend; returns its LiteLLM model id.
+        """Add a model of `model_type` with no real backend at `prices`; returns its LiteLLM model id.
 
         LiteLLM does not call the provider when a model is added, so the fake route
         is accepted. CodeMie does not see the model until its model list is reloaded
@@ -114,8 +153,7 @@ class LiteLLMModelUtils:
                 "litellm_provider": "openai",
                 "enabled": True,
                 "supports_image_generation": supports_image_generation,
-                "input_cost_per_token": 1e-9,
-                "output_cost_per_token": 1e-9,
+                **prices.model_info(),
             },
         }
         model_id = self._post("/model/new", body)["model_id"]
@@ -135,24 +173,81 @@ def add_disposable_model(
     status_utils,
     model_type: str = "chat",
     supports_image_generation: bool = False,
+    prices: ModelPrices | None = None,
 ) -> DisposableModel:
     """Add a disposable model of `model_type` to LiteLLM and wait until CodeMie lists it as Enabled.
 
-    `status_utils` is the `LlmModelStatusUtils` of the admin client. When CodeMie does
-    not pick the model up in time, the model is deleted from LiteLLM again and the
-    error is raised.
+    `status_utils` is the `LlmModelStatusUtils` of the admin client. With `prices`, the
+    model costs them and the call also waits until every CodeMie instance serves them
+    (`wait_until_price_served`), so a session ingested next is priced at them whichever
+    instance prices it. Without, it costs `DEFAULT_MODEL_PRICES` and only the listing is
+    waited for. When CodeMie does not pick the model up in time, the model is deleted
+    from LiteLLM again and the error is raised.
     """
     name, label = new_disposable_model_names()
-    model_id = lite_llm.add_model(name, label, model_type, supports_image_generation)
+    model_id = lite_llm.add_model(
+        name,
+        label,
+        model_type,
+        supports_image_generation,
+        prices or DEFAULT_MODEL_PRICES,
+    )
     model = DisposableModel(
-        base_name=name, label=label, model_id=model_id, model_type=model_type
+        base_name=name,
+        label=label,
+        model_id=model_id,
+        model_type=model_type,
+        prices=prices or DEFAULT_MODEL_PRICES,
     )
     try:
         status_utils.wait_until_model_loaded(name, model_type)
+        if prices is not None:
+            status_utils.wait_until_price_served(
+                name, prices.input, prices.output, model_type
+            )
     except BaseException:
         remove_disposable_model(lite_llm, status_utils, model)
         raise
     return model
+
+
+def change_disposable_model_price(
+    lite_llm: LiteLLMModelUtils,
+    status_utils,
+    model: DisposableModel,
+    prices: ModelPrices,
+) -> DisposableModel:
+    """Give a disposable model new prices and wait until every CodeMie instance serves them.
+
+    Returns the model with its new LiteLLM id: keep it, since teardown must delete that
+    id. LiteLLM's update endpoints differ between versions, so the model is deleted and
+    added again under the same name, label and type, with only the calls `add_model`
+    and `delete_model` already make; CodeMie sees the same model at a new price. Meant
+    for chat models: an image generation flag is not carried over.
+
+    CodeMie's admin list shows only the input and output rates, so they must change:
+    otherwise an instance still at the old prices would pass the wait. When the new
+    model is not served in time, it is deleted again and the error is raised; the
+    model then no longer exists in LiteLLM.
+    """
+    if (prices.input, prices.output) == (model.prices.input, model.prices.output):
+        raise ValueError(
+            "Change the input or the output rate: CodeMie shows only those two, so a "
+            "change of the cache rates alone cannot be waited for"
+        )
+    lite_llm.delete_model(model.model_id)
+    model_id = lite_llm.add_model(
+        model.base_name, model.label, model.model_type, prices=prices
+    )
+    changed = replace(model, model_id=model_id, prices=prices)
+    try:
+        status_utils.wait_until_price_served(
+            model.base_name, prices.input, prices.output, model.model_type
+        )
+    except BaseException:
+        remove_disposable_model(lite_llm, status_utils, changed)
+        raise
+    return changed
 
 
 def remove_disposable_model(
