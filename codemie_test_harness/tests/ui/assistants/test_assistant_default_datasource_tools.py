@@ -20,8 +20,10 @@ created through the API; the form is driven through the UI.
 """
 
 import pytest
-from hamcrest import assert_that, empty, equal_to
+from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
+from hamcrest import assert_that, empty, equal_to, has_item
 
+from codemie_test_harness.tests.enums import tools as enums_tools
 from codemie_test_harness.tests.test_data.default_datasource_tools_test_data import (
     SEARCH_KB,
 )
@@ -31,7 +33,9 @@ from codemie_test_harness.tests.ui.pageobject.assistants.assistants_page import 
 )
 from codemie_test_harness.tests.ui.test_data.assistant_test_data import (
     AssistantPopUpMessages,
+    GitTool,
     Section,
+    Toolkit,
 )
 from codemie_test_harness.tests.ui.test_data.default_datasource_tools_ui_test_data import (
     CODEBASE_TOOLS_GROUP,
@@ -132,3 +136,63 @@ def test_deselected_search_kb_stays_deselected_after_save_and_new_kb_datasource(
     edit_page.tools.open_toolkit(CODEBASE_TOOLS_GROUP)
 
     edit_page.tools.should_have_tool_unchecked(SEARCH_KB_LABEL)
+
+
+@pytest.mark.assistant
+@pytest.mark.datasource
+@pytest.mark.ui
+@pytest.mark.prod_regression
+def test_selected_tool_without_datasource_stays_enabled_and_saved(
+    page, assistant_factory, assistant_utils
+):
+    """A tool already on the assistant stays enabled and saved without a datasource."""
+    tool_label = GitTool.LIST_BRANCHES_IN_REPO.value
+    test_assistant = assistant_factory.create(
+        toolkits=[
+            ToolKitDetails(
+                toolkit=enums_tools.Toolkit.GIT,
+                tools=[ToolDetails(name=enums_tools.GitTool.LIST_BRANCHES_IN_REPO)],
+            )
+        ]
+    )
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    edit_page = assistants_page.click_assistant_edit(test_assistant.name)
+
+    edit_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
+    edit_page.tools.open_toolkit(Toolkit.GIT.value)
+    edit_page.tools.should_have_tool_checked(tool_label, exact=True)
+    edit_page.tools.should_have_tool_enabled(tool_label)
+    edit_page.click_save()
+    assistants_page.should_see_updating_popup(
+        AssistantPopUpMessages.ASSISTANT_UPDATED_SUCCESS.value
+    )
+
+    saved = assistant_utils.get_assistant_by_id(test_assistant.id)
+    saved_tools = [tool.name for kit in saved.toolkits for tool in kit.tools]
+    assert_that(saved_tools, has_item(enums_tools.GitTool.LIST_BRANCHES_IN_REPO))
+
+
+@pytest.mark.assistant
+@pytest.mark.datasource
+@pytest.mark.ui
+def test_unselected_git_tool_is_disabled_without_datasource(page, assistant_factory):
+    """On a datasource-gating build, an unselected Git tool is disabled without a datasource.
+
+    Runs only where the gating build is deployed, so it is not part of the smoke,
+    sanity or prod_regression suites. It fails when gating regresses completely.
+    """
+    tool_label = GitTool.LIST_BRANCHES_IN_REPO.value
+    test_assistant = assistant_factory.create()
+
+    assistants_page = AssistantsPage(page)
+    assistants_page.navigate_to()
+    assistants_page.search_assistants(test_assistant.name)
+    edit_page = assistants_page.click_assistant_edit(test_assistant.name)
+
+    edit_page.tools.select_section(Section.AVAILABLE_TOOLS.value)
+    edit_page.tools.open_toolkit(Toolkit.GIT.value)
+    edit_page.tools.should_have_tool_unchecked(tool_label)
+    edit_page.tools.should_have_tool_disabled(tool_label)
