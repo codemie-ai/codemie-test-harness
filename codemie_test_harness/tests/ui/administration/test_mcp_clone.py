@@ -50,6 +50,7 @@ def mcp_source(client):
             config=MCPServerConfigData(
                 url=data.url, type=data.type, headers=data.headers
             ),
+            is_public=True,
         )
     )
     yield data
