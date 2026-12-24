@@ -111,6 +111,7 @@ def shared_jira_datasource(
     reason="Scheduler is disabled on sandbox environments",
 )
 def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
+    client,
     platform_user,
     second_platform_user,
     shared_project,
@@ -119,11 +120,14 @@ def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
     schedule_edit,
 ):
     # @case datasource-reindex-schedule-ownership-switches_TC_001
+    # The project scope lists only the rows of projects the caller administers,
+    # so project-owned rows are read as the admin; members list their own scope.
+    admin_schedulers = SchedulerUtils(client)
     creator_schedulers = SchedulerUtils(platform_user.client)
     editor_schedulers = SchedulerUtils(second_platform_user.client)
     datasource_id = shared_jira_datasource.id
 
-    created_rows = creator_schedulers.list_schedulers_for_resource(
+    created_rows = admin_schedulers.list_schedulers_for_resource(
         datasource_id, owner_type=PROJECT_OWNER
     )
     assert_that(
@@ -180,7 +184,7 @@ def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
         assert_that(
             [
                 r.id
-                for r in schedulers.list_schedulers_for_resource(
+                for r in admin_schedulers.list_schedulers_for_resource(
                     datasource_id, owner_type=PROJECT_OWNER
                 )
             ],
