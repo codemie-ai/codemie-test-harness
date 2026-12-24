@@ -16,6 +16,7 @@
 filter and column, and the Create button that opens the New Scheduler form."""
 
 import re
+import time
 from typing import Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -41,6 +42,9 @@ RUN_NOW_REQUEST_URL = "**/v1/schedulers/*/run"
 LIST_URL_PATTERN = re.compile(r"/schedulers/?(\?[^/]*)?$")
 # The list request itself; the filter-options request has a deeper path.
 LIST_REQUEST_PATH = "/v1/schedulers"
+# The most the page may take to send the list request the test holds, and the polling step.
+HELD_REQUEST_TIMEOUT_MS = 15000
+HELD_REQUEST_POLL_MS = 100
 
 
 def is_list_request_for_scope(url: str, scope: str) -> bool:
@@ -309,13 +313,29 @@ class SchedulersPage(BasePage):
         self._scope_held = scope
         return self
 
+    def _wait_until_a_list_request_is_held(self):
+        """Poll, pumping browser events, until a list request of the held scope is held."""
+        deadline = time.monotonic() + HELD_REQUEST_TIMEOUT_MS / 1000
+        while not self._held_list_requests:
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    f"No list request for scope '{self._scope_held}' was held within "
+                    f"{HELD_REQUEST_TIMEOUT_MS} ms: the route did not match, so the late "
+                    "response the test relies on never happened"
+                )
+            self.page.wait_for_timeout(HELD_REQUEST_POLL_MS)
+
     @step
     def release_held_list_requests(self):
         """Send the held list requests, and wait until the page has received their responses.
 
         Two animation frames follow the last response so the page has rendered what it
         did with it before the next check looks.
+
+        Fails when no request was held within ``HELD_REQUEST_TIMEOUT_MS``: the page then never
+        sent the held list request, so a response arriving late would prove nothing.
         """
+        self._wait_until_a_list_request_is_held()
         for route in self._held_list_requests:
             with self.page.expect_response(
                 lambda response: is_list_request_for_scope(
