@@ -1677,6 +1677,12 @@ class CreateEditDatasourcePage(BasePage):
         return self
 
     @step
+    def should_see_upload_rejected(self, toast_text: str):
+        """An error toast whose whole text is `toast_text` reports the refused upload."""
+        self.toast.should_show(toast_text, ("error",), exact=True)
+        return self
+
+    @step
     def should_stay_on_create_page(self):
         """The form was not submitted: the page is still the create route."""
         expect(self.page).to_have_url(re.compile(r"/data-sources/create(\?|$)"))
@@ -1709,6 +1715,25 @@ class CreateEditDatasourcePage(BasePage):
             timeout=30000,
         ) as response_info:
             self.create_button.click()
+        return response_info.value.status
+
+    @step
+    def click_create_and_get_file_upload_status(self) -> int:
+        """Click Save on a File create form and return the status of its upload request."""
+        return self._click_and_get_file_upload_status(self.create_button, "POST")
+
+    @step
+    def click_save_and_get_file_upload_status(self) -> int:
+        """Click Save on a File edit form and return the status of its upload request."""
+        return self._click_and_get_file_upload_status(self.save_button, "PUT")
+
+    def _click_and_get_file_upload_status(self, button, method: str) -> int:
+        with self.page.expect_response(
+            lambda response: response.request.method == method
+            and re.search(r"/index/knowledge_base/file/?(\?|$)", response.url),
+            timeout=60000,
+        ) as response_info:
+            button.click()
         return response_info.value.status
 
     @step
