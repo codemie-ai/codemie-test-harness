@@ -154,7 +154,7 @@
       "label": "sdk",
       "role": "test-dependency",
       "change_policy": "extend",
-      "local_path": "../codemie-sdk-gh",
+      "local_path": "../codemie-sdk",
       "package_path": "sdk/codemie-python",
       "scope": "API client methods and response models the tests need",
       "guide_path": "CONTRIBUTING.md",
@@ -174,8 +174,8 @@
         "poetry -C sdk/codemie-python run pytest tests/"
       ],
       "consume": {
-        "local": "poetry run pip install -e ../codemie-sdk-gh/sdk/codemie-python",
-        "check": "poetry run python -c \"import codemie_sdk,os,sys; sys.exit(0 if os.path.normcase(os.path.realpath('../codemie-sdk-gh/sdk/codemie-python')) in os.path.normcase(os.path.realpath(codemie_sdk.__file__)) else 1)\"",
+        "local": "poetry run pip install -e ../codemie-sdk/sdk/codemie-python",
+        "check": "poetry run python -c \"import codemie_sdk,os,sys; sys.exit(0 if os.path.normcase(os.path.realpath('../codemie-sdk/sdk/codemie-python')) in os.path.normcase(os.path.realpath(codemie_sdk.__file__)) else 1)\"",
         "restore": "poetry run pip uninstall -y codemie-sdk-python && poetry install",
         "after_merge": "release the SDK change (tag python-vX.Y.Z on the public SDK repository), then bump the codemie-sdk-python pin in pyproject.toml and relock"
       },
