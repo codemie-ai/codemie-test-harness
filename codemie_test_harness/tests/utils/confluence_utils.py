@@ -33,6 +33,11 @@ SEED_SEARCH_POLL_SECONDS = 3
 CQL_SEARCH_TIMEOUT_SECONDS = 180
 CQL_SEARCH_CONSECUTIVE = 3
 CQL_SEARCH_POLL_SECONDS = 5
+# Confluence Server is a cluster behind a load balancer: a node that has not caught up yet
+# answers 404 for a just-created page and can refuse a create with 403.
+NODE_LAG_STATUSES = (403, 404, 429)
+NODE_LAG_TIMEOUT_SECONDS = 30
+NODE_LAG_POLL_SECONDS = 2
 
 
 def _poll_until(
@@ -55,6 +60,26 @@ def _is_transient(error: requests.exceptions.RequestException) -> bool:
     return isinstance(
         error, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
     )
+
+
+def _send_until_node_caught_up(
+    send: Callable[[], requests.Response],
+) -> requests.Response:
+    """Repeat a write that a lagging cluster node refused; return the last response.
+
+    Only NODE_LAG_STATUSES are repeated: the node did not apply such a write, so sending it
+    again cannot create a duplicate. A refusal that is real is returned after the timeout.
+    """
+    deadline = time.monotonic() + NODE_LAG_TIMEOUT_SECONDS
+    while True:
+        response = send()
+        if response.status_code not in NODE_LAG_STATUSES or time.monotonic() > deadline:
+            return response
+        logger.warning(
+            f"Confluence refused {response.request.method} {response.request.path_url}: "
+            f"HTTP {response.status_code} {response.text[:200]}; trying again"
+        )
+        time.sleep(NODE_LAG_POLL_SECONDS)
 
 
 class ConfluenceUtils:
@@ -82,7 +107,8 @@ class ConfluenceUtils:
             }
             self.confluence_api = "/wiki/api/v2"
             self.pages_endpoint = "/pages"
-            # Cloud v1 API path for search — /wiki/api/v2/pages does not support spaceKey
+            # v1 path, for CQL search only: Atlassian removed the v1 page endpoints from Cloud
+            # (HTTP 410), so pages are listed and created through v2.
             self.search_api_path = "/wiki/rest/api/content"
             self.space_key = CredentialsManager.confluence_cloud_space_key()
         else:
@@ -123,11 +149,14 @@ class ConfluenceUtils:
 
         try:
             logger.info(f"Deleting Confluence page: {page_id}")
-            response = requests.delete(
-                url=endpoint,
-                headers=self.headers,
-                auth=self.auth,
-                verify=True,
+            response = _send_until_node_caught_up(
+                lambda: requests.delete(
+                    url=endpoint,
+                    headers=self.headers,
+                    auth=self.auth,
+                    verify=True,
+                    timeout=60,
+                )
             )
             if not response.ok:
                 logger.warning(
@@ -142,17 +171,26 @@ class ConfluenceUtils:
     ) -> list[dict]:
         """List pages (type=page) in a Confluence space."""
         space_key = self.space_key if not space_key else space_key
-        endpoint = f"{self.confluence_url}{self.search_api_path}"
-        response = requests.get(
-            url=endpoint,
-            headers=self.headers,
-            auth=self.auth,
-            params={"spaceKey": space_key, "type": "page", "limit": limit},
-            verify=True,
-            timeout=60,
-        )
-        response.raise_for_status()
-        return response.json().get("results", [])
+        if self.is_cloud:
+            url = (
+                f"{self.confluence_url}{self.confluence_api}"
+                f"/spaces/{self._cloud_space_id(space_key)}/pages"
+            )
+            params = {"limit": limit}
+        else:
+            url = f"{self.confluence_url}{self.search_api_path}"
+            params = {"spaceKey": space_key, "type": "page", "limit": limit}
+        return self._get(url, params=params).json().get("results", [])
+
+    def _cloud_space_id(self, space_key: str) -> str:
+        """Id of a Cloud space: the v2 page endpoints take it instead of the space key."""
+        spaces = self._get(
+            f"{self.confluence_url}{self.confluence_api}/spaces",
+            params={"keys": space_key},
+        ).json()["results"]
+        if not spaces:
+            raise ValueError(f"Confluence Cloud space {space_key} was not found")
+        return spaces[0]["id"]
 
     def create_page(self, title: str, body: str) -> str:
         """Create a page in this instance's configured space; returns its id."""
@@ -160,33 +198,48 @@ class ConfluenceUtils:
 
     def create_page_content(self, title: str, body: str) -> dict:
         """Create a page in this instance's configured space; returns the created content."""
-        endpoint = f"{self.confluence_url}{self.search_api_path}"
-        payload = {
-            "type": "page",
-            "title": title,
-            "space": {"key": self.space_key},
-            "body": {"storage": {"value": body, "representation": "storage"}},
-        }
-        response = requests.post(
-            url=endpoint,
-            headers=self.headers,
-            auth=self.auth,
-            json=payload,
-            verify=True,
-            timeout=60,
+        if self.is_cloud:
+            endpoint = (
+                f"{self.confluence_url}{self.confluence_api}{self.pages_endpoint}"
+            )
+            payload = {
+                "spaceId": self._cloud_space_id(self.space_key),
+                "status": "current",
+                "title": title,
+                "body": {"value": body, "representation": "storage"},
+            }
+        else:
+            endpoint = f"{self.confluence_url}{self.search_api_path}"
+            payload = {
+                "type": "page",
+                "title": title,
+                "space": {"key": self.space_key},
+                "body": {"storage": {"value": body, "representation": "storage"}},
+            }
+        response = _send_until_node_caught_up(
+            lambda: requests.post(
+                url=endpoint,
+                headers=self.headers,
+                auth=self.auth,
+                json=payload,
+                verify=True,
+                timeout=60,
+            )
         )
         response.raise_for_status()
         return response.json()
 
     def add_labels(self, page_id: str, labels: list[str]) -> None:
         """Add global labels to a page (``POST /rest/api/content/{id}/label``)."""
-        response = requests.post(
-            url=f"{self.confluence_url}{self.search_api_path}/{page_id}/label",
-            headers=self.headers,
-            auth=self.auth,
-            json=[{"prefix": "global", "name": label} for label in labels],
-            verify=True,
-            timeout=60,
+        response = _send_until_node_caught_up(
+            lambda: requests.post(
+                url=f"{self.confluence_url}{self.search_api_path}/{page_id}/label",
+                headers=self.headers,
+                auth=self.auth,
+                json=[{"prefix": "global", "name": label} for label in labels],
+                verify=True,
+                timeout=60,
+            )
         )
         response.raise_for_status()
 
@@ -213,7 +266,10 @@ class ConfluenceUtils:
         consecutive requests, so one full result does not mean the backend's own CQL check will
         see the pages (it then
         rejects the datasource with 422 "Based on CQL expression empty result returned."):
-        the search must return them CQL_SEARCH_CONSECUTIVE times in a row. Transient errors
+        the search must return them CQL_SEARCH_CONSECUTIVE times in a row. Each time the
+        restrictions of every page must be readable too: the backend reads them per page while
+        indexing and skips a page that answers 404, so a lagging node leaves the datasource
+        with "No chunks were imported". Transient errors
         (connection errors, timeouts, HTTP 429 and 5xx) are retried until the deadline.
         """
         endpoint = f"{self.confluence_url}{self.search_api_path}/search"
@@ -224,6 +280,23 @@ class ConfluenceUtils:
         }
         last = {"found": [], "error": None}
         streak = [0]
+
+        def restrictions_readable(page_id: str) -> bool:
+            try:
+                self._get(
+                    f"{self.confluence_url}{self.search_api_path}/{page_id}"
+                    "/restriction/byOperation"
+                )
+            except requests.exceptions.RequestException as error:
+                status = getattr(error.response, "status_code", None)
+                if status not in NODE_LAG_STATUSES and not _is_transient(error):
+                    raise
+                logger.warning(
+                    f"Confluence page {page_id} is not readable yet: {error}"
+                )
+                last["error"] = error
+                return False
+            return True
 
         def all_pages_found_now() -> bool:
             try:
@@ -247,7 +320,7 @@ class ConfluenceUtils:
             return all(
                 page_id in found and set(labels) <= found[page_id]
                 for page_id, labels in labels_by_page_id.items()
-            )
+            ) and all(restrictions_readable(page_id) for page_id in labels_by_page_id)
 
         def all_pages_found() -> bool:
             streak[0] = streak[0] + 1 if all_pages_found_now() else 0
@@ -361,15 +434,6 @@ class ConfluenceUtils:
         label = f"is_cloud={self.is_cloud}, space={space_key}"
 
         try:
-            # Use the v1 content API for both Server and Cloud — it supports spaceKey filtering.
-            # The Cloud v2 API (/wiki/api/v2/pages) does NOT support the spaceKey query parameter.
-            search_endpoint = f"{self.confluence_url}{self.search_api_path}"
-            params = {
-                "spaceKey": space_key,
-                "type": "page",
-                "limit": 100,
-            }
-
             filter_desc = title_prefix or title_contains or "(none)"
             logger.info(
                 "Searching Confluence pages in space %s (filter: '%s', %s)",
@@ -377,24 +441,7 @@ class ConfluenceUtils:
                 filter_desc,
                 label,
             )
-            response = requests.get(
-                url=search_endpoint,
-                headers=self.headers,
-                auth=self.auth,
-                params=params,
-                verify=True,
-            )
-
-            if response.status_code != 200:
-                # Suppress errors during cleanup — space may not exist or token may be expired
-                logger.debug(
-                    "Could not search Confluence pages (%s). Status: %d",
-                    label,
-                    response.status_code,
-                )
-                return 0
-
-            all_pages = response.json().get("results", [])
+            all_pages = self.search_pages_in_space(space_key)
 
             if title_prefix:
                 pages_to_delete = [
@@ -422,7 +469,7 @@ class ConfluenceUtils:
 
             return len(pages_to_delete)
 
-        except requests.exceptions.RequestException as e:
-            # Suppress errors during cleanup — credentials may be expired
+        except (requests.exceptions.RequestException, ValueError) as e:
+            # Suppress errors during cleanup — space may not exist, credentials may be expired
             logger.debug("Confluence cleanup skipped (%s): %s", label, str(e))
             return 0

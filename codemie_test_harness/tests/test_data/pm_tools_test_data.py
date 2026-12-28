@@ -120,7 +120,25 @@ def _confluence_seed_fixture(confluence_type: str) -> str:
     )
 
 
+# Remove the marks that use this reason once the tool calls the v2 page endpoints on Cloud.
+CONFLUENCE_CLOUD_V1_REMOVED = (
+    "known bug: on Confluence Cloud the tool calls v1 page endpoints that Atlassian removed "
+    "(410 Gone)"
+)
+
+
 def get_confluence_tool_create_prompt(confluence_type: str) -> Seeded:
+    if confluence_type == "cloud":
+        # No API path in the prompt: which one to call on Cloud is up to the tool.
+        return Seeded(
+            CONFLUENCE_CLOUD_SEED,
+            lambda seed: f"""
+    Create a new page in the Confluence space with key {seed.space_key} using Generic Confluence Tool.
+    Title: '%s Test Page Created by Automation'
+    Content: 'This is a test page created for testing purposes.'
+    Place it at the top level of the space. Do not ask for a confirmation.
+""",
+        )
     return Seeded(
         _confluence_seed_fixture(confluence_type),
         lambda seed: f"""

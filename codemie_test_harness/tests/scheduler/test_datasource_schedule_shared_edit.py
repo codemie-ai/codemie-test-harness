@@ -22,6 +22,8 @@ new cron. The scheduler API exposes no owner user, so the row's project
 ownership is what the test can check.
 """
 
+import time
+
 import pytest
 from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 from hamcrest import assert_that, empty, equal_to, has_length
@@ -35,6 +37,7 @@ from codemie_test_harness.tests.utils.datasource_utils import DataSourceUtils
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
 from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 PROJECT_OWNER = "project"
 USER_OWNER = "user"
@@ -46,12 +49,16 @@ def shared_project(platform_user, second_platform_user, project, user_utils):
 
     The users are requested before ``project`` so they outlive its teardown, which
     unassigns every member before deleting the project.
+
+    A pod that cached a member before the assignment lists no schedules of the project,
+    so the fixture returns only after that cache has expired.
     """
     shared = project()
     for member in (platform_user, second_platform_user):
         user_utils.assign_user_to_project(
             member.user_id, shared.name, is_project_admin=False
         )
+    wait_until_auth_cache_expired(time.monotonic())
     return shared
 
 
