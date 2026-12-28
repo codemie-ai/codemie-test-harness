@@ -146,8 +146,8 @@ class LiteLLMModelUtils:
         is accepted. CodeMie does not see the model until its model list is reloaded
         (`LlmModelStatusUtils.wait_until_model_loaded`).
 
-        The prices go into both `litellm_params` and `model_info`: LiteLLM 1.113.7 drops
-        them from the `model_info` of a new model and reports those of `litellm_params`.
+        The prices go into `litellm_params`: LiteLLM 1.113.7 drops price keys sent in the
+        `model_info` of a new model, and reports those of `litellm_params` there instead.
         """
         if model_type not in DISPOSABLE_MODEL_TYPES:
             raise ValueError(f"Unsupported disposable model type: {model_type}")
@@ -165,7 +165,6 @@ class LiteLLMModelUtils:
                 "litellm_provider": "openai",
                 "enabled": True,
                 "supports_image_generation": supports_image_generation,
-                **prices.rates(),
             },
         }
         model_id = self._post("/model/new", body)["model_id"]
