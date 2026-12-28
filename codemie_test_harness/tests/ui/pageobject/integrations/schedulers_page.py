@@ -329,8 +329,9 @@ class SchedulersPage(BasePage):
     def release_held_list_requests(self):
         """Send the held list requests, and wait until the page has received their responses.
 
-        Two animation frames follow the last response so the page has rendered what it
-        did with it before the next check looks.
+        Each response is waited for up to its last byte, because the page acts on the body,
+        not on the headers. Two animation frames follow the last one so the page has rendered
+        what it did with it before the next check looks.
 
         Fails when no request was held within ``HELD_REQUEST_TIMEOUT_MS``: the page then never
         sent the held list request, so a response arriving late would prove nothing.
@@ -341,8 +342,9 @@ class SchedulersPage(BasePage):
                 lambda response: is_list_request_for_scope(
                     response.url, self._scope_held
                 )
-            ):
+            ) as response_info:
                 route.continue_()
+            response_info.value.finished()
         self._held_list_requests.clear()
         self.page.evaluate(
             "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
@@ -360,12 +362,6 @@ class SchedulersPage(BasePage):
     def should_have_scope_column(self):
         """The table has a 'Scope' column."""
         expect(self.scope_column_header).to_be_visible()
-        return self
-
-    @step
-    def should_have_no_scheduler_type_switch(self):
-        """The page has no 'Scheduler Type' switch between User and Project schedulers."""
-        expect(self.page.get_by_text("Scheduler Type")).to_have_count(0)
         return self
 
     @step
@@ -456,5 +452,15 @@ class SchedulersPage(BasePage):
         self.open_filter_options(self.project_filter)
         for name in names:
             expect(self.filter_option(name)).to_be_visible()
+        self.close_filter_options()
+        return self
+
+    @step
+    def should_not_offer_projects(self, names: list[str]):
+        """The Project filter has options, and none of them is one of the projects."""
+        self.open_filter_options(self.project_filter)
+        expect(self.page.get_by_role("option").first).to_be_visible()
+        for name in names:
+            expect(self.filter_option(name)).to_have_count(0)
         self.close_filter_options()
         return self

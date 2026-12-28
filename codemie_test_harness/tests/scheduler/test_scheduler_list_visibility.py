@@ -37,18 +37,23 @@ from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 from codemie_test_harness.tests.test_data.scheduler_list_test_data import (
     MEMBER_LIST_VIEW_IDS,
     MEMBER_LIST_VIEWS,
+    PLATFORM_ADMIN_LIST_VIEWS,
     PROJECT_ADMIN_FILTER_OPTION_VIEW_IDS,
     PROJECT_ADMIN_FILTER_OPTION_VIEWS,
     PROJECT_ADMIN_LIST_VIEW_IDS,
     PROJECT_ADMIN_LIST_VIEWS,
-    SCOPE_PROJECT,
-    SCOPE_USER,
     scheduler_credential_values,
 )
-from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.test_data.scheduler_patch_test_data import (
+    enabled_scheduler_credential_values,
+)
+from codemie_test_harness.tests.utils.base_utils import get_random_name, poll_until
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
-from codemie_test_harness.tests.utils.scheduler_utils import SchedulerUtils
+from codemie_test_harness.tests.utils.scheduler_utils import (
+    OwnedScheduler,
+    SchedulerUtils,
+)
 
 # Largest page the list accepts; the project holds two personal rows, so one page is enough.
 LIST_PAGE_SIZE = 100
@@ -123,6 +128,37 @@ def _seeded_scopes(listed: dict, seeded: dict) -> dict:
     return {name: listed.get(scheduler.id) for name, scheduler in seeded.items()}
 
 
+def _seeded_scopes_by_view(listed_by_view: dict, seeded: dict) -> dict:
+    """``_seeded_scopes`` of every view, by the view's ownerType."""
+    return {
+        view: _seeded_scopes(listed, seeded) for view, listed in listed_by_view.items()
+    }
+
+
+@pytest.fixture
+def scope_view_caller(request):
+    """The client that lists the schedulers: the client fixture named by the parameter."""
+    return request.getfixturevalue(request.param)
+
+
+@pytest.fixture
+def caller_user_scheduler(scope_view_caller, assistant_factory, scoped_integrations):
+    """An enabled USER scheduler of scope_view_caller in the caller's own personal project."""
+    personal_project = scope_view_caller.users.about_me().email
+    assistant = assistant_factory.create(project_name=personal_project)
+    scheduler = scoped_integrations.create(
+        IntegrationUtils(scope_view_caller),
+        IntegrationType.USER,
+        personal_project,
+        get_random_name(),
+        credential_type=CredentialTypes.SCHEDULER,
+        credential_values=enabled_scheduler_credential_values(
+            assistant.id, "Caller's personal scheduler"
+        ),
+    )
+    return OwnedScheduler(scheduler.id, scope_view_caller, assistant.id)
+
+
 @pytest.mark.scheduler
 @pytest.mark.prod_regression
 @pytest.mark.api
@@ -176,40 +212,62 @@ def test_list_scheduler_views_for_project_admin_state_the_scope_of_each_row(
     reason="Scheduler is disabled on sandbox environments",
 )
 @pytest.mark.parametrize(
-    "caller_fixture",
+    "scope_view_caller",
     ["admin_client", "maintainer_client"],
     ids=["platform_admin", "maintainer"],
+    indirect=True,
 )
 def test_list_scheduler_views_for_admin_and_maintainer_span_projects_but_not_user_rows(
-    request, caller_fixture, project_a_scheduler, own_user_scheduler
+    scope_view_caller,
+    default_project_member,
+    member_project,
+    project_a_scheduler,
+    caller_user_scheduler,
+    own_user_scheduler,
 ):
     # @case unify-user-and-project-schedulers_TC_002
-    caller = request.getfixturevalue(caller_fixture)
+    # The caller, users and projects are requested before the schedulers, so they outlive them.
+    seeded = {
+        "own_user": caller_user_scheduler,
+        "project_a": project_a_scheduler,
+        "other_user": own_user_scheduler,
+    }
+    expected = {
+        view: {name: scopes.get(name) for name in seeded}
+        for view, scopes in PLATFORM_ADMIN_LIST_VIEWS.items()
+    }
 
-    project_view = _scopes_by_id(caller, "project")
-    user_view = _scopes_by_id(caller, "user")
+    # The Project and All views hold the Project rows of the whole stand and are read page by
+    # page, so a row deleted by a parallel test can shift a seeded one past the next page.
+    # Only a missing row is waited for; a row that must be absent fails at once.
+    listed = poll_until(
+        lambda: {
+            view: _scopes_by_id(scope_view_caller, view)
+            for view in PLATFORM_ADMIN_LIST_VIEWS
+        },
+        lambda views: all(
+            views[view].get(seeded[name].id) == scope
+            for view, scopes in PLATFORM_ADMIN_LIST_VIEWS.items()
+            for name, scope in scopes.items()
+        ),
+    )
 
     assert_that(
-        project_view.get(project_a_scheduler.id),
-        equal_to(SCOPE_PROJECT),
-        "The Project view must list a Project scheduler of a project the caller is not "
-        "a member of.",
+        _seeded_scopes_by_view(listed, seeded),
+        equal_to(expected),
+        "An admin or maintainer must list their own User scheduler (All, User) and a Project "
+        "scheduler of a project they are not a member of (All, Project), and never another "
+        "user's User scheduler.",
     )
     assert_that(
-        set(project_view.values()),
-        equal_to({SCOPE_PROJECT}),
-        "The Project view must list Project schedulers only.",
-    )
-    assert_that(
-        list(user_view),
-        not_(has_item(own_user_scheduler.id)),
-        "The User view must not list another user's User scheduler, even for an admin "
-        "or maintainer.",
-    )
-    assert_that(
-        set(user_view.values()) - {SCOPE_USER},
-        equal_to(set()),
-        "The User view must list User schedulers only.",
+        {view: set(rows.values()) for view, rows in listed.items()},
+        equal_to(
+            {
+                view: set(scopes.values())
+                for view, scopes in PLATFORM_ADMIN_LIST_VIEWS.items()
+            }
+        ),
+        "Each view must list rows of the scopes it covers only.",
     )
 
 
@@ -225,6 +283,7 @@ def test_list_scheduler_views_for_admin_and_maintainer_span_projects_but_not_use
 )
 def test_list_scheduler_views_for_member_without_project_admin_show_own_user_rows_only(
     platform_user,
+    second_platform_user,
     own_user_scheduler,
     other_member_user_scheduler,
     shared_project_scheduler,
@@ -270,6 +329,7 @@ def test_filter_options_cover_only_schedulers_visible_in_the_scope(
     shared_project,
     project_admin_own_user_scheduler,
     project_a_scheduler,
+    member_user_scheduler_in_project_a,
     other_member_user_scheduler,
     project_b_scheduler,
     owner_type,
@@ -279,6 +339,7 @@ def test_filter_options_cover_only_schedulers_visible_in_the_scope(
     seeded = {
         "own_user": project_admin_own_user_scheduler,
         "project_a": project_a_scheduler,
+        "member_user_in_project_a": member_user_scheduler_in_project_a,
         "other_member_user": other_member_user_scheduler,
         "project_b": project_b_scheduler,
     }

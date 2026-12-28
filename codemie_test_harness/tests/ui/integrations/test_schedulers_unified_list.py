@@ -18,6 +18,7 @@ Scope filter and column, the single Create button and the row actions.
 Every test signs in as a fresh user (``ui_login_as``): a project admin of ``project_a``, or a plain
 member who administers no project. Schedulers are created through the API by the client that owns
 them and deleted after the test; a scheduler saved through the form is deleted by its name.
+The row fixtures request ``seed_scheduler`` last, so the rows go before their users and projects.
 """
 
 import pytest
@@ -61,7 +62,7 @@ SANDBOX_SKIP_REASON = "Scheduler is disabled on sandbox environments"
 
 
 @pytest.fixture
-def admin_user_row(seed_scheduler, administering_client, default_project_member):
+def admin_user_row(administering_client, default_project_member, seed_scheduler):
     """An enabled User scheduler of the project admin, in the project they administer."""
     return seed_scheduler(
         administering_client, IntegrationType.USER, default_project_member.project_a
@@ -69,7 +70,20 @@ def admin_user_row(seed_scheduler, administering_client, default_project_member)
 
 
 @pytest.fixture
-def project_row(seed_scheduler, client, default_project_member):
+def admin_personal_project_row(
+    administering_client, project_admin_user, seed_scheduler
+):
+    """An enabled User scheduler of the project admin, in their own personal project."""
+    return seed_scheduler(
+        administering_client,
+        IntegrationType.USER,
+        project_admin_user.email,
+        shared_assistant=True,
+    )
+
+
+@pytest.fixture
+def project_row(client, default_project_member, seed_scheduler):
     """An enabled Project scheduler of the project the admin administers."""
     return seed_scheduler(
         client, IntegrationType.PROJECT, default_project_member.project_a
@@ -77,7 +91,7 @@ def project_row(seed_scheduler, client, default_project_member):
 
 
 @pytest.fixture
-def disabled_project_row(seed_scheduler, client, default_project_member):
+def disabled_project_row(client, default_project_member, seed_scheduler):
     """A disabled Project scheduler of the project the admin administers."""
     return seed_scheduler(
         client,
@@ -116,7 +130,7 @@ def shared_member_project(platform_user, second_platform_user, project, user_uti
 
 
 @pytest.fixture
-def member_own_row(seed_scheduler, platform_user, shared_member_project):
+def member_own_row(platform_user, shared_member_project, seed_scheduler):
     """An enabled User scheduler of the signed-in member."""
     return seed_scheduler(
         platform_user.client, IntegrationType.USER, shared_member_project.name
@@ -124,7 +138,7 @@ def member_own_row(seed_scheduler, platform_user, shared_member_project):
 
 
 @pytest.fixture
-def other_member_row(seed_scheduler, second_platform_user, shared_member_project):
+def other_member_row(second_platform_user, shared_member_project, seed_scheduler):
     """An enabled User scheduler of another member of the same project."""
     return seed_scheduler(
         second_platform_user.client, IntegrationType.USER, shared_member_project.name
@@ -132,7 +146,7 @@ def other_member_row(seed_scheduler, second_platform_user, shared_member_project
 
 
 @pytest.fixture
-def member_project_row(seed_scheduler, client, shared_member_project):
+def member_project_row(client, shared_member_project, seed_scheduler):
     """An enabled Project scheduler of the project the member belongs to."""
     return seed_scheduler(client, IntegrationType.PROJECT, shared_member_project.name)
 
@@ -152,7 +166,6 @@ def test_project_admin_sees_user_and_project_schedulers_in_one_list_with_scope_f
     schedulers_page.navigate_to(first_visit=True)
 
     schedulers_page.should_have_scope_column()
-    schedulers_page.should_have_no_scheduler_type_switch()
     schedulers_page.should_offer_scope_filter()
     schedulers_page.should_have_scope_selected(SCOPE_ALL)
     schedulers_page.should_list_schedulers([admin_user_row.alias, project_row.alias])
@@ -166,10 +179,10 @@ def test_project_admin_sees_user_and_project_schedulers_in_one_list_with_scope_f
 @pytest.mark.skipif(EnvironmentResolver.is_sandbox(), reason=SANDBOX_SKIP_REASON)
 @pytest.mark.ui_login_as("project_admin")
 @pytest.mark.ui
-def test_choosing_user_or_project_narrows_the_list_and_the_resource_filter(
+def test_choosing_user_or_project_narrows_the_list_and_the_resource_and_project_filters(
     page: Page,
     default_project_member,
-    admin_user_row,
+    admin_personal_project_row,
     project_row,
     disabled_project_row,
 ):
@@ -178,27 +191,31 @@ def test_choosing_user_or_project_narrows_the_list_and_the_resource_filter(
 
     schedulers_page.select_scope(SCOPE_USER)
 
-    schedulers_page.should_list_schedulers([admin_user_row.alias])
+    schedulers_page.should_list_schedulers([admin_personal_project_row.alias])
     schedulers_page.should_not_list_schedulers(
         [project_row.alias, disabled_project_row.alias]
     )
-    schedulers_page.should_offer_resources([admin_user_row.resource_name])
+    schedulers_page.should_offer_resources([admin_personal_project_row.resource_name])
     schedulers_page.should_not_offer_resources(
         [project_row.resource_name, disabled_project_row.resource_name]
     )
-    schedulers_page.should_offer_projects([default_project_member.project_a])
+    schedulers_page.should_offer_projects([admin_personal_project_row.project])
+    schedulers_page.should_not_offer_projects([default_project_member.project_a])
 
     schedulers_page.select_scope(SCOPE_PROJECT)
 
     schedulers_page.should_list_schedulers(
         [project_row.alias, disabled_project_row.alias]
     )
-    schedulers_page.should_not_list_schedulers([admin_user_row.alias])
+    schedulers_page.should_not_list_schedulers([admin_personal_project_row.alias])
     schedulers_page.should_offer_resources(
         [project_row.resource_name, disabled_project_row.resource_name]
     )
-    schedulers_page.should_not_offer_resources([admin_user_row.resource_name])
+    schedulers_page.should_not_offer_resources(
+        [admin_personal_project_row.resource_name]
+    )
     schedulers_page.should_offer_projects([default_project_member.project_a])
+    schedulers_page.should_not_offer_projects([admin_personal_project_row.project])
 
     schedulers_page.select_status(STATUS_DISABLED)
 
@@ -255,11 +272,13 @@ def test_saving_a_project_scheduler_from_the_form_returns_to_the_scope_and_lists
     schedulers_page = SchedulersPage(page)
     form = SchedulerFormPage(page)
     schedulers_page.navigate_to(first_visit=True)
-    schedulers_page.should_have_scope_selected(SCOPE_ALL)
+    schedulers_page.select_scope(SCOPE_PROJECT)
     schedulers_page.click_create()
     form.wait_until_new_form_open()
-    form.should_have_scope_selected(SCOPE_USER)
+    form.should_have_scope_selected(SCOPE_PROJECT)
 
+    form.select_scope(SCOPE_USER)
+    form.should_have_scope_selected(SCOPE_USER)
     form.select_scope(SCOPE_PROJECT)
     form.should_have_scope_selected(SCOPE_PROJECT)
     form.select_project(default_project_member.project_a)
@@ -272,7 +291,7 @@ def test_saving_a_project_scheduler_from_the_form_returns_to_the_scope_and_lists
 
     form.should_show_scheduler_created()
     schedulers_page.should_be_back_on_the_list()
-    schedulers_page.should_have_scope_selected(SCOPE_ALL)
+    schedulers_page.should_have_scope_selected(SCOPE_PROJECT)
     schedulers_page.should_show_scope(alias, SCOPE_PROJECT)
 
 

@@ -53,6 +53,14 @@ PROJECT_ADMIN_LIST_VIEWS = [
 ]
 PROJECT_ADMIN_LIST_VIEW_IDS = ["all", "all_upper_case", "user", "project", "unknown"]
 
+# The same for a platform admin or a maintainer, by ownerType: their own User row and the
+# Project rows of every project, never another user's User row.
+PLATFORM_ADMIN_LIST_VIEWS = {
+    "all": {"own_user": SCOPE_USER, "project_a": SCOPE_PROJECT},
+    "user": {"own_user": SCOPE_USER},
+    "project": {"project_a": SCOPE_PROJECT},
+}
+
 # The same for a plain member who administers no project: only their own User row, and
 # nothing at all in the Project view.
 MEMBER_LIST_VIEWS = [

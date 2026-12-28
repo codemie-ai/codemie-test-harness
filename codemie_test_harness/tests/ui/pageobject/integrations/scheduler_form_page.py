@@ -30,6 +30,9 @@ from reportportal_client import step
 from codemie_test_harness.tests.ui.pageobject.integrations.create_integration_page import (
     CreateIntegrationPage,
 )
+from codemie_test_harness.tests.ui.pageobject.integrations.scope_toggle import (
+    ScopeToggleMixin,
+)
 from codemie_test_harness.tests.ui.test_data.scheduler_resource_search_test_data import (
     SCHEDULER_CREATED_TOAST,
 )
@@ -43,7 +46,7 @@ EDIT_USER_SCHEDULER_PATH = "/schedulers/user/edit"
 
 
 # noinspection PyArgumentList
-class SchedulerFormPage(CreateIntegrationPage):
+class SchedulerFormPage(ScopeToggleMixin, CreateIntegrationPage):
     """The scheduler create and edit forms."""
 
     @property
@@ -55,14 +58,6 @@ class SchedulerFormPage(CreateIntegrationPage):
     def form_cancel_button(self) -> Locator:
         """'Cancel' button in the page header."""
         return self.page.get_by_role("button", name="Cancel", exact=True)
-
-    def scope_button(self, label: str) -> Locator:
-        """Scope toggle button 'User' or 'Project' of the New Scheduler form."""
-        return self.page.get_by_role("button", name=label, exact=True)
-
-    def selected_scope_button(self, label: str) -> Locator:
-        """Scope toggle button that is the pressed (current) one."""
-        return self.page.get_by_role("button", name=label, exact=True, pressed=True)
 
     def edit_heading(self, scope_label: str) -> Locator:
         """Heading of the edit form of a 'User' or 'Project' scheduler."""
@@ -112,12 +107,6 @@ class SchedulerFormPage(CreateIntegrationPage):
         return self
 
     @step
-    def select_scope(self, label: str):
-        """Choose 'User' or 'Project' in the form's Scope toggle."""
-        self.scope_button(label).click()
-        return self
-
-    @step
     def cancel(self):
         """Press Cancel, which returns to the Schedulers list."""
         self.form_cancel_button.click()
@@ -144,12 +133,6 @@ class SchedulerFormPage(CreateIntegrationPage):
         )
         self.should_show_new_form()
         self.should_have_scope_selected(label)
-        return self
-
-    @step
-    def should_have_scope_selected(self, label: str):
-        """The form's Scope toggle shows 'User' or 'Project' as current."""
-        expect(self.selected_scope_button(label)).to_be_visible()
         return self
 
     @step

@@ -15,7 +15,8 @@
 """UI test data for the unified Schedulers list and the New Scheduler form.
 
 Grounding (frontend): src/pages/schedulers/SchedulersPage.tsx (one table with a Scope column,
-a single Create button, the Create link carries ``scope=project`` only at Project scope);
+a single Create button, the Create link carries ``scope=project`` at Project scope and
+``scope=user`` otherwise);
 src/pages/schedulers/SchedulerFilters.tsx (Scope radios All, User, Project; Status radios All,
 Enabled, Disabled); src/pages/schedulers/NewSchedulerPage.tsx (title "New Scheduler", info toast
 "Scheduler created successfully"); src/pages/schedulers/EditUserSchedulerPage.tsx and
@@ -33,7 +34,6 @@ from codemie_test_harness.tests.ui.test_data.unified_integrations_ui_test_data i
     SCOPE_USER,
 )
 
-STATUS_ALL = "All"
 STATUS_ENABLED = "Enabled"
 STATUS_DISABLED = "Disabled"
 

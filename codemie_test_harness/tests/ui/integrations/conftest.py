@@ -150,7 +150,9 @@ def seed_scheduler(assistant_factory, scoped_integrations):
     ``seed_scheduler(owner_client, IntegrationType.USER, project_name, enabled=True)`` makes an
     assistant in the project for the scheduler to run and returns a ``SeededScheduler``. The row
     and the assistant are deleted after the test. A User row must be created by its owner, a
-    Project row by anyone who administers the project.
+    Project row by anyone who administers the project. The harness account owns the assistant,
+    so pass ``shared_assistant=True`` where the signed-in user does not administer the project:
+    the Resource filter offers only the resources the user can read.
     """
 
     def _seed(
@@ -158,8 +160,11 @@ def seed_scheduler(assistant_factory, scoped_integrations):
         setting_type: IntegrationType,
         project_name: str,
         enabled: bool = True,
+        shared_assistant: bool = False,
     ) -> SeededScheduler:
-        assistant = assistant_factory.create(project_name=project_name)
+        assistant = assistant_factory.create(
+            project_name=project_name, shared=shared_assistant
+        )
         alias = get_random_name()
         build_values = (
             enabled_scheduler_credential_values
