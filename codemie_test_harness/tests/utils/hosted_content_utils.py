@@ -40,6 +40,21 @@ def ui_origin() -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+def web_application_response(client, path: str) -> requests.Response:
+    """What the web server answers for an address of the CodeMie web application.
+
+    The address belongs to the web server, not to the API, so the SDK has no call for it. A sign-in
+    proxy may stand in front of it, so the request carries the token of ``client``.
+    """
+    return requests.get(
+        ui_origin() + path,
+        headers={"Authorization": f"Bearer {client.token}", "Accept": PAGE_ACCEPT},
+        allow_redirects=False,
+        verify=VERIFY_SSL,
+        timeout=REQUEST_TIMEOUT_SECONDS,
+    )
+
+
 class HostedContentSession:
     """A viewing session of one user on one version of an application.
 
