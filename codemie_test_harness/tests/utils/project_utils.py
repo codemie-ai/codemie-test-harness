@@ -498,11 +498,11 @@ class ProjectUtils(BaseUtils):
     ) -> None:
         """Wait until this client's admin/maintainer role lets it change the CLI analytics setting.
 
-        The project API checks that role on its own, so the user-management probe can already
-        pass while PATCH /v1/projects/{name} still answers 403. The probe patches
-        `project_name`, which the caller created for it and deletes afterwards, so it never
-        touches a project the test does not own. It waits for several consecutive answers other
-        than 403, which makes it unlikely that one fresh replica gave them all.
+        A replica that still caches the user without the role answers PATCH
+        /v1/projects/{name} with 403. The probe patches `project_name`, which the caller
+        created for it and deletes afterwards, so it never touches a project the test does not
+        own. Only a successful PATCH counts: a 401 or a gateway 5xx says nothing about the
+        role. Several in a row make it unlikely that one fresh replica gave them all.
         """
         deadline = time.monotonic() + timeout
         streak = 0
@@ -513,7 +513,7 @@ class ProjectUtils(BaseUtils):
                 status = 200
             except requests.HTTPError as e:
                 status = e.response.status_code
-            streak = streak + 1 if status != 403 else 0
+            streak = streak + 1 if status == 200 else 0
             if streak >= consecutive:
                 return
             time.sleep(interval)

@@ -102,9 +102,6 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name, wait_fo
 from codemie_test_harness.tests.test_data.projects_test_data import (
     get_project_create_data,
 )
-from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
-    delete_projects_strict,
-)
 from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.customer_config_utils import CustomerConfigUtils
 from codemie_test_harness.tests.utils.constants import (
@@ -233,6 +230,7 @@ from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     assert_auditor_without_admin_roles,
     assert_principal_is,
     assert_stored_roles,
+    delete_projects_strict,
     wait_until_auditor_effective,
 )
 from codemie_test_harness.tests.utils.cost_center_budget_projects import (
