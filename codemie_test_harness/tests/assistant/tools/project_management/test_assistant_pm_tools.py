@@ -19,7 +19,6 @@ from hamcrest import assert_that, contains_string
 
 from codemie_test_harness.tests.enums.tools import Toolkit, ProjectManagementTool
 from codemie_test_harness.tests.test_data.pm_tools_test_data import (
-    CONFLUENCE_CLOUD_V1_REMOVED,
     CONFLUENCE_TOOL_PROMPT,
     RESPONSE_FOR_CONFLUENCE_TOOL,
     JIRA_TOOL_PROMPT,
@@ -33,6 +32,7 @@ from codemie_test_harness.tests.utils.base_utils import (
     credentials_to_dict,
     assert_tool_triggered,
     get_random_name,
+    xfail_if_confluence_cloud_page_endpoint_gone,
 )
 from codemie_test_harness.tests.utils.confluence_seed import SEED_TEXT
 from codemie_test_harness.tests.utils.constants import (
@@ -92,12 +92,11 @@ def test_assistant_with_project_management_tools(
         assistant, prompt, minimal_response=False
     )
     assert_tool_triggered(tool_name, triggered_tools)
+    if integration_type == ProjectManagementIntegrationType.CONFLUENCE_CLOUD:
+        xfail_if_confluence_cloud_page_endpoint_gone(response)
     similarity_check.check_similarity(response, expected_response)
 
 
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason=CONFLUENCE_CLOUD_V1_REMOVED
-)
 @pytest.mark.assistant
 @pytest.mark.project_management
 @pytest.mark.confluence
@@ -123,6 +122,7 @@ def test_assistant_reads_confluence_cloud_page_by_id(
     )
 
     assert_tool_triggered(ProjectManagementTool.CONFLUENCE, triggered_tools)
+    xfail_if_confluence_cloud_page_endpoint_gone(response)
     assert_that(
         response,
         contains_string(SEED_TEXT),

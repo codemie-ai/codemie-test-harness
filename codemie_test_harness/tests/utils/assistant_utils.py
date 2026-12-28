@@ -588,9 +588,11 @@ class AssistantUtils(BaseUtils):
             before = self.list_assistants_in_scope_response(scope, filters="{}")
             response = self.list_assistants_in_scope_response(scope, filters=filters)
             after = self.list_assistants_in_scope_response(scope, filters="{}")
-            if before.status_code != 200 or after.status_code != 200:
+            if before.status_code != 200:
                 return before, response
-            if _ids_and_pagination(before) == _ids_and_pagination(after):
+            if after.status_code == 200 and _ids_and_pagination(
+                before
+            ) == _ids_and_pagination(after):
                 return before, response
         raise TimeoutError(
             f"The assistants of scope {scope} changed during each of {attempts} comparisons"

@@ -37,6 +37,8 @@ CQL_SEARCH_POLL_SECONDS = 5
 # answers 404 for a just-created page and can refuse a create with 403.
 NODE_LAG_STATUSES = (403, 404, 429)
 NODE_LAG_TIMEOUT_SECONDS = 30
+# Shorter for a delete: cleanup often meets pages that another run has deleted already.
+NODE_LAG_DELETE_TIMEOUT_SECONDS = 6
 NODE_LAG_POLL_SECONDS = 2
 
 
@@ -64,13 +66,14 @@ def _is_transient(error: requests.exceptions.RequestException) -> bool:
 
 def _send_until_node_caught_up(
     send: Callable[[], requests.Response],
+    timeout_seconds: int = NODE_LAG_TIMEOUT_SECONDS,
 ) -> requests.Response:
     """Repeat a write that a lagging cluster node refused; return the last response.
 
     Only NODE_LAG_STATUSES are repeated: the node did not apply such a write, so sending it
     again cannot create a duplicate. A refusal that is real is returned after the timeout.
     """
-    deadline = time.monotonic() + NODE_LAG_TIMEOUT_SECONDS
+    deadline = time.monotonic() + timeout_seconds
     while True:
         response = send()
         if response.status_code not in NODE_LAG_STATUSES or time.monotonic() > deadline:
@@ -107,8 +110,9 @@ class ConfluenceUtils:
             }
             self.confluence_api = "/wiki/api/v2"
             self.pages_endpoint = "/pages"
-            # v1 path, for CQL search only: Atlassian removed the v1 page endpoints from Cloud
-            # (HTTP 410), so pages are listed and created through v2.
+            # v1 path. On Cloud only CQL search and page restrictions still answer: Atlassian
+            # removed the page, label and attachment-list endpoints (HTTP 410), so pages are
+            # listed and created through v2.
             self.search_api_path = "/wiki/rest/api/content"
             self.space_key = CredentialsManager.confluence_cloud_space_key()
         else:
@@ -156,7 +160,8 @@ class ConfluenceUtils:
                     auth=self.auth,
                     verify=True,
                     timeout=60,
-                )
+                ),
+                timeout_seconds=0 if self.is_cloud else NODE_LAG_DELETE_TIMEOUT_SECONDS,
             )
             if not response.ok:
                 logger.warning(
@@ -167,19 +172,22 @@ class ConfluenceUtils:
             logger.error(f"Error deleting Confluence page {page_id}: {str(e)}")
 
     def search_pages_in_space(
-        self, space_key: str = None, limit: int = 100
+        self, space_key: str = None, limit: int = 100, title: Optional[str] = None
     ) -> list[dict]:
-        """List pages (type=page) in a Confluence space."""
+        """List current pages (type=page) in a Confluence space, optionally of one exact title."""
         space_key = self.space_key if not space_key else space_key
         if self.is_cloud:
             url = (
                 f"{self.confluence_url}{self.confluence_api}"
                 f"/spaces/{self._cloud_space_id(space_key)}/pages"
             )
-            params = {"limit": limit}
+            # Without a status v2 lists archived pages too, which v1 and CQL leave out.
+            params = {"limit": limit, "status": "current"}
         else:
             url = f"{self.confluence_url}{self.search_api_path}"
             params = {"spaceKey": space_key, "type": "page", "limit": limit}
+        if title is not None:
+            params["title"] = title
         return self._get(url, params=params).json().get("results", [])
 
     def _cloud_space_id(self, space_key: str) -> str:
@@ -328,8 +336,8 @@ class ConfluenceUtils:
 
         if not _poll_until(all_pages_found, timeout_seconds, CQL_SEARCH_POLL_SECONDS):
             raise TimeoutError(
-                f"CQL '{cql}' did not return pages {sorted(labels_by_page_id)} with "
-                f"their labels after {timeout_seconds}s; returned {last['found']}, "
+                f"CQL '{cql}' did not return pages {sorted(labels_by_page_id)}, readable "
+                f"and with their labels, after {timeout_seconds}s; returned {last['found']}, "
                 f"last error: {last['error']}"
             )
 
@@ -381,7 +389,7 @@ class ConfluenceUtils:
         ).content
 
     def find_seed_page_id(self) -> Optional[str]:
-        return find_seed_page_id(self.search_pages_in_space())
+        return find_seed_page_id(self.search_pages_in_space(title=SEED_TITLE))
 
     def _create_seed_page(self) -> str:
         page_id = self.create_page(SEED_TITLE, SEED_BODY)

@@ -16,7 +16,6 @@ import pytest
 
 from codemie_test_harness.tests.enums.tools import ProjectManagementTool
 from codemie_test_harness.tests.test_data.pm_tools_test_data import (
-    CONFLUENCE_CLOUD_V1_REMOVED,
     get_confluence_tool_create_prompt,
     get_response_for_confluence_tool_create,
     CONFLUENCE_CLOUD_TOOL_PROMPT,
@@ -94,16 +93,7 @@ pm_tools_test_data = [
         ProjectManagementIntegrationType.CONFLUENCE_CLOUD,
         get_confluence_tool_create_prompt("cloud"),
         get_response_for_confluence_tool_create("cloud"),
-        marks=[
-            pytest.mark.confluence,
-            pytest.mark.confluence_cloud,
-            pytest.mark.smoke,
-            pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason=CONFLUENCE_CLOUD_V1_REMOVED,
-            ),
-        ],
+        marks=[pytest.mark.confluence, pytest.mark.confluence_cloud, pytest.mark.smoke],
         id=f"{ProjectManagementIntegrationType.CONFLUENCE_CLOUD.value} - create",
     ),
 ]

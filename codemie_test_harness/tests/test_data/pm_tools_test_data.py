@@ -120,13 +120,6 @@ def _confluence_seed_fixture(confluence_type: str) -> str:
     )
 
 
-# Remove the marks that use this reason once the tool calls the v2 page endpoints on Cloud.
-CONFLUENCE_CLOUD_V1_REMOVED = (
-    "known bug: on Confluence Cloud the tool calls v1 page endpoints that Atlassian removed "
-    "(410 Gone)"
-)
-
-
 def get_confluence_tool_create_prompt(confluence_type: str) -> Seeded:
     if confluence_type == "cloud":
         # No API path in the prompt: which one to call on Cloud is up to the tool.
