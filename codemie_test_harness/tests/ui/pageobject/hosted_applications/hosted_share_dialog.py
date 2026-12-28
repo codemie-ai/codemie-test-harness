@@ -14,26 +14,36 @@
 
 """Page object for the share dialog of a hosted application: people by name and the share link.
 
-Adding a person takes effect on Save; removing one takes effect on the click. The share link is
-created by the first copy when the application has none.
+Adding a person takes effect on Save; removing one takes effect on the click. So does the access of
+a person, view only or view and download, but allowing the download asks for a confirmation first.
+The share link is created by the first copy when the application has none.
 """
 
 import re
 
-from hamcrest import assert_that, contains_string
+from hamcrest import assert_that, contains_string, less_than_or_equal_to
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
+    ALLOW_DOWNLOAD_CONFIRMATION,
+    ALLOW_DOWNLOAD_TITLE,
     LINK_COPIED_TOAST,
     LINK_REVOKED_TOAST,
     REVOKE_LINK_CONFIRMATION,
     SEARCH_EMPTY_TEXT,
     SHARING_UPDATED_TOAST,
     USER_REMOVED_TOAST,
+    VIA_LINK_BADGE,
+    VIEW_AND_DOWNLOAD,
+    VIEW_ONLY,
 )
 from codemie_test_harness.tests.ui.pageobject.components.toast import ALL_VARIANTS
+
+
+# The text of the control that shows and changes the access of a person.
+ACCESS_VALUE = re.compile(rf"^({re.escape(VIEW_ONLY)}|{re.escape(VIEW_AND_DOWNLOAD)})$")
 
 
 class HostedShareDialog(BasePage):
@@ -111,6 +121,43 @@ class HostedShareDialog(BasePage):
         return self.dialog.get_by_role("listitem").get_by_role(
             "button", name=f"Remove {name}", exact=True
         )
+
+    def access_controls(self, email: str) -> Locator:
+        """Every select control in the entry of a person; none for one who came through the link."""
+        return self.access_entry(email).get_by_role("combobox")
+
+    def access_value(self, email: str) -> Locator:
+        """The visible access of a person, which opens the choices on a click.
+
+        The select also holds a hidden input named 'Access for <name>', which has no text.
+        """
+        return self.access_controls(email).filter(has_text=ACCESS_VALUE)
+
+    def access_choice(self, access: str) -> Locator:
+        """A choice of the open access list, rendered at the end of the page, outside the dialog.
+
+        Scoped to the list: the hidden native select of every entry holds an option too.
+        """
+        return self.page.get_by_role("listbox").get_by_role(
+            "option", name=access, exact=True
+        )
+
+    @property
+    def allow_confirmation(self) -> Locator:
+        """Confirmation asked before a person may download: its own dialog, named by its title."""
+        return self.page.get_by_role("dialog", name=ALLOW_DOWNLOAD_TITLE, exact=True)
+
+    @property
+    def confirm_allow_button(self) -> Locator:
+        """'Allow download' button of the confirmation."""
+        return self.allow_confirmation.get_by_role(
+            "button", name="Allow download", exact=True
+        )
+
+    @property
+    def cancel_allow_button(self) -> Locator:
+        """Cancel button of the confirmation."""
+        return self.allow_confirmation.get_by_role("button", name="Cancel", exact=True)
 
     @property
     def save_button(self) -> Locator:
@@ -213,6 +260,51 @@ class HostedShareDialog(BasePage):
         return self
 
     @step
+    def choose_access(self, email: str, access: str):
+        """Open the access list of a person and choose an entry."""
+        self.access_value(email).click()
+        self.access_choice(access).click()
+        return self
+
+    @step
+    def ask_to_allow_download(self, email: str):
+        """Choose 'View and download' for a person; the confirmation opens."""
+        self.choose_access(email, VIEW_AND_DOWNLOAD)
+        expect(self.allow_confirmation).to_be_visible()
+        return self
+
+    @step
+    def cancel_allowing_download(self):
+        """Press Cancel in the confirmation; it closes."""
+        self.cancel_allow_button.click()
+        expect(self.allow_confirmation).to_be_hidden()
+        return self
+
+    @step
+    def confirm_allowing_download(self):
+        """Press 'Allow download' and wait for the platform's answer, whatever it is."""
+        with self.page.expect_response(
+            lambda response: response.url.endswith("/download-access")
+            and response.request.method == "POST"
+        ):
+            self.confirm_allow_button.click()
+        expect(self.allow_confirmation).to_be_hidden()
+        return self
+
+    @step
+    def stop_download(self, email: str):
+        """Choose 'View only' for a person and wait for the platform's answer.
+
+        The request goes out with no other press, so it only comes when nothing is asked first.
+        """
+        with self.page.expect_response(
+            lambda response: response.url.endswith("/download-access")
+            and response.request.method == "DELETE"
+        ):
+            self.choose_access(email, VIEW_ONLY)
+        return self
+
+    @step
     def copy_link(self):
         """Press Copy share link and wait for the copy to be confirmed."""
         self.copy_link_button.click()
@@ -274,6 +366,56 @@ class HostedShareDialog(BasePage):
         return self
 
     @step
+    def should_show_access(self, email: str, access: str):
+        """The entry of the person shows this access."""
+        expect(self.access_value(email)).to_have_text(access)
+        return self
+
+    @step
+    def should_show_access_by_link(self, email: str):
+        """The person came through the share link: the entry says so and offers no access choice."""
+        expect(
+            self.access_entry(email).get_by_text(VIA_LINK_BADGE, exact=True)
+        ).to_be_visible()
+        expect(self.access_controls(email)).to_have_count(0)
+        return self
+
+    @step
+    def should_explain_allowing_download(self):
+        """The confirmation says what the person will get."""
+        expect(
+            self.allow_confirmation.get_by_text(ALLOW_DOWNLOAD_CONFIRMATION, exact=True)
+        ).to_be_visible()
+        return self
+
+    @step
+    def should_ask_no_confirmation(self):
+        """No confirmation is open."""
+        expect(self.allow_confirmation).to_have_count(0)
+        return self
+
+    @step
+    def should_have_confirmation_no_wider_than_itself(self, max_width: int):
+        """The confirmation is no wider than the share dialog, and neither exceeds ``max_width``."""
+        share_width = self.layout_width(self.dialog)
+        assert_that(
+            share_width,
+            less_than_or_equal_to(max_width),
+            "the width of the share dialog",
+        )
+        assert_that(
+            self.layout_width(self.allow_confirmation),
+            less_than_or_equal_to(share_width),
+            "the width of the confirmation",
+        )
+        return self
+
+    @staticmethod
+    def layout_width(dialog: Locator) -> int:
+        """Width of a dialog in the layout, which its opening animation does not scale."""
+        return dialog.evaluate("element => element.offsetWidth")
+
+    @step
     def should_be_closed_after_sharing(self):
         """Save closed the dialog and said the sharing was updated."""
         self.toast.should_show(SHARING_UPDATED_TOAST, ALL_VARIANTS, exact=True)
@@ -313,5 +455,12 @@ class HostedShareDialog(BasePage):
         """The dialog stays open and shows the refusal message, also as a notification."""
         expect(self.heading).to_be_visible()
         expect(self.error_text(message)).to_be_visible()
+        self.toast.should_show(message, ALL_VARIANTS, exact=True)
+        return self
+
+    @step
+    def should_notify(self, message: str):
+        """The dialog stays open and a notification shows this message."""
+        expect(self.heading).to_be_visible()
         self.toast.should_show(message, ALL_VARIANTS, exact=True)
         return self
