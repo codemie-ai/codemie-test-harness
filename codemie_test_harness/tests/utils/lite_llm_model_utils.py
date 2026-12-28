@@ -25,13 +25,14 @@ row of a model by base name even after the model is gone, so every disposable mo
 gets a new random name and a name is never reused.
 
 A disposable model is also a catalog price the test owns: CLI Analytics prices a
-session of the model at its LiteLLM `model_info` prices. Pass `ModelPrices` to set
+session of the model at the prices LiteLLM reports for it. Pass `ModelPrices` to set
 them, and `change_disposable_model_price` to change them; no other test reads the
 model, so this is safe in parallel. CodeMie prices with the model list of whichever
 instance does the work, so both wait until every instance serves the price
 (`LlmModelStatusUtils.wait_until_price_served`).
 """
 
+import time
 import uuid
 from dataclasses import dataclass, replace
 
@@ -46,6 +47,12 @@ logger = setup_logger(__name__)
 # (connect, read) seconds for one LiteLLM admin call.
 _REQUEST_TIMEOUT = (10, 30)
 
+# A LiteLLM replica other than the one that added a model lists it only after its next
+# sync with the database, so a model counts as listed after this many reads in a row.
+CONSISTENT_LISTING_READS = 5
+LISTING_TIMEOUT = 120
+LISTING_INTERVAL = 2.0
+
 # Name and label prefixes of a disposable model. The label has no "(Autotest)" suffix,
 # so `LlmModelStatusUtils.pick_autotest_models` never picks one for a status test.
 DISPOSABLE_MODEL_NAME_PREFIX = "retire-test-"
@@ -58,10 +65,11 @@ DISPOSABLE_MODEL_TYPES = ("chat", "embedding", "audio_transcription")
 
 @dataclass(frozen=True)
 class ModelPrices:
-    """USD per token of a disposable model, as LiteLLM `model_info` takes them.
+    """USD per token of a disposable model.
 
     CodeMie prices a model only when it has both an input and an output rate. A cache
-    rate left as None is not sent; CodeMie then prices that kind at the input rate.
+    rate left as None is not sent; CodeMie then prices that kind at the input rate, and
+    one-hour cache writes at the `cache_write` rate when there is one.
     """
 
     input: float = 1e-9
@@ -70,8 +78,8 @@ class ModelPrices:
     cache_write: float | None = None
     cache_write_1h: float | None = None
 
-    def model_info(self) -> dict[str, float]:
-        """The LiteLLM `model_info` price keys; a cache rate left as None is left out."""
+    def rates(self) -> dict[str, float]:
+        """The LiteLLM price keys; a cache rate left as None is left out."""
         prices = {
             "input_cost_per_token": self.input,
             "output_cost_per_token": self.output,
@@ -137,6 +145,9 @@ class LiteLLMModelUtils:
         LiteLLM does not call the provider when a model is added, so the fake route
         is accepted. CodeMie does not see the model until its model list is reloaded
         (`LlmModelStatusUtils.wait_until_model_loaded`).
+
+        The prices go into both `litellm_params` and `model_info`: LiteLLM 1.113.7 drops
+        them from the `model_info` of a new model and reports those of `litellm_params`.
         """
         if model_type not in DISPOSABLE_MODEL_TYPES:
             raise ValueError(f"Unsupported disposable model type: {model_type}")
@@ -146,6 +157,7 @@ class LiteLLMModelUtils:
                 "model": f"openai/{name}",
                 "api_key": "sk-not-a-real-key",
                 "api_base": "https://example.invalid/v1",
+                **prices.rates(),
             },
             "model_info": {
                 "label": label,
@@ -153,7 +165,7 @@ class LiteLLMModelUtils:
                 "litellm_provider": "openai",
                 "enabled": True,
                 "supports_image_generation": supports_image_generation,
-                **prices.model_info(),
+                **prices.rates(),
             },
         }
         model_id = self._post("/model/new", body)["model_id"]
@@ -161,6 +173,36 @@ class LiteLLMModelUtils:
             f"Added disposable {model_type} model {name} to LiteLLM (id {model_id})"
         )
         return model_id
+
+    def _lists(self, name: str) -> bool:
+        """Whether the LiteLLM replica that answers lists the model."""
+        response = requests.get(
+            f"{self._url}/model/info",
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            verify=VERIFY_SSL,
+            timeout=_REQUEST_TIMEOUT,
+        )
+        response.raise_for_status()
+        return any(model["model_name"] == name for model in response.json()["data"])
+
+    def wait_until_listed(self, name: str) -> None:
+        """Wait until LiteLLM lists a new model on `CONSISTENT_LISTING_READS` reads in a row.
+
+        For a model CodeMie must find on its own, without a reload. A failed read counts
+        as not listed. Raises a TimeoutError after `LISTING_TIMEOUT` seconds.
+        """
+        deadline = time.monotonic() + LISTING_TIMEOUT
+        streak = 0
+        while time.monotonic() < deadline:
+            try:
+                streak = streak + 1 if self._lists(name) else 0
+            except requests.RequestException as e:
+                logger.warning(f"LiteLLM model list not read: {e}")
+                streak = 0
+            if streak >= CONSISTENT_LISTING_READS:
+                return
+            time.sleep(LISTING_INTERVAL)
+        raise TimeoutError(f"LiteLLM does not list {name} after {LISTING_TIMEOUT} s")
 
     def delete_model(self, model_id: str) -> None:
         """Delete a model from LiteLLM by its LiteLLM model id."""

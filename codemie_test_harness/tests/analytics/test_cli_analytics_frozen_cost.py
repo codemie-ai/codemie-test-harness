@@ -16,17 +16,16 @@
 catalog moves the cost of new sessions only. That holds for the total and for its
 cache-read part, on a session's own page, in the session list and on the Overview."""
 
-import uuid
-from datetime import timedelta
-
 import pytest
 from hamcrest import anything, assert_that, close_to, equal_to, has_entries
 
 from codemie_test_harness.tests.test_data.cli_analytics_test_data import (
     COST_TOLERANCE,
+    FROZEN_COST_NEW_PRICES as NEW_PRICES,
+    FROZEN_COST_OLD_PRICES as OLD_PRICES,
     CliSessionSeed,
     day_window,
-    seed_day_start,
+    frozen_cost_seed,
     session_catalog_cost,
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
@@ -39,29 +38,15 @@ from codemie_test_harness.tests.utils.lite_llm_model_utils import (
     remove_disposable_model,
 )
 
-OLD_PRICES = ModelPrices(
-    input=2e-6,
-    output=1e-5,
-    cache_read=2e-7,
-    cache_write=2.5e-6,
-    cache_write_1h=4e-6,
-)
-NEW_PRICES = ModelPrices(
-    input=4e-6,
-    output=2e-5,
-    cache_read=4e-7,
-    cache_write=5e-6,
-    cache_write_1h=8e-6,
-)
-
 # Any instance may answer a read, so each cost is read this many times.
 COST_READS = 5
 
 # CodeMie looks a model its catalog lacks up in LiteLLM at most once a minute, after the
-# refresh that stored the session.
+# refresh that stored the session. A name that lookup does not find is not looked up again
+# for 15 minutes, so the fixture waits until LiteLLM lists the model.
 UNLISTED_MODEL_PRICED_TIMEOUT = 300
 
-# Each instance keeps an Overview answer for a while (30 s by default).
+# The Overview may lag behind the session list, so it is polled this long.
 OVERVIEW_TIMEOUT = 120
 
 
@@ -118,23 +103,11 @@ def unlisted_model_under_test(
         llm_model_status_utils,
         DisposableModel(name, label, model_id, prices=OLD_PRICES),
     )
-    yield model
-    model.clean_up()
-
-
-def _seed(key: str, hour: int, model: str) -> CliSessionSeed:
-    """A session with every kind of token and a key of its own, so a rerun of the test
-    sends new sessions."""
-    return CliSessionSeed(
-        key=f"{key}_{uuid.uuid4().hex[:8]}",
-        started_at=seed_day_start() + timedelta(hours=hour),
-        input_tokens=125_000,
-        output_tokens=25_000,
-        cache_read_tokens=100_000,
-        cache_creation_5m_tokens=25_000,
-        cache_creation_1h_tokens=25_000,
-        model=model,
-    )
+    try:
+        lite_llm_model_utils.wait_until_listed(name)
+        yield model
+    finally:
+        model.clean_up()
 
 
 def _money(seed: CliSessionSeed, prices: ModelPrices) -> tuple[float, float]:
@@ -221,12 +194,12 @@ def test_catalog_price_change_moves_only_new_sessions(
     """A session priced before a catalog price change keeps its total and its cache-read
     cost; a session sent after it costs the new prices.
 
-    The first session gets no event after the change: a new event would re-price the
+    The first session gets no event after the change: new tokens would re-price the
     whole day of the session at the new price.
     """
     model = priced_model_under_test
     overview_before = _overview_money(analytics_utils, cli_analytics_project)
-    before = _seed("before_change", 10, model.current.base_name)
+    before = frozen_cost_seed("before_change", 10, model.current.base_name)
     seed_cli_sessions([before])
     old_money = _money(before, OLD_PRICES)
     _assert_session_costs(
@@ -234,7 +207,7 @@ def test_catalog_price_change_moves_only_new_sessions(
     )
 
     model.change_price(NEW_PRICES)
-    after = _seed("after_change", 11, model.current.base_name)
+    after = frozen_cost_seed("after_change", 11, model.current.base_name)
     seed_cli_sessions([after])
     new_money = _money(after, NEW_PRICES)
 
@@ -269,7 +242,7 @@ def test_session_keeps_its_cost_after_its_unlisted_model_is_removed(
     """
     model = unlisted_model_under_test
     overview_before = _overview_money(analytics_utils, cli_analytics_project)
-    session = _seed("unlisted_model", 12, model.current.base_name)
+    session = frozen_cost_seed("unlisted_model", 12, model.current.base_name)
     seed_cli_sessions([session])
     money = _money(session, OLD_PRICES)
     analytics_utils.wait_for_cli_session_cost(
