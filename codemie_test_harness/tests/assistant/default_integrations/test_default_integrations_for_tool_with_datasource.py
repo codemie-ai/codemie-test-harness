@@ -419,7 +419,7 @@ def test_assistant_with_project_valid_and_user_invalid_integration(
     ids=["gitlab_first", "github_first"],
 )
 @pytest.mark.api
-def test_assistant_with_gitlab_and_github_data_sources_reads_each_repository_with_its_own_integration(
+def test_assistant_pinned_to_github_reads_gitlab_and_github_data_sources_with_their_own_integrations(
     isolated_user,
     isolated_datasources,
     isolated_tool_assistant,
@@ -431,19 +431,22 @@ def test_assistant_with_gitlab_and_github_data_sources_reads_each_repository_wit
     data_source_order,
 ):
     # @case git-tools-integration-context-leakage_TC_002
+    # GitHub is pinned on the toolkit, so its integration must serve the GitHub repository
+    # only. Without a pin each repository is matched by its url, and nothing could leak.
     gitlab_integration, github_integration = user_git_integrations
 
     # Provider-bearing names make the two list_branches_in_repo_<name> tools tell which
-    # repository each serves; nothing else in a tool ties it to its repository link.
+    # repository each serves; nothing else in a tool ties it to its repository link. The
+    # platform replaces the name with a hash when the tool name exceeds 64 characters.
     gitlab_datasource = isolated_user.datasource_utils.create_gitlab_datasource(
-        name=f"{get_random_name()}-gitlab-repo",
+        name=f"{get_random_name()}-gitlab",
         setting_id=gitlab_integration.id,
         embeddings_model=default_embedding_llm.base_name,
         project_name=isolated_user.project_a,
     )
     isolated_datasources.append(gitlab_datasource)
     github_datasource = isolated_user.datasource_utils.create_github_datasource(
-        name=f"{get_random_name()}-github-repo",
+        name=f"{get_random_name()}-github",
         setting_id=github_integration.id,
         embeddings_model=default_embedding_llm.base_name,
         project_name=isolated_user.project_a,
@@ -458,6 +461,7 @@ def test_assistant_with_gitlab_and_github_data_sources_reads_each_repository_wit
         Toolkit.GIT,
         GitTool.LIST_BRANCHES_IN_REPO,
         context=[contexts[provider] for provider in data_source_order],
+        settings=github_integration,
     )
 
     gitlab_response, gitlab_triggered_tools = (

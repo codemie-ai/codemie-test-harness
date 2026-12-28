@@ -12,12 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from contextlib import contextmanager
+import uuid
 
 import pytest
-from hamcrest import assert_that, contains_string, not_
+from hamcrest import assert_that, contains_string, has_item, not_
 
-from codemie_sdk.models.assistant import ToolDetails, ToolKitDetails
+from codemie_sdk.models.assistant import (
+    AssistantChatRequest,
+    ToolDetails,
+    ToolKitDetails,
+)
+from codemie_test_harness.tests import LANGFUSE_TRACES_ENABLED
 from codemie_test_harness.tests.enums.tools import (
     Toolkit,
     VcsTool,
@@ -85,67 +90,41 @@ def _name_the_tool(task: str, tool_name: VcsTool, other_tool_name: VcsTool) -> s
     )
 
 
-@contextmanager
-def _recorded_chat_responses(assistant_utils):
-    """Keep every chat response the assistant client returns, to explain a missing tool call.
-
-    ``ask_assistant`` hands back only the reply text and the triggered tool names, so the
-    thoughts (a tool entry with an error is not a triggered tool) would otherwise be lost.
-    """
-    assistants = assistant_utils.client.assistants
-    original_chat = assistants.chat
-    responses = []
-
-    def recording_chat(*args, **kwargs):
-        response = original_chat(*args, **kwargs)
-        responses.append(response)
-        return response
-
-    assistants.chat = recording_chat
-    try:
-        yield responses
-    finally:
-        assistants.chat = original_chat
-
-
-def _describe_reply(reply_text, responses, limit: int = 300) -> str:
-    thoughts = []
-    for response in responses:
-        for thought in getattr(response, "thoughts", None) or []:
-            author = thought.get("author_name") or "?"
-            if author == "Codemie Thoughts":
-                continue
-            message = str(thought.get("message") or "")[:limit]
-            thoughts.append(
-                f"{author} (error={bool(thought.get('error', False))}): {message}"
-            )
-    return (
-        f"reply[:{limit}]={str(reply_text)[:limit]!r}; "
-        f"tool thoughts={thoughts if thoughts else 'none'}"
-    )
+def _describe_reply(response, limit: int = 300) -> str:
+    """The start of the reply and of every tool thought, failed ones included."""
+    thoughts = [
+        f"{thought.get('author_name')} (error={bool(thought.get('error'))}): "
+        f"{str(thought.get('message') or '')[:limit]}"
+        for thought in response.thoughts or []
+        if thought.get("author_name") != "Codemie Thoughts"
+    ]
+    return f"reply: {str(response.generated)[:limit]!r}; tool thoughts: {thoughts or 'none'}"
 
 
 def _ask_and_assert_tool_triggered(
     assistant_utils, assistant, task, tool_name: VcsTool, other_tool_name: VcsTool
 ):
-    """Ask for ``task`` through ``tool_name`` and assert that tool was triggered.
+    """Ask for ``task`` through ``tool_name``, assert that tool succeeded, return the reply.
 
-    When it was not, the failure carries the reply and the tool thoughts, so the next
-    failure shows whether the tool errored or the model never called it.
+    When it did not, the failure carries the reply and the tool thoughts, which show
+    whether the tool failed or the model never called it.
     """
-    with _recorded_chat_responses(assistant_utils) as responses:
-        response, triggered_tools = assistant_utils.ask_assistant(
-            assistant,
-            _name_the_tool(task, tool_name, other_tool_name),
-            minimal_response=False,
-        )
-    try:
-        assert_tool_triggered(tool_name, triggered_tools)
-    except AssertionError as error:
-        raise AssertionError(
-            f"{error}\nThe '{tool_name.value}' ask: {_describe_reply(response, responses)}"
-        ) from error
-    return response
+    prompt = _name_the_tool(task, tool_name, other_tool_name)
+    response = assistant_utils.send_chat_request(
+        assistant,
+        # The unique suffix keeps the model from answering out of the prompt cache.
+        AssistantChatRequest(
+            text=f"{prompt}; REQUEST_UUID: {uuid.uuid4()};",
+            stream=False,
+            metadata={"langfuse_traces_enabled": LANGFUSE_TRACES_ENABLED},
+        ),
+    )
+    assert_that(
+        assistant_utils.get_triggered_tools(response),
+        has_item(contains_string(tool_name.value)),
+        f"The '{tool_name.value}' tool did not answer. {_describe_reply(response)}",
+    )
+    return response.generated
 
 
 def _ask_github_then_gitlab_tool(
