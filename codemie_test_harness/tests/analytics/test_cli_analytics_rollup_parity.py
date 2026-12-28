@@ -12,15 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""CLI Analytics: the rollup-served Overview counts the sessions the live statements count.
+"""CLI Analytics: the Overview that can be served by the rollup does not count more
+sessions than the live statements.
 
-For the same window and no filter, the Overview served by the per-user start-day rollup
-(the UI's own request) must report the session counts of the live Overview and of the
-Sessions list.
+For the same window and no filter, the Overview requested with the class lists and the
+buckets off (the UI's request) is compared with the live Overview. The backend *tries*
+the rollup for that request and answers from live data when the rollup is off,
+incomplete or stale, and the response does not say which path answered. A green run
+therefore does not prove the rollup was read; it only checks that total_sessions is
+above 0 and that no rollup is above live.
+
+The check is one-sided on purpose. The rollup of a past day lags the live statements
+by about 20 minutes, so a rollup below live is normal and the test accepts it. It fails
+only when the rollup stays above live while the read is repeated. It therefore does not
+catch a rollup that is missing sessions. A session active only before its start day is
+counted live but cannot be in the rollup, so exact equality is not guaranteed either.
 """
 
 import pytest
-from hamcrest import assert_that, equal_to
+from hamcrest import assert_that, equal_to, greater_than, less_than_or_equal_to
 
 from codemie_test_harness.tests.test_data.cli_analytics_rollup_parity_test_data import (
     ROLLUP_PARITY_KPIS,
@@ -28,36 +38,39 @@ from codemie_test_harness.tests.test_data.cli_analytics_rollup_parity_test_data 
 )
 from codemie_test_harness.tests.utils.cli_analytics_parity_utils import (
     SessionTotals,
-    read_session_totals,
+    read_session_totals_until_settled,
 )
 
 
-@pytest.fixture(scope="module", params=ROLLUP_PARITY_PERIODS)
+@pytest.fixture(params=ROLLUP_PARITY_PERIODS)
 def session_totals(request, analytics_utils, cli_analytics_enabled) -> SessionTotals:
-    """The totals of one window on both paths: a read-only snapshot, nothing is created."""
-    return read_session_totals(analytics_utils.client, request.param)
+    """The totals of one window on both paths: a read-only snapshot, nothing is created.
+
+    Function scoped, so a rerun reads the stand again instead of the same stale numbers.
+    """
+    return read_session_totals_until_settled(analytics_utils.client, request.param)
 
 
 # @case cli_analytics_rollup_live_session_parity_TC_001
-@pytest.mark.parametrize("kpi", ROLLUP_PARITY_KPIS)
 @pytest.mark.cli_analytics
 @pytest.mark.api
-def test_rollup_overview_counts_same_sessions_as_live(session_totals, kpi):
-    """The rollup Overview reports the live Overview's session KPI for the same window."""
-    live = session_totals.live_kpis
+def test_rollup_overview_does_not_count_more_sessions_than_live(session_totals):
+    """The Overview that can be served by the rollup is not above the live Overview."""
     assert_that(  # repro:precondition
-        session_totals.sessions_total_before,
-        equal_to(live["total_sessions"]),
-        "the live Overview and the Sessions list disagree: no stable live baseline",
+        session_totals.baseline_is_stable(),
+        equal_to(True),
+        f"no stable live baseline for {session_totals.period}: the live Overview, "
+        f"the Sessions list or a live KPI moved while the totals were read",
     )
-    assert_that(  # repro:precondition
-        session_totals.sessions_total_after,
-        equal_to(session_totals.sessions_total_before),
-        "sessions arrived while the totals were read: no stable live baseline",
+    assert_that(
+        session_totals.live_kpis_before["total_sessions"],
+        greater_than(0),
+        f"no sessions in {session_totals.period}: nothing to compare",
     )
 
-    assert_that(  # repro:symptom
-        session_totals.rollup_kpis[kpi],
-        equal_to(live[kpi]),
-        f"rollup {kpi} differs from live for {session_totals.period}",
-    )
+    for kpi in ROLLUP_PARITY_KPIS:
+        assert_that(  # repro:symptom
+            session_totals.rollup_kpis[kpi],
+            less_than_or_equal_to(session_totals.live_ceiling(kpi)),
+            f"rollup {kpi} stays above live for {session_totals.period}",
+        )
