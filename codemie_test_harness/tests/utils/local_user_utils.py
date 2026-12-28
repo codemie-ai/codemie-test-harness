@@ -43,21 +43,21 @@ class LocalUserUtils:
         return "".join(chars)
 
     def create_test_user(
-        self,
-        email: str,
-        project_name: str,
-        username: str | None = None,
-        project_only: bool = False,
+        self, email: str, project_name: str, username: str | None = None
     ) -> str:
-        """`project_name` and `project_only` have no effect here: the backend alone names projects."""
         password = self._generate_password()
         self._client.admin.create_local_user(
             email=email, username=username or email, password=password, is_admin=True
         )
         return password
 
-    def create_platform_user(self, email: str) -> str:
-        """Create a user with developer role only (no platform admin)."""
+    def create_platform_user(
+        self, email: str, personal_project_name: str | None = None
+    ) -> str:
+        """Create a user with developer role only (no platform admin).
+
+        `personal_project_name` has no effect here: the backend alone names the project.
+        """
         password = self._generate_password()
         self._client.admin.create_local_user(
             email=email, username=email, password=password, is_admin=False

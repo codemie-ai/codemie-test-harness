@@ -17,104 +17,112 @@
 from typing import NamedTuple
 
 import pytest
-from codemie_sdk import CodeMieClient
 from hamcrest import assert_that, equal_to, has_item, has_items, not_
 
 from codemie_test_harness.tests.test_data.assistant_project_filter_test_data import (
     MARKETPLACE_SCOPE,
 )
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
-from codemie_test_harness.tests.utils.base_utils import get_random_name
-from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.logger_util import setup_logger
-from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 
 logger = setup_logger(__name__)
 
 
-class OutsideProjectAssistant(NamedTuple):
-    """A non-global assistant in a third project of isolated_user, and a client that sees it."""
+class MemberAssistants(NamedTuple):
+    """The ids of a plain member's own assistants, one in each of three projects."""
 
-    assistant: object
-    client: CodeMieClient
+    in_project_a: str
+    in_project_b: str
+    in_personal_project: str
 
 
 @pytest.fixture
-def outside_project_assistant(isolated_user, project_utils, default_llm):
-    """An assistant in a third project of isolated_user, outside project_a and project_b.
+def member_assistants(default_project_member, default_llm):
+    """One non-global assistant of default_project_member in each project it belongs to.
 
-    The client is logged in after the project exists, because a token carries the
-    memberships it had at login. The assistant and the project are deleted after the test.
+    The member's token is refreshed first: it logged in before it joined project_a and
+    project_b, and a backend pod may have cached its profile by the old token. The
+    assistants are deleted after the test, also when creating one of them fails.
     """
-    project_name = get_random_name()
-    ProjectUtils(isolated_user.client).create_project(name=project_name)
-    assistant = None
+    default_project_member.client.refresh_token()
+    assistant_utils = AssistantUtils(default_project_member.client)
+    created = []
     try:
-        client = get_client(
-            username=isolated_user.email, password=isolated_user.password
-        )
-        assistant = AssistantUtils(client).create_assistant(
-            llm_model_type=default_llm.base_name, project_name=project_name
-        )
-        yield OutsideProjectAssistant(assistant, client)
+        for project_name in (
+            default_project_member.project_a,
+            default_project_member.project_b,
+            default_project_member.personal_project,
+        ):
+            created.append(
+                assistant_utils.create_assistant(
+                    llm_model_type=default_llm.base_name, project_name=project_name
+                )
+            )
+        yield MemberAssistants(*(assistant.id for assistant in created))
     finally:
-        if assistant is not None:
+        for assistant in created:
             try:
-                AssistantUtils(client).delete_assistant(assistant)
+                assistant_utils.delete_assistant(assistant)
             except Exception as e:
                 logger.warning(f"Failed to delete assistant {assistant.id}: {e}")
-        project_utils.delete_project_cascade_quietly(project_name)
 
 
 @pytest.mark.assistant
 @pytest.mark.api
 def test_marketplace_list_filtered_by_several_projects_returns_each_projects_assistants(
-    isolated_user, isolated_assistant, outside_project_assistant
+    default_project_member, member_assistants
 ):
     # @case personal-project-filter-email-casing_TC_006
-    in_project_a = isolated_assistant()
-    in_project_b = isolated_assistant(project_name=isolated_user.project_b)
-    outside = outside_project_assistant.assistant
-    list_client = outside_project_assistant.client
+    # Listed by a plain member: an admin's list is not limited to the assistants the caller
+    # may access, so it does not show whether that rule handles several projects.
+    list_client = default_project_member.client
 
     unfiltered = list_client.assistants.list(
         minimal_response=False, scope=MARKETPLACE_SCOPE, per_page=200
     )
     assert_that(
         [a.id for a in unfiltered],
-        has_items(in_project_a.id, in_project_b.id, outside.id),
+        has_items(*member_assistants),
         "without a project filter the list should hold the assistant of the third project too",
     )
 
     listed = list_client.assistants.list(
         minimal_response=False,
         scope=MARKETPLACE_SCOPE,
-        filters={"project": [isolated_user.project_a, isolated_user.project_b]},
+        filters={
+            "project": [
+                default_project_member.project_a,
+                default_project_member.project_b,
+            ]
+        },
         per_page=200,
     )
 
-    listed_ids = [a.id for a in listed]
-    assert_that(
-        listed_ids,
-        has_items(in_project_a.id, in_project_b.id),
-        "the list filtered by two projects should hold the assistants of both",
-    )
-    assert_that(
-        listed_ids,
-        not_(has_item(outside.id)),
-        "the list filtered by two projects should not hold the assistant of a third project",
-    )
-    by_id = {a.id: a for a in listed}
+    by_id = {a.id: (a.project, a.is_global) for a in listed}
     assert_that(
         {
-            a.id: (a.project, a.is_global)
-            for a in (by_id[in_project_a.id], by_id[in_project_b.id])
+            assistant_id: by_id.get(assistant_id)
+            for assistant_id in (
+                member_assistants.in_project_a,
+                member_assistants.in_project_b,
+            )
         },
         equal_to(
             {
-                in_project_a.id: (isolated_user.project_a, False),
-                in_project_b.id: (isolated_user.project_b, False),
+                member_assistants.in_project_a: (
+                    default_project_member.project_a,
+                    False,
+                ),
+                member_assistants.in_project_b: (
+                    default_project_member.project_b,
+                    False,
+                ),
             }
         ),
-        "each listed assistant should be a non-global assistant of its own project",
+        "the list filtered by two projects should hold the non-global assistant of each",
+    )
+    assert_that(
+        list(by_id),
+        not_(has_item(member_assistants.in_personal_project)),
+        "the list filtered by two projects should not hold the assistant of a third project",
     )

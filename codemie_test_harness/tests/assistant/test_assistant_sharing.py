@@ -28,6 +28,7 @@ from typing import NamedTuple
 import pytest
 from hamcrest import (
     assert_that,
+    empty,
     equal_to,
     greater_than_or_equal_to,
     has_item,
@@ -141,12 +142,12 @@ class PersonalProjectRecipient(NamedTuple):
 
 @pytest.fixture
 def personal_project_recipient(request, keycloak_utils, user_utils):
-    """A fresh user whose personal project name is `request.param(<stored e-mail>)`.
+    """A fresh plain user whose personal project name is `request.param(<stored e-mail>)`.
 
-    Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The auth server attaches
-    only the project name to the user (create_test_user, project_only), so it is the first
-    project created and the personal project takes its spelling, while the backend stores
-    the e-mail in lower case. Deleted after the test.
+    Parametrize it indirectly with PERSONAL_PROJECT_NAME_CASINGS. The personal project takes
+    the given spelling (KeycloakUtils.create_platform_user), while the backend stores the
+    e-mail in lower case. Not an admin: an admin passes the access rule of every assistant,
+    so only a plain user depends on the grant by name. Deleted after the test.
     """
     email = user_email("casing")
     project_name = request.param(email)
@@ -155,9 +156,8 @@ def personal_project_recipient(request, keycloak_utils, user_utils):
     with new_logged_in_user(
         keycloak_utils,
         email,
-        admin=True,
-        project_name=project_name,
-        project_only=True,
+        admin=False,
+        personal_project_name=project_name,
         admin_users=user_utils,
     ) as user:
         profile = user.client.users.about_me()
@@ -617,11 +617,10 @@ def test_shared_assistant_listed_under_personal_project_filter_with_marketplace(
 
 
 @pytest.mark.parametrize("scope", LIST_SCOPES)
-@pytest.mark.parametrize("other_email_casing", OTHER_USER_EMAIL_CASINGS)
 @pytest.mark.assistant
 @pytest.mark.api
 def test_other_users_personal_project_filter_adds_no_named_share(
-    assistant_factory, client, regular_client, platform_user, scope, other_email_casing
+    assistant_factory, client, regular_client, platform_user, scope
 ):
     # @case personal-project-filter-email-casing_TC_003
     assistant = assistant_factory.create()
@@ -638,14 +637,19 @@ def test_other_users_personal_project_filter_adds_no_named_share(
         "the recipient should see the shared assistant by its name when no project filter is set",
     )
 
-    filtered_ids = _ids_under_project_filter(
-        regular_client, scope, other_email_casing(platform_user.email), assistant.name
-    )
+    casings_listing_the_share = [
+        casing
+        for casing, respell in OTHER_USER_EMAIL_CASINGS.items()
+        if assistant.id
+        in _ids_under_project_filter(
+            regular_client, scope, respell(platform_user.email), assistant.name
+        )
+    ]
     assert_that(
-        filtered_ids,
-        is_not(has_item(assistant.id)),
-        "filtering by another user's personal project must not add the assistants "
-        "shared with the recipient by name",
+        casings_listing_the_share,
+        empty(),
+        "filtering by another user's personal project, in any letter case, must not add "
+        "the assistants shared with the recipient by name",
     )
 
 

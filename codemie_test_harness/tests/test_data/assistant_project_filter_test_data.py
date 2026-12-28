@@ -39,12 +39,12 @@ PERSONAL_PROJECT_NAME_CASINGS = [
     pytest.param(same_case, id="project_name_same_casing_as_email"),
 ]
 
-# Casing of another user's e-mail used as the project filter.
-OTHER_USER_EMAIL_CASINGS = [
-    pytest.param(str.lower, id="lower"),
-    pytest.param(str.upper, id="upper"),
-    pytest.param(mixed_case, id="mixed"),
-]
+# Casings of another user's e-mail used as the project filter.
+OTHER_USER_EMAIL_CASINGS = {
+    "lower": str.lower,
+    "upper": str.upper,
+    "mixed": mixed_case,
+}
 
 LIST_SCOPES = [
     pytest.param(VISIBLE_TO_USER_SCOPE, id="visible_to_user"),

@@ -84,30 +84,28 @@ class KeycloakUtils:
         }
 
     def create_test_user(
-        self,
-        email: str,
-        project_name: str,
-        username: str | None = None,
-        project_only: bool = False,
+        self, email: str, project_name: str, username: str | None = None
     ) -> str:
-        """Create a platform admin; the login name is the e-mail unless `username` is given.
-
-        The user's ``applications`` attribute is the e-mail plus `project_name`. With
-        `project_only` it is `project_name` alone, so that project is created first and the
-        personal project takes its spelling (the backend matches names ignoring case).
-        """
-        extra = {"applications": [project_name]} if project_only else None
+        """Create a platform admin; the login name is the e-mail unless `username` is given."""
         return self._create_user(
-            email,
-            None if project_only else project_name,
-            role_names=("developer", "admin"),
-            username=username,
-            extra_attributes=extra,
+            email, project_name, role_names=("developer", "admin"), username=username
         )
 
-    def create_platform_user(self, email: str) -> str:
-        """Create a user with developer role only (no platform admin)."""
-        return self._create_user(email, email, role_names=("developer",))
+    def create_platform_user(
+        self, email: str, personal_project_name: str | None = None
+    ) -> str:
+        """Create a user with developer role only (no platform admin).
+
+        `personal_project_name` replaces the e-mail in the ``applications`` attribute. When it
+        differs from the e-mail only in letter case, the backend creates that project first and
+        uses it as the personal project, because it matches the names ignoring case.
+        """
+        return self._create_user(
+            email,
+            None,
+            role_names=("developer",),
+            extra_attributes={"applications": [personal_project_name or email]},
+        )
 
     def _create_user(
         self,
