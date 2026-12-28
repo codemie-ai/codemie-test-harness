@@ -30,6 +30,7 @@ A marketplace workflow counter opens ``/workflows/marketplace`` with the filter 
 
 import re
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 from reportportal_client import step
 
@@ -84,9 +85,20 @@ class CategoryFilteredListPage(BasePage):
 
     @step
     def search(self, term: str):
-        """Type ``term`` into the list's Search box and submit it."""
-        self.search_input.fill(term)
-        self.page.keyboard.press("Enter")
+        """Type ``term`` into the list's Search box and submit it.
+
+        The page clears the box when a filter list finishes loading after the typing (known bug,
+        see ``test_assistants_search_text_survives_filter_loading``), so a lost term is typed again.
+        """
+        applied = re.compile(rf"[?&]search={re.escape(term)}(&|$)")
+        for _ in range(3):
+            self.search_input.fill(term)
+            self.page.keyboard.press("Enter")
+            try:
+                self.page.wait_for_url(applied, timeout=5000, wait_until="commit")
+                break
+            except PlaywrightTimeoutError:
+                continue
         return self
 
     @step
