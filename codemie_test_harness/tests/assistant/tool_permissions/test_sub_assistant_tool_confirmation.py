@@ -70,7 +70,6 @@ from codemie_test_harness.tests.test_data.sub_assistant_tool_confirmation_test_d
 )
 from codemie_test_harness.tests.test_data.jira_attachments_test_data import EXCEL_FILE
 from codemie_test_harness.tests.utils.base_utils import poll_until
-from codemie_test_harness.tests.utils.jira_attachment_utils import temporary_issue
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
 from codemie_test_harness.tests.utils.tool_confirmation_utils import (
     downloads_attachment,
@@ -386,13 +385,6 @@ def test_approve_for_me_sub_assistant_runs_read_call_and_pauses_on_write_call(
 # ---------------------------------------------------------------------------
 # approve-for-me: a GET that downloads an attachment waits, a plain GET does not
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def jira_issue():
-    """A fresh Jira issue, deleted after the test."""
-    with temporary_issue() as issue:
-        yield issue
 
 
 @pytest.mark.assistant

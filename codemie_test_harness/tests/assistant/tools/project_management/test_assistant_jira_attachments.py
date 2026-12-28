@@ -92,6 +92,7 @@ from codemie_test_harness.tests.utils.jira_attachment_utils import (
     AttachmentChat,
     AttachedFile,
     created_issue_keys,
+    discard_issue,
     temporary_issue,
 )
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
@@ -256,12 +257,12 @@ def copy_source_issue():
 
 @pytest.fixture
 def created_issues():
-    """Append the keys of the issues a test creates; they are deleted, and checked to be gone."""
+    """Append the keys of the issues a test creates; they are deleted at teardown."""
     keys = []
     yield keys
     jira = JiraUtils(is_cloud=False)
     for key in keys:
-        jira.delete_issue(key)
+        discard_issue(jira, key)
 
 
 def assert_retrieved(chat: AttachmentChat, attached: AttachedFile) -> str:

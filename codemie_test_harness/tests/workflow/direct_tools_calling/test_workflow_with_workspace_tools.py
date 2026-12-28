@@ -38,7 +38,6 @@ from codemie_test_harness.tests.test_data.jira_attachments_test_data import (
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.jira_attachment_utils import (
     parse_retrieval_result,
-    temporary_issue,
 )
 from codemie_test_harness.tests.utils.yaml_utils import (
     StateModel,
@@ -184,13 +183,6 @@ def test_workflow_bare_tool_states_share_workspace_across_states(
             r"\}$"
         ),
     )
-
-
-@pytest.fixture
-def jira_issue():
-    """A fresh Jira issue, deleted after the test."""
-    with temporary_issue() as issue:
-        yield issue
 
 
 @pytest.mark.workflow

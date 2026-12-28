@@ -46,14 +46,6 @@ from codemie_test_harness.tests.ui.test_data.workspace_download_test_data import
     UPLOAD_ACK_PROMPT,
 )
 from codemie_test_harness.tests.utils.constants import FILES_PATH
-from codemie_test_harness.tests.utils.jira_attachment_utils import temporary_issue
-
-
-@pytest.fixture
-def jira_issue():
-    """A fresh Jira issue, deleted after the test."""
-    with temporary_issue() as issue:
-        yield issue
 
 
 # @case enable-download-of-all-files_TC_001

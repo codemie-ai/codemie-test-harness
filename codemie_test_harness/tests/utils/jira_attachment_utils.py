@@ -15,6 +15,7 @@
 """Helpers for tests that retrieve Jira issue attachments into a conversation workspace."""
 
 import json
+import logging
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -29,6 +30,8 @@ from codemie_test_harness.tests.utils.base_utils import (
     get_random_name,
 )
 from codemie_test_harness.tests.utils.jira_utils import JiraUtils
+
+logger = logging.getLogger(__name__)
 
 _CREATED_KEY = re.compile(r'"key"\s*:\s*"([A-Z][A-Z0-9_]*-\d+)"')
 
@@ -70,16 +73,24 @@ class IssueWithFiles:
         )
 
 
+def discard_issue(jira: JiraUtils, key: str) -> None:
+    """Delete an issue in teardown: a failure is logged and never fails the test."""
+    try:
+        jira.delete_issue(key)
+    except Exception as e:
+        logger.warning(f"Failed to delete Jira issue '{key}': {e}")
+
+
 @contextmanager
 def temporary_issue(is_cloud: bool = False) -> Iterator[IssueWithFiles]:
-    """A fresh Jira issue without attachments; deleted, and checked to be gone, on exit."""
+    """A fresh Jira issue without attachments; deleted on exit."""
     jira = JiraUtils(is_cloud=is_cloud)
     summary = f"{get_random_name()} attachments"
     key = jira.create_issue(summary, "Created by an automated test")
     try:
         yield IssueWithFiles(jira, key, summary)
     finally:
-        jira.delete_issue(key)
+        discard_issue(jira, key)
 
 
 @dataclass
