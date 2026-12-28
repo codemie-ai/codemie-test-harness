@@ -129,9 +129,15 @@ class HostedShareDialog(BasePage):
     def access_value(self, email: str) -> Locator:
         """The visible access of a person, which opens the choices on a click.
 
-        The select also holds a hidden input named 'Access for <name>', which has no text.
+        The control has three comboboxes: the visible one, a hidden input named 'Access for <name>',
+        which has no text, and a hidden native select, which holds the text of the choice too but is
+        not part of the "input" section.
         """
-        return self.access_controls(email).filter(has_text=ACCESS_VALUE)
+        return (
+            self.access_controls(email)
+            .and_(self.page.locator('[data-pc-section="input"]'))
+            .filter(has_text=ACCESS_VALUE)
+        )
 
     def access_choice(self, access: str) -> Locator:
         """A choice of the open access list, rendered at the end of the page, outside the dialog.

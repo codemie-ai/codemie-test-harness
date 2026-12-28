@@ -23,10 +23,7 @@ import io
 import stat
 import zipfile
 from dataclasses import dataclass
-from typing import Callable, Union
-
-from hamcrest import starts_with
-from hamcrest.core.matcher import Matcher
+from typing import Callable
 
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 
@@ -626,16 +623,17 @@ GRANT_REMOVALS = [
 class RefusedShareInput:
     """A request to share or to allow download that a project admin makes, and how it is refused whole.
 
-    ``recipients`` builds the user ids from the ``SharingWorld``; ``message`` takes those ids and
-    gives the exact text or a matcher. ``code`` is None for a refusal of the platform's user or
-    request checks, whose body carries no code.
+    ``recipients`` builds the user ids from the ``SharingWorld``; ``message`` takes those ids.
+    ``code`` is None for a refusal of the platform's user checks, whose body carries no code.
+    ``refused_fields`` holds the location of each request field the refusal names.
     """
 
     id: str
     recipients: Callable[[object], list[str]]
     status: int
     code: str | None
-    message: Callable[[list[str]], Union[str, Matcher]]
+    message: Callable[[list[str]], str]
+    refused_fields: tuple[tuple[str, ...], ...] = ()
 
 
 REFUSED_SHARE_INPUTS = [
@@ -666,9 +664,12 @@ REFUSED_SHARE_INPUTS = [
 # How many people one request may allow to download (backend
 # src/codemie/rest_api/models/hosted_application_requests.py:43).
 MAX_DOWNLOAD_USERS = 100
+# How a hosted route refuses a malformed request (backend
+# src/codemie/hosted_apps_gateway/management.py:135).
 INVALID_REQUEST_STATUS = 422
-# A request check names the field first; the rest of the text is the validation library's.
-USER_IDS_FIELD_PREFIX = "user_ids: "
+INVALID_REQUEST_CODE = "INVALID_REQUEST"
+INVALID_REQUEST_MESSAGE = "Invalid application request"
+USER_IDS_LOCATION = ("body", "user_ids")
 
 
 def unknown_user_ids(count: int) -> list[str]:
@@ -687,8 +688,9 @@ REFUSED_ALLOW_DOWNLOAD_INPUTS = [
         "nobody",
         lambda world: [],
         INVALID_REQUEST_STATUS,
-        None,
-        lambda user_ids: starts_with(USER_IDS_FIELD_PREFIX),
+        INVALID_REQUEST_CODE,
+        lambda user_ids: INVALID_REQUEST_MESSAGE,
+        refused_fields=(USER_IDS_LOCATION,),
     ),
     RefusedShareInput(
         "one-more-than-allowed",
@@ -697,8 +699,9 @@ REFUSED_ALLOW_DOWNLOAD_INPUTS = [
             *unknown_user_ids(MAX_DOWNLOAD_USERS),
         ],
         INVALID_REQUEST_STATUS,
-        None,
-        lambda user_ids: starts_with(USER_IDS_FIELD_PREFIX),
+        INVALID_REQUEST_CODE,
+        lambda user_ids: INVALID_REQUEST_MESSAGE,
+        refused_fields=(USER_IDS_LOCATION,),
     ),
     # The largest number allowed: the refusal is about the first unknown person, not the length.
     RefusedShareInput(

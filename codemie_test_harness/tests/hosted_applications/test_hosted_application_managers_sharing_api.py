@@ -62,6 +62,9 @@ from codemie_test_harness.tests.test_data.hosted_application_test_data import (
     SHARING_SUSPENSION_REASON,
 )
 from codemie_test_harness.tests.utils.base_utils import poll_until
+from codemie_test_harness.tests.utils.hosted_application_utils import (
+    refused_field_locations,
+)
 from codemie_test_harness.tests.utils.hosted_content_utils import (
     HostedContentSession,
 )
@@ -469,12 +472,17 @@ def test_allowing_download_for_the_creator_or_an_invalid_list_of_people_is_refus
     person = world.people.user()
     user_ids = allow_input.recipients(world)
 
-    should_refuse(
+    refusal = should_refuse(
         lambda: project_admin.service.allow_download(world.app_id, user_ids),
         allow_input.status,
         allow_input.code,
         allow_input.message(user_ids),
         f"allowing download for '{allow_input.id}'",
+    )
+    assert_that(
+        refused_field_locations(refusal),
+        equal_to(list(allow_input.refused_fields)),
+        "the request fields the refusal names",
     )
 
     assert_that(

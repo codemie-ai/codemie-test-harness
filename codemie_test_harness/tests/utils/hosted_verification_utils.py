@@ -14,12 +14,10 @@
 
 """Checks shared by the hosted application tests: how a call is refused and what a download holds."""
 
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Optional
 
 import pytest
 from hamcrest import assert_that, equal_to, none, starts_with
-from hamcrest.core.helpers.wrap_matcher import wrap_matcher
-from hamcrest.core.matcher import Matcher
 from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.hosted_application_test_data import (
@@ -43,20 +41,15 @@ def should_refuse(
     call: Callable[[], Any],
     status: int,
     code: Optional[str],
-    message: Union[str, Matcher],
+    message: str,
     what: str,
 ) -> HTTPError:
-    """``call`` fails with exactly this status, platform error code and message; returns the error.
-
-    ``message`` is the exact text, or a matcher where only a part of it is the platform's own.
-    """
+    """``call`` fails with exactly this status, platform error code and message; returns the error."""
     with pytest.raises(HTTPError) as refused:
         call()
     assert_that(error_status(refused.value), equal_to(status), f"{what}: the status")
     assert_that(error_code(refused.value), equal_to(code), f"{what}: the error code")
-    assert_that(
-        error_message(refused.value), wrap_matcher(message), f"{what}: the message"
-    )
+    assert_that(error_message(refused.value), equal_to(message), f"{what}: the message")
     return refused.value
 
 
