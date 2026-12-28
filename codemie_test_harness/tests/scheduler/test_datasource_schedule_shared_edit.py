@@ -181,17 +181,15 @@ def test_edit_datasource_schedule_by_second_member_keeps_one_schedule(
             equal_to(schedule_edit.edited_cron),
             f"The {member} must see the edited cron on the schedule row.",
         )
-        assert_that(
-            [
-                r.id
-                for r in admin_schedulers.list_schedulers_for_resource(
-                    datasource_id, owner_type=PROJECT_OWNER
-                )
-            ],
-            equal_to([created.id]),
-            f"The {member} must still list the row as project-owned.",
-        )
 
+    project_owned_rows = admin_schedulers.list_schedulers_for_resource(
+        datasource_id, owner_type=PROJECT_OWNER
+    )
+    assert_that(
+        [row.id for row in project_owned_rows],
+        equal_to([created.id]),
+        "The edit must keep the schedule as its one original project-owned row.",
+    )
     assert_that(
         editor_schedulers.list_schedulers_for_resource(
             datasource_id, owner_type=USER_OWNER
