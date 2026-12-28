@@ -139,6 +139,19 @@ class HostedShareDialog(BasePage):
             .filter(has_text=ACCESS_VALUE)
         )
 
+    def access_input(self, email: str, name: str) -> Locator:
+        """The input named 'Access for <name>', which a screen reader reads as the person's access.
+
+        Name from frontend src/components/sharing/SharedWithList.tsx:88.
+        """
+        return self.access_entry(email).get_by_role(
+            "combobox", name=f"Access for {name}", exact=True
+        )
+
+    def access_announcement(self, email: str) -> Locator:
+        """Live region of the entry, which announces a chosen access to a screen reader."""
+        return self.access_entry(email).get_by_role("status")
+
     def access_choice(self, access: str) -> Locator:
         """A choice of the open access list, rendered at the end of the page, outside the dialog.
 
@@ -375,6 +388,21 @@ class HostedShareDialog(BasePage):
     def should_show_access(self, email: str, access: str):
         """The entry of the person shows this access."""
         expect(self.access_value(email)).to_have_text(access)
+        return self
+
+    @step
+    def should_name_access(self, email: str, name: str, access: str):
+        """The input a screen reader reads holds this access."""
+        expect(self.access_input(email, name)).to_have_value(access)
+        return self
+
+    @step
+    def should_tell_screen_readers_access_is_unchanged(
+        self, email: str, name: str, access: str, refused: str
+    ):
+        """A screen reader still gets ``access``, and ``refused`` is not announced as selected."""
+        self.should_name_access(email, name, access)
+        expect(self.access_announcement(email)).not_to_have_text(f"{refused} selected")
         return self
 
     @step

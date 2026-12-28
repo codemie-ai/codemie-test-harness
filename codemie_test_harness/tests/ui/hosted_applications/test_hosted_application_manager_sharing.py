@@ -66,6 +66,7 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_version
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
     ALLOW_DOWNLOAD_SUSPENDED_MESSAGE,
+    CANCELLED_ACCESS_STILL_ANNOUNCED_BUG,
     CLIPBOARD_PERMISSIONS,
     CREATOR_VIEWS,
     DOWNLOAD_GRANTEE_NO_LIVE_VIEWS,
@@ -386,6 +387,32 @@ def test_sharer_allows_download_after_confirming_and_the_person_downloads_the_ap
         world.artifact,
         HTML_CONTENT_TYPE,
         "the live original for the person allowed in the dialog",
+    )
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize("view", CREATOR_VIEWS, ids=[item.id for item in CREATOR_VIEWS])
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason=CANCELLED_ACCESS_STILL_ANNOUNCED_BUG
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+def test_cancelled_download_confirmation_leaves_the_access_a_screen_reader_gets_unchanged(
+    page, ui_sharing_world, view
+):
+    # @case grant-download-of-hosted-app_TC_001
+    world = ui_sharing_world
+    viewer = world.person("named_grantee")
+    details = HostedApplicationDetailsPage(page).open(world.app_id)
+    details.open_more_options_menu(world.app_name).choose_item(SHARE_MENU_ITEM)
+    dialog = HostedShareDialog(page, world.app_name).should_be_open()
+    dialog.should_name_access(viewer.email, viewer.name, VIEW_ONLY)
+
+    dialog.ask_to_allow_download(viewer.email).cancel_allowing_download()
+
+    dialog.should_show_access(viewer.email, VIEW_ONLY)
+    dialog.should_tell_screen_readers_access_is_unchanged(
+        viewer.email, viewer.name, VIEW_ONLY, refused=VIEW_AND_DOWNLOAD
     )
 
 

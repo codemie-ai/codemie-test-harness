@@ -134,6 +134,12 @@ ALLOW_DOWNLOAD_CONFIRMATION = (
     "This person will be able to download the full original upload of the live version and of "
     "every future live version, including files the live site does not serve."
 )
+# After Cancel in the confirmation the visible access is right, but the access input keeps the
+# refused choice and the live region still announces it (frontend
+# src/components/form/Select/Select.tsx, handleChange announces a choice before it is accepted).
+CANCELLED_ACCESS_STILL_ANNOUNCED_BUG = (
+    "known bug: share-dialog-tells-screen-readers-a-cancelled-download-access"
+)
 # Frontend src/store/hostedApplications.ts:139.
 ALLOW_DOWNLOAD_SUSPENDED_MESSAGE = (
     "This application is suspended. Download access cannot be allowed."
