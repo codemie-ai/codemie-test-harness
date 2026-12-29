@@ -208,9 +208,9 @@ def test_attach_generated_json_file_to_confluence_page_by_exact_name(
     # @case confluence-generated-file-attachments_TC_001
     conversation = conversation_workspace()
     name = json_report_name()
-    json_marker = random_suffix()
-    content = json_report_content(json_marker)
+    content = json_report_content(random_suffix())
     write_generated_file(client, conversation, name, content)
+    body_before = confluence_utils.get_page_storage_body(attachment_page_id)
 
     ask_to_attach(
         assistant_utils,
@@ -241,8 +241,8 @@ def test_attach_generated_json_file_to_confluence_page_by_exact_name(
     )
     assert_that(
         confluence_utils.get_page_storage_body(attachment_page_id),
-        is_not(contains_string(json_marker)),
-        "the JSON content is not written into the page body",
+        equal_to(body_before),
+        "the page body is unchanged: the file is attached, not written into the page",
     )
 
 

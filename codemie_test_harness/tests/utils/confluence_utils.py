@@ -65,6 +65,11 @@ def _is_transient(error: requests.exceptions.RequestException) -> bool:
     )
 
 
+def _is_refused_by_node(error: requests.exceptions.RequestException) -> bool:
+    """An answer that a single cluster node can give although the content exists."""
+    return getattr(error.response, "status_code", None) in NODE_LAG_STATUSES
+
+
 def _send_until_node_caught_up(
     send: Callable[[], requests.Response],
     timeout_seconds: int = NODE_LAG_TIMEOUT_SECONDS,
@@ -111,9 +116,9 @@ class ConfluenceUtils:
             }
             self.confluence_api = "/wiki/api/v2"
             self.pages_endpoint = "/pages"
-            # v1 path. On Cloud only CQL search and page restrictions still answer: Atlassian
-            # removed the page, label and attachment-list endpoints (HTTP 410), so pages are
-            # listed and created through v2.
+            # v1 path. On Cloud only CQL search, page restrictions and the attachment upload
+            # still answer: Atlassian removed the page, label and attachment-list endpoints
+            # (HTTP 410), so pages and attachments are read and written through v2.
             self.search_api_path = "/wiki/rest/api/content"
             self.space_key = CredentialsManager.confluence_cloud_space_key()
         else:
@@ -278,8 +283,8 @@ class ConfluenceUtils:
         the search must return them CQL_SEARCH_CONSECUTIVE times in a row. Each time the
         restrictions of every page must be readable too: the backend reads them per page while
         indexing and skips a page that answers 404, so a lagging node leaves the datasource
-        with "No chunks were imported". Transient errors
-        (connection errors, timeouts, HTTP 429 and 5xx) are retried until the deadline.
+        with "No chunks were imported". Transient errors (connection errors, timeouts, HTTP 429
+        and 5xx) and a search that one node refused are retried until the deadline.
         """
         endpoint = f"{self.confluence_url}{self.search_api_path}/search"
         params = {
@@ -298,8 +303,7 @@ class ConfluenceUtils:
                     repeat_refused=False,
                 )
             except requests.exceptions.RequestException as error:
-                status = getattr(error.response, "status_code", None)
-                if status not in NODE_LAG_STATUSES and not _is_transient(error):
+                if not _is_refused_by_node(error) and not _is_transient(error):
                     raise
                 logger.warning(
                     f"Confluence page {page_id} is not readable yet: {error}"
@@ -312,9 +316,9 @@ class ConfluenceUtils:
             try:
                 response = self._get(endpoint, params=params, repeat_refused=False)
             except requests.exceptions.RequestException as error:
-                if not _is_transient(error):
+                if not _is_refused_by_node(error) and not _is_transient(error):
                     raise
-                logger.warning(f"Transient error from Confluence CQL search: {error}")
+                logger.warning(f"Confluence CQL search failed, trying again: {error}")
                 last["error"] = error
                 return False
             found = {
