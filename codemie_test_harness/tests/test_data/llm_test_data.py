@@ -70,6 +70,7 @@ MODEL_RESPONSES = [
     LlmResponseData(ModelTypes.GEMINI_4_HYDROGEN, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_4_CARBON, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_4_NEON, GCP_ENVS),
+    LlmResponseData(ModelTypes.GEMINI_HELIUM, GCP_ENVS),
     LlmResponseData(ModelTypes.GEMINI_31_PRO, GCP_ENVS),
     LlmResponseData(ModelTypes.CLAUDE_SONNET_4_6_VERTEX, GCP_ENVS),
     LlmResponseData(ModelTypes.CLAUDE_OPUS_4_6_VERTEX, GCP_ENVS),
@@ -90,6 +91,8 @@ MODEL_RESPONSES = [
     LlmResponseData(ModelTypes.CLAUDE_5_5_OPUS, AWS_ENVS),
     LlmResponseData(ModelTypes.KIMI_K3, AWS_ENVS_NO_PROD),
     LlmResponseData(ModelTypes.CLAUDE_5_5_SONNET, AWS_ENVS),
+    LlmResponseData(ModelTypes.CLAUDE_5_6_OPUS, AWS_ENVS),
+    LlmResponseData(ModelTypes.CLAUDE_5_6_SONNET, AWS_ENVS),
     # Other LLMs test data
     LlmResponseData(ModelTypes.DEEPSEEK_V4_PRO, OTHER_ENVS),
     LlmResponseData(ModelTypes.GROK_4_6, OTHER_ENVS),
