@@ -302,16 +302,6 @@ class ToolNodeConfigPanel(BasePage):
         expect(self.integration_dropdown_label).to_contain_text(integration_alias)
         return self
 
-    @step
-    def shows_auto_lookup_instead_of_integration(self, integration_alias: str) -> bool:
-        """Whether the open toolkit panel shows Automatic Credentials Lookup switched on
-        and not the given integration."""
-        try:
-            expect(self.integration_dropdown_label).to_contain_text(integration_alias)
-        except AssertionError:
-            return self.automatic_credentials_lookup_switch.is_checked()
-        return False
-
     # ==============================================
     # METHODS - ACTIONS & INTERACTIONS
     # ==============================================

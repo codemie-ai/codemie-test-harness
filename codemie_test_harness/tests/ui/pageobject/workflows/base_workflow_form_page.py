@@ -414,10 +414,7 @@ class BaseWorkflowFormPage(BasePage):
 
     @step
     def wait_for_workflow_nodes(self):
-        """Wait until the nodes of the opened workflow are drawn, not only the empty canvas.
-
-        A node added earlier is lost when the stored workflow replaces the canvas.
-        """
+        """Wait until the nodes of the opened workflow are drawn on the canvas."""
         expect(self.non_default_canvas_nodes.first).to_be_visible(
             timeout=_CANVAS_LOAD_TIMEOUT_MS
         )

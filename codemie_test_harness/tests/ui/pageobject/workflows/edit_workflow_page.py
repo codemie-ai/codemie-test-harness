@@ -14,6 +14,7 @@
 
 import re
 
+from hamcrest import assert_that
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
@@ -73,14 +74,20 @@ class EditWorkflowPage(BaseWorkflowFormPage):
     def navigate_to_with_integrations_loaded(self, workflow_id: str):
         """Open the editor and wait for the integrations list and the workflow's nodes.
 
-        A Tool node opened before the integrations have loaded shows no saved integration.
-        Unlike ``navigate_to`` this does not need the network to go idle.
+        A Tool node opened before the integrations have loaded shows no saved integration
+        (known defect, see ``test_tool_node_integration_load_order.py``). Unlike
+        ``navigate_to`` this does not need the network to go idle.
         """
         with self.page.expect_response(
             INTEGRATIONS_URL_PATTERN, timeout=_INTEGRATIONS_TIMEOUT_MS
         ) as integrations:
             self.navigate_to(workflow_id, wait_for_network_idle=False)
-        integrations.value.finished()
+        response = integrations.value
+        assert_that(
+            response.ok,
+            f"The integrations list request answered HTTP {response.status}",
+        )
+        response.finished()
         self.wait_for_workflow_nodes()
         return self
 

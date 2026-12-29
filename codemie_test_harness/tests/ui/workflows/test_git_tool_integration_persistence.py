@@ -23,7 +23,6 @@ from codemie_test_harness.tests.ui.pageobject.workflows.tool_node_config_panel i
 )
 from codemie_test_harness.tests.ui.test_data.workflow_tool_integration_test_data import (
     GIT_TOOL,
-    INTEGRATION_LOADS_LATE_BUG,
     stored_tool_running,
 )
 
@@ -43,8 +42,7 @@ def test_git_tool_integration_persists_after_toggling_second_tool(
     already-configured toolkit unconditionally wiped the toolkit's saved integration settings.
     """
     edit_page = EditWorkflowPage(page)
-    edit_page.navigate_to(test_workflow.id)
-    edit_page.wait_for_workflow_nodes()
+    edit_page.navigate_to_with_integrations_loaded(test_workflow.id)
 
     # Add a Tool node — its config panel opens automatically on add
     edit_page.add_tool_node()
@@ -84,7 +82,4 @@ def test_git_tool_integration_persists_after_toggling_second_tool(
 
     tool_panel.should_be_visible()
     tool_panel.open_available_tools_panel("Git")
-    # The integration is stored (checked above), so this is the display defect only.
-    if tool_panel.shows_auto_lookup_instead_of_integration(gitlab_integration.alias):
-        pytest.xfail(INTEGRATION_LOADS_LATE_BUG)
     tool_panel.should_have_integration_selected(gitlab_integration.alias)
