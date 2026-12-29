@@ -23,6 +23,7 @@ from codemie_test_harness.tests.test_data.budget_test_data import (
     DEFAULT_CLI_BUDGET_ID,
     DEFAULT_PLATFORM_BUDGET_ID,
     DEFAULT_PREMIUM_BUDGET_ID,
+    OWN_SPENDING_WAIT_TIMEOUT,
     PREMIUM_MODEL,
 )
 
@@ -93,6 +94,46 @@ def test_chat_spending_recorded_in_default_budget(
         assignment.current_spending,
         close_to(float(customer["spend"]), 0.0001),
         "Platform budget current_spending should match personal platform spending.",
+    )
+
+
+@pytest.mark.budget
+@pytest.mark.enterprise
+@pytest.mark.prod_regression
+@pytest.mark.production_check
+@pytest.mark.api
+def test_chat_increases_default_budget_spending_of_existing_user(
+    client,
+    assistant,
+    assistant_utils,
+    admin_budget_usage_utils,
+):
+    """Runs as the harness account and reads only its own usage: no new user, no LiteLLM access."""
+    user = client.users.about_me()
+    # The personal project has no project budget, so the chat is charged to the user.
+    personal_assistant = assistant(project_name=user.email)
+
+    row = admin_budget_usage_utils.get_budget_row_for_project(user.username)
+    assert_that(row, not_none(), "The user has no personal platform budget row")
+    spending_before = row["current_spending"]
+    assert_that(
+        spending_before, not_none(), "Platform spending is unavailable before the chat"
+    )
+
+    logger.info("Platform spending before the chat: %s", spending_before)
+    assistant_utils.ask_assistant(personal_assistant, budget_chat_prompt())
+
+    spending_after = admin_budget_usage_utils.wait_for_own_spending_above(
+        user.username, spending_before, timeout=OWN_SPENDING_WAIT_TIMEOUT
+    )
+    logger.info("Platform spending after the chat: %s", spending_after)
+    assert_that(
+        spending_after, not_none(), "Platform spending is unavailable after the chat"
+    )
+    assert_that(
+        spending_after,
+        greater_than(spending_before),
+        "Platform spending did not increase after the chat",
     )
 
 
