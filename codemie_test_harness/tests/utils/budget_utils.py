@@ -55,7 +55,7 @@ class BudgetUtils(BaseUtils):
         return self.get_budget_row_for_project(f"{email} (premium)")
 
     def wait_for_own_spending_above(
-        self, row_label: str, threshold: float, timeout: int
+        self, row_label: str, threshold: float, timeout: int = 600
     ) -> float | None:
         """Poll the caller's own budget usage row until its spending exceeds threshold.
 

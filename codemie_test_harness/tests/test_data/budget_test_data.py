@@ -93,9 +93,6 @@ BUDGET_CACHE_DELAY = 60
 # Member budget tracking has to settle before a budget group can be created for a project.
 PROJECT_BUDGET_TRACKING_DELAY = 30
 CLI_PROJECT_HEADER = "X-CodeMie-Project"
-# The spend ledger collects LiteLLM spend every one or two minutes. The wait also has to fit
-# into the 240 seconds a production regression test may take.
-OWN_SPENDING_WAIT_TIMEOUT = 200
 
 
 def budget_skill_description() -> str:
