@@ -14,17 +14,14 @@
 
 """UI test of the Assistants list search while the page is still loading its filters."""
 
-import re
-
 import pytest
-from playwright.sync_api import expect
 
 from codemie_test_harness.tests.ui.pageobject.administration.category_filtered_list_page import (
     CategoryFilteredListPage,
 )
-
-SEARCH_TERM = "zz-autotest-nomatch-7f3a"
-CREATED_BY_OPTIONS = re.compile(r"/v1/assistants/users(\?|$)")
+from codemie_test_harness.tests.ui.test_data.category_usage_test_data import (
+    NO_MATCH_SEARCH_TERM,
+)
 
 
 @pytest.mark.xfail(
@@ -37,23 +34,10 @@ CREATED_BY_OPTIONS = re.compile(r"/v1/assistants/users(\?|$)")
 def test_assistants_search_text_survives_filter_loading(page):
     """Text typed into Search stays there and is applied when the "Created by" options, which
     the page loads in the background, arrive right after the typing."""
-    held = []
-
-    def hold(route):
-        held.append((route, route.fetch()))
-
-    page.route(CREATED_BY_OPTIONS, hold)
     assistants = CategoryFilteredListPage(page)
-    with page.expect_request(CREATED_BY_OPTIONS):
-        page.goto("/assistants/project", wait_until="domcontentloaded")
-    expect(assistants.search_input).to_be_visible()
-    # The answer must be ready: it has to arrive before the search applies itself (1 s).
-    while not held:
-        page.wait_for_timeout(200)
+    assistants.open_assistants_with_created_by_options_held()
 
-    assistants.search_input.fill(SEARCH_TERM)
-    for route, response in held:
-        route.fulfill(response=response)
+    assistants.type_search_while_created_by_options_arrive(NO_MATCH_SEARCH_TERM)
 
-    assistants.should_have_query_param("search", SEARCH_TERM)
-    assistants.should_show_search_value(SEARCH_TERM)
+    assistants.should_have_query_param("search", NO_MATCH_SEARCH_TERM)
+    assistants.should_show_search_value(NO_MATCH_SEARCH_TERM)
