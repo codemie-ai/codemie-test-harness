@@ -25,6 +25,8 @@ from codemie_test_harness.tests.ui.pageobject.workflows.base_workflow_form_page 
 # The integrations list the editor loads for its tool and assistant nodes.
 INTEGRATIONS_URL_PATTERN = re.compile(r"/v1/settings/user/available(\?.*)?$")
 
+_INTEGRATIONS_TIMEOUT_MS = 30000
+
 
 class EditWorkflowPage(BaseWorkflowFormPage):
     """Page object for the Edit Workflow page.
@@ -66,6 +68,21 @@ class EditWorkflowPage(BaseWorkflowFormPage):
             return
         # Wait for the visual editor canvas to finish loading before returning
         self.wait_for_page_load()
+
+    @step
+    def navigate_to_with_integrations_loaded(self, workflow_id: str):
+        """Open the editor and wait for the integrations list and the workflow's nodes.
+
+        A Tool node opened before the integrations have loaded shows no saved integration.
+        Unlike ``navigate_to`` this does not need the network to go idle.
+        """
+        with self.page.expect_response(
+            INTEGRATIONS_URL_PATTERN, timeout=_INTEGRATIONS_TIMEOUT_MS
+        ) as integrations:
+            self.navigate_to(workflow_id, wait_for_network_idle=False)
+        integrations.value.finished()
+        self.wait_for_workflow_nodes()
+        return self
 
     @step
     def save_workflow(self):
