@@ -47,7 +47,7 @@ ABOUT_BY_BUTTON = SitePage(ABOUT_PAGE.address, ABOUT_PAGE.heading, GO_ABOUT_BUTT
 
 @dataclass(frozen=True)
 class SharedPage:
-    """A page address a colleague receives, and the site it belongs to."""
+    """A page address someone else opens, or a signed-out browser, and the site it belongs to."""
 
     id: str
     build: Callable[[], HostedSite]
@@ -65,6 +65,28 @@ SHARED_PAGES = [
         "single-page-route",
         single_page_site,
         SitePage(SPA_CLIENT_ROUTE, "dashboard-settings"),
+    ),
+]
+
+
+@dataclass(frozen=True)
+class SignedOutPage(SharedPage):
+    """A page address opened signed out; ``own_address`` is where the application itself then is."""
+
+    own_address: str
+
+
+# Every form in which the viewer writes a page into its address.
+SIGNED_OUT_PAGES = [
+    SignedOutPage("html-page", multi_page_site, ABOUT_PAGE, ABOUT_PAGE.address),
+    SignedOutPage(
+        "single-page-route", single_page_site, REPORTS_ROUTE, REPORTS_ROUTE.address
+    ),
+    SignedOutPage(
+        "path-parameter",
+        multi_page_site,
+        SitePage("?path=%2Fabout.html%23%2Froute", ABOUT_PAGE.heading),
+        f"{ABOUT_PAGE.address}#/route",
     ),
 ]
 

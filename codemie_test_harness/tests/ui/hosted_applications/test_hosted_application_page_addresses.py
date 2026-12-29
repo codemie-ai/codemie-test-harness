@@ -48,18 +48,21 @@ from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applica
 from codemie_test_harness.tests.ui.pageobject.hosted_applications.hosted_applications_page import (
     HostedApplicationsPage,
 )
+from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
 from codemie_test_harness.tests.ui.test_data.hosted_application_page_address_test_data import (
     ABOUT_BY_BUTTON,
     ABOUT_BY_LINK,
     MISSING_PAGE,
     NOTE_TEXT,
     PUSHED_PAGES,
+    SIGNED_OUT_PAGES,
     SITE_WALKS,
     STATIC_EXTENSIONLESS_PAGE,
 )
 from codemie_test_harness.tests.ui.test_data.hosted_application_ui_test_data import (
     SHARE_LINK_ROUTE,
 )
+from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 
 CAPABILITY = "features:hostedApplications"
 
@@ -169,6 +172,7 @@ RELOADS = [
         lambda viewer: viewer.reload_from_menu(),
     ),
 ]
+HTML_PAGE_RELOADS = [case for case in RELOADS if case.page is ABOUT_PAGE]
 
 
 @pytest.fixture
@@ -196,6 +200,40 @@ def start_page_by_index_link(page, ui_owner_apps, ui_project):
         viewer.click_in_content(app.name, HOME_INDEX_LINK)
         viewer.should_show_content(app.name, site.heading(START_PAGE.heading))
     return viewer, app
+
+
+@pytest.fixture
+def reloaded_about_page(request, page, ui_owner_apps, ui_project):
+    """The viewer on the about page, reached from the start page and then reloaded.
+
+    Parametrize it indirectly with a ``ReloadCase``. Yields ``(viewer, application, site)``.
+    A check that fails on the way raises ``PreconditionFailed``.
+    """
+    with precondition():
+        site = multi_page_site()
+        app = ui_owner_apps.create_live_site(ui_project, site)
+        viewer = open_from_my_apps(page, app)
+        viewer.should_show_page(app, site, START_PAGE)
+        viewer.move_to(app, site, ABOUT_PAGE)
+        mark = viewer.read_load_mark(app.name)
+        request.param.reload(viewer)
+        viewer.should_have_new_load_mark(app.name, mark)
+        viewer.should_show_page(app, site, ABOUT_PAGE)
+    return viewer, app, site
+
+
+@pytest.fixture
+def signed_out_page(new_context, client):
+    """A page of a new browser context in which nobody is signed in."""
+    context = new_context()
+    # The conftest grants this to the default context only.
+    context.grant_permissions(["local-network-access"])
+    new_page = context.new_page()
+    LoginPage(new_page).apply_onboarding_overrides(
+        client.users.about_me().user_id,
+        CredentialsManager.get_parameter("FRONTEND_URL"),
+    )
+    return new_page
 
 
 @pytest.mark.requires_capability(CAPABILITY)
@@ -339,6 +377,30 @@ def test_reload_keeps_the_current_page(page, ui_owner_apps, ui_project, case):
 
 
 @pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "reloaded_about_page",
+    HTML_PAGE_RELOADS,
+    ids=[item.id for item in HTML_PAGE_RELOADS],
+    indirect=True,
+)
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="known bug: after a reload the first browser Back changes nothing and the next one "
+    "leaves the application, so the page before the reload is skipped",
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+def test_browser_back_after_a_reload_shows_the_previous_page(reloaded_about_page):
+    # @case hosted-app-page-addresses_TC_028
+    viewer, app, site = reloaded_about_page
+
+    viewer.press_browser_back()
+
+    viewer.should_show_page(app, site, START_PAGE)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
 @pytest.mark.hosted_applications
 @pytest.mark.ui
 def test_start_page_has_the_plain_address(page, ui_site_app):
@@ -387,6 +449,35 @@ def test_address_of_a_page_the_app_does_not_serve_opens_the_start_page(
     viewer = HostedApplicationViewerPage(page).open_page(app.id, address)
 
     viewer.should_show_page(app, site, START_PAGE)
+
+
+@pytest.mark.requires_capability(CAPABILITY)
+@pytest.mark.parametrize(
+    "shared", SIGNED_OUT_PAGES, ids=[item.id for item in SIGNED_OUT_PAGES]
+)
+@pytest.mark.hosted_applications
+@pytest.mark.ui
+def test_page_address_opened_signed_out_shows_that_page_after_sign_in(
+    signed_out_page, ui_owner_apps, ui_project, shared
+):
+    # @case hosted-app-page-addresses_TC_029
+    site = shared.build()
+    app = ui_owner_apps.create_live_site(ui_project, site)
+    viewer = HostedApplicationViewerPage(signed_out_page)
+    login_page = LoginPage(signed_out_page)
+
+    viewer.open_page(app.id, shared.page.address)
+    login_page.expand_email_password_form()
+    login_page.should_have_email_password_form_visible()
+    viewer.should_not_show_application()
+
+    login_page.login(
+        CredentialsManager.get_parameter("AUTH_USERNAME"),
+        CredentialsManager.get_parameter("AUTH_PASSWORD"),
+    )
+
+    viewer.should_show_page(app, site, shared.page)
+    viewer.should_show_own_address(app.name, shared.own_address)
 
 
 @pytest.mark.requires_capability(CAPABILITY)

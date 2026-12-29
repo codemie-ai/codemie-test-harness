@@ -89,6 +89,7 @@ def test_launch_at_a_page_the_version_does_not_serve_is_refused(
 def test_launch_at_a_served_page_opens_a_session_that_serves_it(
     hosted_owner, launch_site, launch
 ):
+    """Guards behavior that must stay unchanged: a served page can be launched."""
     # @case hosted-app-page-addresses_TC_018
     site = launch.build()
     app = launch_site(site)
@@ -96,6 +97,16 @@ def test_launch_at_a_served_page_opens_a_session_that_serves_it(
     session = HostedContentSession.open(hosted_owner.service, app.id, path=launch.path)
 
     session.should_serve(site.heading(launch.heading), launch.served)
+
+    # Only a launch in its own tab names the page in the redirect; an embedded one opens it by script.
+    own_tab = HostedContentSession.open(
+        hosted_owner.service, app.id, path=launch.path, embedded=False
+    )
+    assert_that(
+        own_tab.location_page,
+        equal_to(launch.path or "/"),
+        "redeeming the ticket leads to the launched page",
+    )
 
 
 @pytest.mark.requires_capability(CAPABILITY)
@@ -105,6 +116,7 @@ def test_launch_at_a_served_page_opens_a_session_that_serves_it(
 def test_launch_path_up_to_the_length_limit_gets_a_ticket(
     hosted_owner, launch_site, length
 ):
+    """Guards behavior that must stay unchanged: the length limit of a launch path."""
     # @case hosted-app-page-addresses_TC_019
     app = launch_site(multi_page_site())
 
@@ -120,6 +132,7 @@ def test_launch_path_up_to_the_length_limit_gets_a_ticket(
 @pytest.mark.hosted_applications
 @pytest.mark.api
 def test_launch_with_a_malformed_path_is_refused(hosted_owner, launch_site, malformed):
+    """Guards behavior that must stay unchanged: the shape check of a launch path."""
     # @case hosted-app-page-addresses_TC_019
     app = launch_site(multi_page_site())
 

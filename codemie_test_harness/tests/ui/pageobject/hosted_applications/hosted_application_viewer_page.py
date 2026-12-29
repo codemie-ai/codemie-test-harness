@@ -381,6 +381,12 @@ class HostedApplicationViewerPage(HostedPageBase):
         return self
 
     @step
+    def should_not_show_application(self):
+        """The page holds no application frame."""
+        expect(self.container_frames).to_have_count(0)
+        return self
+
+    @step
     def should_not_be_available(self):
         """The viewer says the application is not available, links back, and shows no content."""
         expect(
