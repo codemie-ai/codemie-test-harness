@@ -159,3 +159,48 @@ class UnsavedPanelChangesDialog:
         self.discard_button.click()
         expect(self.dialog).to_have_count(0)
         return self
+
+    @step
+    def should_not_be_visible(self):
+        """Verify the prompt is not on the page."""
+        expect(self.dialog).to_have_count(0)
+        return self
+
+    @step
+    def start_watching(self):
+        """Record from now on whether the prompt ever appears (a DOM observer, so a prompt that
+        shows and closes between two checks is still seen). Arm it before the action."""
+        self.page.evaluate(
+            """(message) => {
+                window.__unsavedPromptSeen = false;
+                window.__unsavedPromptObserver?.disconnect();
+                const check = () => {
+                    const seen = [...document.querySelectorAll('[role="dialog"]')]
+                        .some((dialog) => dialog.textContent.includes(message));
+                    if (seen) window.__unsavedPromptSeen = true;
+                };
+                const observer = new MutationObserver(check);
+                observer.observe(document.body, {
+                    childList: true, subtree: true, characterData: true,
+                });
+                window.__unsavedPromptObserver = observer;
+                check();
+            }""",
+            self.MESSAGE,
+        )
+        return self
+
+    @step
+    def should_never_have_been_shown(self):
+        """Verify the prompt did not appear at any time since ``start_watching``.
+
+        Fails also when the observer is gone (the page was reloaded), so a lost watch
+        cannot pass silently.
+        """
+        state = self.page.evaluate(
+            "() => ({armed: !!window.__unsavedPromptObserver,"
+            " seen: window.__unsavedPromptSeen})"
+        )
+        assert state["armed"], "the Unsaved Changes watch was lost; arm it again"
+        assert state["seen"] is False, "the Unsaved Changes prompt was shown"
+        return self

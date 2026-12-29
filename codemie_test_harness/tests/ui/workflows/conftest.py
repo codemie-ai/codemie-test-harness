@@ -829,3 +829,23 @@ def workflow_conversation_id(workflow_with_icon, conversation_utils, workflow_ut
         conversation_utils.delete_conversation(conversation_id)
     except Exception as e:
         logger.warning(f"Failed to delete conversation {conversation_id}: {e}")
+
+
+@pytest.fixture
+def workflow_names(workflow_utils):
+    """Hands out unique workflow names; after the test deletes whatever the server holds
+    under any of them (read from the server, not from what the page showed)."""
+    from hamcrest import empty
+
+    names = []
+
+    def _new_name():
+        name = get_random_name()
+        names.append(name)
+        return name
+
+    yield _new_name
+    for name in names:
+        for workflow in workflow_utils.find_workflows_by_name(name):
+            workflow_utils.delete_workflow(workflow)
+        assert_that(workflow_utils.find_workflows_by_name(name), empty())

@@ -332,6 +332,56 @@ class BaseWorkflowFormPage(BasePage):
         self._update_request_listener = _record
         return self
 
+    def start_recording_create_requests(self):
+        """Record every create request (POST v1/workflows) the page sends from now on."""
+        self.stop_recording_create_requests()
+        self._create_requests = []
+
+        def _record(request):
+            if request.method == "POST" and request.url.split("?")[0].endswith(
+                "/v1/workflows"
+            ):
+                self._create_requests.append(request.url)
+
+        self.page.on("request", _record)
+        self._create_request_listener = _record
+        return self
+
+    def stop_recording_create_requests(self):
+        """Remove the listener added by ``start_recording_create_requests``, if any."""
+        listener = getattr(self, "_create_request_listener", None)
+        if listener is not None:
+            self.page.remove_listener("request", listener)
+            self._create_request_listener = None
+        return self
+
+    @step
+    def should_have_sent_create_requests(self, count: int):
+        """Exactly ``count`` create requests (POST v1/workflows) were sent since recording started.
+
+        Waits until no new create request has arrived for ``UPDATE_REQUESTS_SETTLE_MS``, so a
+        duplicate create sent right after the first one is still counted.
+        """
+        deadline_ms = UPDATE_REQUESTS_SETTLE_TIMEOUT_MS
+        seen = len(getattr(self, "_create_requests", []))
+        while deadline_ms > 0:
+            self.page.wait_for_timeout(UPDATE_REQUESTS_SETTLE_MS)
+            deadline_ms -= UPDATE_REQUESTS_SETTLE_MS
+            if len(getattr(self, "_create_requests", [])) == seen:
+                break
+            seen = len(self._create_requests)
+        assert_that(
+            getattr(self, "_create_requests", []),
+            has_length(count),
+            "create requests (POST v1/workflows) sent by the editor",
+        )
+        return self
+
+    @step
+    def double_click_save(self):
+        """Double-click the header Save button (two clicks in quick succession)."""
+        self.save_button.dblclick()
+
     def stop_counting_update_requests(self):
         """Remove the listener added by ``start_counting_update_requests``, if any."""
         if self._update_request_listener is not None:
