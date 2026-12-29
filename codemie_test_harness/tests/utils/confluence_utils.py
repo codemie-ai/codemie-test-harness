@@ -33,8 +33,9 @@ SEED_SEARCH_POLL_SECONDS = 3
 CQL_SEARCH_TIMEOUT_SECONDS = 180
 CQL_SEARCH_CONSECUTIVE = 3
 CQL_SEARCH_POLL_SECONDS = 5
-# Confluence Server is a cluster behind a load balancer: a node that has not caught up yet
-# answers 404 for a just-created page and can refuse a create with 403.
+# Confluence Server is a cluster behind a load balancer. A node can answer 404 or 403 for a page
+# or a space that exists: a just-created one, but now and then also a long-existing one, although
+# the user is signed in and has access. The same request sent again gets through.
 NODE_LAG_STATUSES = (403, 404, 429)
 NODE_LAG_TIMEOUT_SECONDS = 30
 # Shorter for a delete: cleanup often meets pages that another run has deleted already.
@@ -68,7 +69,7 @@ def _send_until_node_caught_up(
     send: Callable[[], requests.Response],
     timeout_seconds: int = NODE_LAG_TIMEOUT_SECONDS,
 ) -> requests.Response:
-    """Repeat a write that a lagging cluster node refused; return the last response.
+    """Repeat a request that a cluster node refused; return the last response.
 
     Only NODE_LAG_STATUSES are repeated: the node did not apply such a write, so sending it
     again cannot create a duplicate. A refusal that is real is returned after the timeout.
@@ -293,7 +294,8 @@ class ConfluenceUtils:
             try:
                 self._get(
                     f"{self.confluence_url}{self.search_api_path}/{page_id}"
-                    "/restriction/byOperation"
+                    "/restriction/byOperation",
+                    repeat_refused=False,
                 )
             except requests.exceptions.RequestException as error:
                 status = getattr(error.response, "status_code", None)
@@ -308,7 +310,7 @@ class ConfluenceUtils:
 
         def all_pages_found_now() -> bool:
             try:
-                response = self._get(endpoint, params=params)
+                response = self._get(endpoint, params=params, repeat_refused=False)
             except requests.exceptions.RequestException as error:
                 if not _is_transient(error):
                     raise
@@ -341,41 +343,57 @@ class ConfluenceUtils:
                 f"last error: {last['error']}"
             )
 
-    def _get(self, url: str, headers: Optional[dict] = None, **kwargs):
-        """GET with this instance's auth; raises on an error status."""
-        response = requests.get(
-            url=url,
-            headers=self.headers if headers is None else headers,
-            auth=self.auth,
-            verify=True,
-            timeout=60,
-            **kwargs,
+    def _get(
+        self,
+        url: str,
+        headers: Optional[dict] = None,
+        repeat_refused: bool = True,
+        **kwargs,
+    ):
+        """GET with this instance's auth; raises on an error status.
+
+        On Server a refusal of one cluster node is repeated, see NODE_LAG_STATUSES. Pass
+        ``repeat_refused=False`` to see each refusal, e.g. to check that no node refuses.
+        """
+        response = _send_until_node_caught_up(
+            lambda: requests.get(
+                url=url,
+                headers=self.headers if headers is None else headers,
+                auth=self.auth,
+                verify=True,
+                timeout=60,
+                **kwargs,
+            ),
+            timeout_seconds=NODE_LAG_TIMEOUT_SECONDS
+            if repeat_refused and not self.is_cloud
+            else 0,
         )
         response.raise_for_status()
         return response
 
     def get_page_storage_body(self, page_id: str) -> str:
         """Return the storage-format body of a page."""
+        params = (
+            {"body-format": "storage"} if self.is_cloud else {"expand": "body.storage"}
+        )
         response = self._get(
-            f"{self.confluence_url}{self.search_api_path}/{page_id}",
-            params={"expand": "body.storage"},
+            f"{self.confluence_url}{self.confluence_api}{self.pages_endpoint}/{page_id}",
+            params=params,
         )
         return response.json()["body"]["storage"]["value"]
 
     def list_attachments(self, page_id: str) -> list[dict]:
         """Return the attachments of a page (each with ``title`` and ``_links.download``)."""
+        attachments_path = "attachments" if self.is_cloud else "child/attachment"
         response = self._get(
-            f"{self.confluence_url}{self.search_api_path}/{page_id}/child/attachment",
+            f"{self.confluence_url}{self.confluence_api}{self.pages_endpoint}/{page_id}"
+            f"/{attachments_path}",
             params={"limit": 100},
         )
         return response.json().get("results", [])
 
     def download_attachment(self, attachment: dict) -> bytes:
-        """Return the bytes of an attachment returned by ``list_attachments``.
-
-        Only the Server path is exercised by the tests. The Cloud branch is untested: Cloud
-        serves downloads through a redirect to its media host, which may drop Basic auth.
-        """
+        """Return the bytes of an attachment returned by ``list_attachments``."""
         # The download link is relative to the site base, which on Cloud includes /wiki.
         site_base = (
             f"{self.confluence_url}/wiki" if self.is_cloud else self.confluence_url
