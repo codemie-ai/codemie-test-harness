@@ -34,6 +34,7 @@ FULL_PLATFORM_SETTINGS_ITEMS = [
     "Activity events",
     "Budgets management",
     "Categories management",
+    "Cohorts management",
     "Cost centers management",
     "Customer Configuration",
     "Marketplace management",

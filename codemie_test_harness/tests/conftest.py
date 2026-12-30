@@ -49,6 +49,22 @@ from codemie_sdk.models.integration import (
 from codemie_sdk.models.workflow import WorkflowCreateRequest, WorkflowMode, Workflow
 from codemie_test_harness import capability_gate
 from codemie_test_harness.tests.utils.categories_utils import CategoriesUtils
+from codemie_test_harness.tests.utils.cohort_utils import (
+    CohortFactory,
+    CohortProject,
+    CohortUtils,
+    pick_cohort_models,
+)
+from codemie_test_harness.tests.utils.member_assets import (
+    MemberAssistants,
+    MemberWorkflows,
+)
+from codemie_test_harness.tests.utils.user_model_override_utils import (
+    UserModelOverrideUtils,
+)
+from codemie_test_harness.tests.test_data.user_model_override_test_data import (
+    BOTH_FEATURES,
+)
 from codemie_test_harness.tests.utils.category_usage_utils import (
     CategoryUsageSeeder,
 )
@@ -1318,6 +1334,115 @@ def default_project_member(
         project_a=project_names[0],
         project_b=project_names[1],
     )
+
+
+@pytest.fixture(scope="session")
+def cohort_utils(client):
+    """Cohort calls as the harness admin.
+
+    Fails when the Cohorts feature is off: the cohort tests must not pass or skip without it.
+    """
+    utils = CohortUtils(client)
+    assert_that(
+        utils.is_enabled(),
+        equal_to(True),
+        "features:cohortsEnabled is off on this stand; turn it on to run the cohort tests",
+    )
+    return utils
+
+
+@pytest.fixture
+def cohort_factory(cohort_utils):
+    """Factory ``(member_emails, models=None, default_model=None, name=None) -> CohortDetail``.
+
+    Every cohort is Ready on return and deleted after the test, which lifts its limit. Request
+    the users before it in the test signature, so a cohort goes before its members. Pass
+    models only for fresh test users.
+    """
+    factory = CohortFactory(cohort_utils)
+    yield factory
+    factory.delete_all()
+
+
+# Fresh plain users to put in cohorts, one set per module and xdist worker. A test limits them
+# through ``cohort_factory``, whose teardown makes them unlimited again for the next test. A
+# test that changes anything else about its user takes ``platform_user``.
+
+
+@pytest.fixture(scope="module")
+def cohort_user(keycloak_utils, user_utils):
+    """A fresh plain user without Enrichment data, in no cohort until a test adds it."""
+    with new_logged_in_user(
+        keycloak_utils, user_email("cohort"), admin=False, admin_users=user_utils
+    ) as user:
+        yield user
+
+
+@pytest.fixture(scope="module")
+def second_cohort_user(keycloak_utils, user_utils):
+    """A second cohort_user, also used as the user no cohort limits."""
+    with new_logged_in_user(
+        keycloak_utils, user_email("cohort"), admin=False, admin_users=user_utils
+    ) as user:
+        yield user
+
+
+@pytest.fixture(scope="module")
+def third_cohort_user(keycloak_utils, user_utils):
+    """A third cohort_user."""
+    with new_logged_in_user(
+        keycloak_utils, user_email("cohort"), admin=False, admin_users=user_utils
+    ) as user:
+        yield user
+
+
+@pytest.fixture(scope="module")
+def cohort_models(client, cohort_user):
+    """Three cheap regular chat models, as {"A": name, "B": name, "C": name} in catalog order."""
+    return dict(zip("ABC", pick_cohort_models(3, client, cohort_user.client)))
+
+
+@pytest.fixture
+def cohort_project(
+    client, cohort_user, project, user_utils, resolver_runtime_capabilities
+):
+    """A new project cohort_user is a plain member of; ``set_lists`` sets what decides there.
+
+    The member's token is refreshed after the grant, so no replica serves the user cached
+    without it.
+    """
+    for feature in BOTH_FEATURES:
+        assert_that(
+            resolver_runtime_capabilities.get(feature, False),
+            equal_to(True),
+            f"{feature} is off on this stand; turn it on to run the project list tests",
+        )
+    name = project().name
+    user_utils.assign_user_to_project(cohort_user.user_id, name, is_project_admin=False)
+    cohort_user.client.refresh_token()
+    admin = UserModelOverrideUtils(client)
+    yield CohortProject(name=name, member_id=cohort_user.user_id, admin=admin)
+    try:
+        for user_id in admin.users_with_override(name):
+            admin.delete_override(name, user_id)
+    except Exception as e:
+        logger.warning(f"Failed to delete the overrides of project {name}: {e}")
+
+
+@pytest.fixture
+def member_assistants(client):
+    """Assistants created as any user (``MemberAssistants.create``), deleted after the test."""
+    assistants = MemberAssistants(client)
+    yield assistants
+    assistants.delete_all()
+
+
+@pytest.fixture
+def member_workflows(client):
+    """Workflows created and run as any user (``MemberWorkflows``), deleted after the test."""
+    workflows = MemberWorkflows(client)
+    yield workflows
+    workflows.delete_all()
 
 
 @pytest.fixture

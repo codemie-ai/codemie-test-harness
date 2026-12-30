@@ -101,6 +101,7 @@ def screenshot_on_failure(request, page):
 # datasource and integrations conftests override ui_login_user and login with their own roles.
 UI_LOGIN_USERS = {
     "isolated_user": "isolated_user",
+    "cohort_user": "cohort_user",
 }
 
 

@@ -218,6 +218,7 @@ class AssistantUtils(BaseUtils):
         attributes=None,
         save_history=None,
         add_request_uuid=True,
+        llm_model=None,
     ):
         # The unique suffix busts prompt caching. Pass add_request_uuid=False when the
         # message must reach the model exactly as given (e.g. a message that is only JSON).
@@ -235,6 +236,7 @@ class AssistantUtils(BaseUtils):
             metadata={"langfuse_traces_enabled": LANGFUSE_TRACES_ENABLED},
             attributes=attributes,
             save_history=save_history,
+            llm_model=llm_model,
         )
 
         response = self.client.assistants.chat(

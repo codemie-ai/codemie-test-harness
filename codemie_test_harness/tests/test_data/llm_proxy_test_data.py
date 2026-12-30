@@ -14,6 +14,7 @@
 
 """Test data for the LLM proxy endpoint tests (/v1/messages and friends)."""
 
+import gzip
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -85,6 +86,8 @@ REJECTED_INTEGRATION_ROWS = [
 
 # Request header that carries the CodeMie CLI version; the proxy rejects a version below
 # the backend's CODEMIE_MIN_CLI_VERSION (or one it cannot parse) with HTTP 426.
+# Names the model of a call whose body names none.
+CLI_MODEL_HEADER = "X-CodeMie-CLI-Model"
 CLI_VERSION_HEADER = "X-CodeMie-CLI"
 UNSUPPORTED_CLI_VERSION_STATUS = 426
 # Recovery hint that closes every 426 unsupported-CLI-version message.
@@ -136,3 +139,28 @@ UNSUPPORTED_CLI_VERSION_ROWS = [
         id="unparseable_version",
     ),
 ]
+
+
+# What the proxy answers to a cohort member it does not serve.
+BODY_UNREADABLE_DETAIL = (
+    "The request body could not be read. Send it as an uncompressed JSON object"
+)
+NO_COMMON_MODEL_DETAIL = (
+    "Your cohorts' model lists have no model in common. "
+    "Ask an administrator to align the cohorts' model lists."
+)
+
+
+def not_allowed_by_cohort_detail(model: str, *allowed: str) -> str:
+    """Detail of the 403 for a model outside the cohort, naming the models that are allowed."""
+    return (
+        f"Model '{model}' is not allowed by your cohort. "
+        f"Available models: {', '.join(allowed)}"
+    )
+
+
+# Bodies the proxy cannot check for a model: each is made from a valid JSON body.
+UNREADABLE_BODIES = {
+    "gzip_compressed": (gzip.compress, {"Content-Encoding": "gzip"}),
+    "not_json": (lambda body: b"model: " + body, {}),
+}

@@ -410,3 +410,27 @@ def assert_assistant_created_successfully(
     """
     assistants_page.should_be_on_assistants_page()
     assistants_page.should_see_assistant_with_name(assistant_name)
+
+
+# @case cohort-management_TC_024
+@pytest.mark.assistant
+@pytest.mark.ui_login_as("cohort_user")
+@pytest.mark.ui
+def test_llm_model_list_offers_a_cohort_member_only_the_allowed_models(
+    page, client, cohort_user, cohort_models, cohort_factory
+):
+    """
+    A member of a cohort limited to two models is offered exactly these two.
+
+    The browser is signed in as the member; the cohort is set up through the API first.
+    """
+    allowed = [cohort_models["A"], cohort_models["B"]]
+    labels = {model.base_name: model.label for model in client.llms.list()}
+    cohort_factory([cohort_user.email], allowed)
+
+    create_page = CreateEditAssistantPage(page)
+    create_page.navigate_to()
+    create_page.dismiss_guided_tour_if_shown()
+    create_page.open_llm_model_options()
+
+    create_page.should_offer_only_llm_models([labels[name] for name in allowed])

@@ -42,8 +42,19 @@ from codemie_test_harness.tests.ui.pageobject.administration.models_management_p
     ModelsManagementPage,
 )
 from codemie_test_harness.tests.ui.pageobject.login_page import LoginPage
+from codemie_test_harness.tests.ui.test_data.cohorts_ui_test_data import (
+    DEFAULT_PAGE_SIZE,
+    CohortModel,
+)
 from codemie_test_harness.tests.ui.test_data.project_budget_platform_test_data import (
     starting_budget_categories,
+)
+from codemie_test_harness.tests.ui.utils.cohort_samples import (
+    CohortListSample,
+    UserFilterSample,
+    pick_cohort_list_sample,
+    pick_country,
+    pick_user_filter_sample,
 )
 from codemie_test_harness.tests.utils.admin_project_budget_group_utils import (
     AdminProjectBudgetGroupUtils,
@@ -582,3 +593,68 @@ def discard_staged_model_changes(page):
     """Discard the status edits a Model management test staged but never applied."""
     yield
     ModelsManagementPage(page).discard_staged_changes()
+
+
+# ── Cohorts management ────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def ui_cohort_names(cohort_utils):
+    """Names of the cohorts a test creates, or tries to create, through the form.
+
+    Every custom cohort with one of the names is deleted after the test. Models set for it go
+    with it, and its members (module-scoped users) are deleted later.
+    """
+    names = []
+    yield names
+    for name in names:
+        try:
+            for cohort_id in cohort_utils.custom_ids_by_name(name):
+                cohort_utils.delete_quietly(cohort_id)
+        except Exception as e:
+            logger.error(f"Failed to look up the cohorts named {name}: {e}")
+
+
+@pytest.fixture
+def release_rewritten_answers(page):
+    """Drop the page's request handlers after the test.
+
+    A handler still fetching the real answer when the browser context closes would otherwise
+    raise in the next test of the worker.
+    """
+    yield
+    page.unroute_all(behavior="ignoreErrors")
+
+
+@pytest.fixture(scope="module")
+def cohort_model_choices(client, cohort_models) -> dict[str, CohortModel]:
+    """cohort_models with the labels the pages show, as {"A": CohortModel, ...}."""
+    labels = {model.base_name: model.label for model in client.llms.list()}
+    return {
+        letter: CohortModel(name, labels[name])
+        for letter, name in cohort_models.items()
+    }
+
+
+@pytest.fixture(scope="module")
+def large_country(cohort_utils) -> str:
+    """A country more users have than fit on one page of the user table."""
+    return pick_country(cohort_utils, at_least=DEFAULT_PAGE_SIZE + 1)
+
+
+@pytest.fixture(scope="module")
+def small_country(cohort_utils) -> str:
+    """A country few users have, for a cohort built from a filter."""
+    return pick_country(cohort_utils, at_least=1, at_most=50)
+
+
+@pytest.fixture(scope="module")
+def user_filter_sample(cohort_utils, large_country) -> UserFilterSample:
+    """Two countries and a job title for the filters of the user table, with their totals."""
+    return pick_user_filter_sample(cohort_utils, large_country)
+
+
+@pytest.fixture(scope="module")
+def cohort_list_sample(cohort_utils) -> CohortListSample:
+    """Predefined cohorts for the filters of the cohort list; read only."""
+    return pick_cohort_list_sample(cohort_utils)

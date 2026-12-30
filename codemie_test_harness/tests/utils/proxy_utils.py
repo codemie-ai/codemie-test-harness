@@ -114,6 +114,37 @@ class ProxyUtils(BaseUtils):
             timeout=timeout,
         )
 
+    def send_raw_messages_request(
+        self,
+        body: bytes,
+        extra_headers: Optional[Dict[str, str]] = None,
+        timeout: int = 30,
+    ) -> requests.Response:
+        """
+        Send the bytes as they are to the /v1/messages endpoint.
+        """
+        return requests.post(
+            self.messages_url,
+            headers={**self._headers, **(extra_headers or {})},
+            data=body,
+            verify=VERIFY_SSL,
+            timeout=timeout,
+        )
+
+    def send_generate_content_request(
+        self, model: str, text: str, timeout: int = 30
+    ) -> requests.Response:
+        """
+        Send a Gemini-style request, which names the model in the URL path.
+        """
+        return requests.post(
+            f"{self.models_url}/{model}:generateContent",
+            headers=self._headers,
+            json={"contents": [{"role": "user", "parts": [{"text": text}]}]},
+            verify=VERIFY_SSL,
+            timeout=timeout,
+        )
+
     def send_embeddings_request(
         self,
         model: str,
