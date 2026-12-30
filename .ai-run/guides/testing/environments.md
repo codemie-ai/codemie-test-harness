@@ -36,6 +36,10 @@ The role fixtures (`platform_user`, `admin_user`, `maintainer_user`, …) create
 - **Reset mechanism:** none. No automated flow may attempt to reset the shared environment, the shared default project or any seed. Session-level cleanup is gated by `CLEANUP_DATA` (default `true`) and may be switched off on the shared stand, so orphaned autotest entities there are a known, accepted condition, not something a flow should try to fix by writing a reset.
 - **Notes:** preview is a shared, long-lived stand (not reset between runs). Tests must own and clean up their own records and must not depend on the absence of other tests' data; the only data they may rely on already existing is a seed.
 
+## Multi-pod stack (workflow recovery checks)
+
+`tests/workflow/test_workflow_recovery_triage.py` needs a stand where workflow recovery is on and the MCP service is the stub of the multi-pod stack. Set `WORKFLOW_RECOVERY_STUB_URL` to the stub's host URL (for example `http://localhost:13000`); optional `WORKFLOW_RECOVERY_TIMEOUT` (seconds, default 300) bounds the wait for a handover or triage. Without the setting, or when the stub does not answer on `/health`, the tests skip. The checks assert only statuses, the shape of the `recovery` object and the answers of resume and abort, never reason texts or timings.
+
 ## Provisioning API clients
 
 The provisioning tests (`tests/provisioning/`) call `/v1/provisioning` as registered third-party clients. They are Keycloak service accounts: the harness mints a token for each with the client-credentials grant against `AUTH_SERVER_URL` and `AUTH_REALM_NAME`, and renews it before it expires. Settings (names only; the client id is an e-mail address):

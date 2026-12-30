@@ -166,3 +166,113 @@ def test_restore_failed_message_shown_when_execution_state_cannot_be_restored(
             conversation_utils.delete_conversation(conversation_id)
         except Exception:
             pass
+
+
+@pytest.mark.workflow
+@pytest.mark.conversations
+@pytest.mark.ui
+def test_recovering_execution_shows_in_progress_thought_after_reload(
+    page, test_workflow, conversation_utils
+):
+    """A recovering workflow turn shows an in-progress thought after reload.
+
+    The conversation response is intercepted: the status comes from the backend only while a
+    step is handed over, and a run cannot be held in it long enough to reload the page.
+    The restore-failed message is not asserted here: the UI hides it when the turn has
+    thoughts, so this turn cannot show it. The turn without thoughts is the case below.
+    """
+    created_conv = conversation_utils.create_conversation(
+        initial_assistant_id=test_workflow.id,
+        is_workflow_conversation=True,
+    )
+    conversation_id = created_conv["id"]
+
+    try:
+        chat_page = ChatPage(page)
+        chat_page.intercept_conversation_with_execution_status(
+            conversation_id,
+            test_workflow.id,
+            "RECOVERING",
+            thoughts=[
+                {"id": "s1", "message": "", "in_progress": True, "interrupted": False}
+            ],
+        )
+        chat_page.navigate_to(conversation_id)
+
+        chat_page.should_have_in_progress_thought_visible()
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            pass
+
+
+@pytest.mark.workflow
+@pytest.mark.conversations
+@pytest.mark.ui
+def test_needs_triage_execution_does_not_show_in_progress_thought_after_reload(
+    page, test_workflow, conversation_utils
+):
+    """A workflow turn awaiting triage shows no in-progress thought, although its thought is open.
+
+    The restore-failed message is not asserted here: the turn has thoughts, so the UI hides it.
+    """
+    created_conv = conversation_utils.create_conversation(
+        initial_assistant_id=test_workflow.id,
+        is_workflow_conversation=True,
+    )
+    conversation_id = created_conv["id"]
+
+    try:
+        chat_page = ChatPage(page)
+        chat_page.intercept_conversation_with_execution_status(
+            conversation_id,
+            test_workflow.id,
+            "NEEDS_TRIAGE",
+            thoughts=[
+                {"id": "s1", "message": "", "in_progress": True, "interrupted": False}
+            ],
+        )
+        chat_page.navigate_to(conversation_id)
+
+        chat_page.should_not_have_in_progress_thought_visible()
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            pass
+
+
+@pytest.mark.workflow
+@pytest.mark.conversations
+@pytest.mark.ui
+@pytest.mark.parametrize("execution_status", ["RECOVERING", "NEEDS_TRIAGE"])
+def test_recovery_statuses_without_thoughts_do_not_show_restore_failed_message(
+    page, test_workflow, conversation_utils, execution_status
+):
+    """A turn with no thoughts and no output in a recovery status is not a failed restore.
+
+    The turn has no thoughts on purpose: the UI shows the restore-failed message only for
+    such a turn, so this is the case where a status missing from its running-like list would
+    show the message (the "Not Started" case above is the positive control).
+    """
+    created_conv = conversation_utils.create_conversation(
+        initial_assistant_id=test_workflow.id,
+        is_workflow_conversation=True,
+    )
+    conversation_id = created_conv["id"]
+
+    try:
+        chat_page = ChatPage(page)
+        chat_page.intercept_conversation_with_execution_status(
+            conversation_id, test_workflow.id, execution_status
+        )
+        chat_page.navigate_to(conversation_id)
+
+        chat_page.should_have_assistant_turn_visible()
+        chat_page.should_not_have_workflow_restore_failed_message()
+    finally:
+        try:
+            conversation_utils.delete_conversation(conversation_id)
+        except Exception:
+            pass
