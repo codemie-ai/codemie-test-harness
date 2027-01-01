@@ -16,6 +16,8 @@
 
 Covers:
   SC-04 — Admin edits and resets config from Administration page (AC-24, 25, 27, 29)
+  Settings sidebar — which roles see the 'Customer Configuration' tab; the 'Access Control' tab
+  is hidden while its feature flag is off
 
 Pattern:
   API used for cleanup only; all assertions are via the browser / page object.
@@ -28,9 +30,20 @@ import pytest
 from codemie_test_harness.tests.ui.pageobject.administration.customer_configuration_page import (
     CustomerConfigurationPage,
 )
+from codemie_test_harness.tests.ui.pageobject.administration.project_management_page import (
+    ProjectManagementPage,
+)
+from codemie_test_harness.tests.ui.pageobject.administration.settings_sidebar_page import (
+    SettingsSidebarPage,
+)
 from codemie_test_harness.tests.ui.test_data.administration_test_data import (
     COMPONENT_ID_CHAT_DISCLAIMER,
+    SIDEBAR_ITEM_ACCESS_CONTROL,
+    SIDEBAR_ITEM_CUSTOMER_CONFIGURATION,
     get_disclaimer_form_data,
+)
+from codemie_test_harness.tests.ui.test_data.auditor_test_data import (
+    SIDEBAR_ITEM_PROJECTS,
 )
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -96,3 +109,81 @@ def test_admin_can_edit_and_reset_customer_configuration(
     # ── AC-24: Reset restores the Default from config marker ─────────────────
     customer_config_page.click_reset_to_default()
     customer_config_page.should_see_default_marker()
+
+
+# ── Settings sidebar: tab visibility by role ──────────────────────────────────
+
+
+# @case access-control-ui-people-roles_TC_001
+@pytest.mark.customer_configuration
+@pytest.mark.parametrize(
+    "acting_credentials",
+    [
+        pytest.param("admin_user", id="admin"),
+        pytest.param("maintainer", id="maintainer"),
+    ],
+    indirect=True,
+)
+@pytest.mark.ui
+def test_customer_configuration_tab_is_shown_and_opens_the_page_for_admin_and_maintainer(
+    page,
+):
+    """Settings lists the 'Customer Configuration' tab for a platform admin and for a
+    maintainer, and the tab opens the Customer Configuration page."""
+    sidebar = SettingsSidebarPage(page).open_with_config_and_permissions_loaded()
+    sidebar.should_have_sidebar_items([SIDEBAR_ITEM_CUSTOMER_CONFIGURATION])
+
+    sidebar.open_sidebar_item(SIDEBAR_ITEM_CUSTOMER_CONFIGURATION)
+
+    CustomerConfigurationPage(page).should_see_page_heading()
+
+
+# @case access-control-ui-people-roles_TC_002
+@pytest.mark.customer_configuration
+@pytest.mark.parametrize(
+    "acting_credentials",
+    [
+        pytest.param("platform_user", id="plain user"),
+        pytest.param("project_admin_member", id="project admin"),
+        pytest.param("cli_auditor", id="auditor"),
+    ],
+    indirect=True,
+)
+@pytest.mark.ui
+def test_customer_configuration_tab_is_hidden_without_admin_or_maintainer_role(page):
+    """A user without the Admin or Maintainer role (a plain user, a project admin, an auditor)
+    sees 'Projects management' in Settings but no 'Customer Configuration' tab, once the
+    config, the permissions and the current user are loaded."""
+    sidebar = SettingsSidebarPage(page).open_with_config_and_permissions_loaded()
+    sidebar.open_sidebar_item(SIDEBAR_ITEM_PROJECTS)
+    ProjectManagementPage(page).should_be_open()
+
+    sidebar.should_have_sidebar_items([SIDEBAR_ITEM_PROJECTS])
+    sidebar.should_not_have_sidebar_items([SIDEBAR_ITEM_CUSTOMER_CONFIGURATION])
+
+
+# @case access-control-ui-people-roles_TC_003
+@pytest.mark.customer_configuration
+@pytest.mark.parametrize(
+    "acting_credentials",
+    [
+        pytest.param("admin_user", id="admin"),
+        pytest.param("maintainer", id="maintainer"),
+        pytest.param("project_admin_member", id="project admin"),
+    ],
+    indirect=True,
+)
+@pytest.mark.ui
+def test_access_control_tab_is_hidden_while_its_feature_flag_is_off(page):
+    """Settings has no 'Access Control' tab for a platform admin, a maintainer or a project
+    admin, the roles whose permissions would show it.
+
+    The tab is hidden only while the features:accessControl flag is off. When the flag is
+    turned on, this test fails by design and must be replaced with one that expects the tab
+    for these roles."""
+    sidebar = SettingsSidebarPage(page).open_with_config_and_permissions_loaded()
+    sidebar.open_sidebar_item(SIDEBAR_ITEM_PROJECTS)
+    ProjectManagementPage(page).should_be_open()
+
+    sidebar.should_have_sidebar_items([SIDEBAR_ITEM_PROJECTS])
+    sidebar.should_not_have_sidebar_items([SIDEBAR_ITEM_ACCESS_CONTROL])

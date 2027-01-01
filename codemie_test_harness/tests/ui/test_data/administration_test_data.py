@@ -25,6 +25,10 @@ from codemie_test_harness.tests.utils.base_utils import get_random_name
 MARKER_DEFAULT = "Default from config"
 MARKER_OVERRIDDEN = "Overridden"
 
+# Settings sidebar item labels
+SIDEBAR_ITEM_CUSTOMER_CONFIGURATION = "Customer Configuration"
+SIDEBAR_ITEM_ACCESS_CONTROL = "Access Control"
+
 # Component identifier for the chatDisclaimer setting
 COMPONENT_ID_CHAT_DISCLAIMER = "chatDisclaimer"
 
