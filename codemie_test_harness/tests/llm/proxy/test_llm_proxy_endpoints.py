@@ -16,11 +16,13 @@
 E2E tests for LLM proxy endpoints (/v1/messages, /v1/messages/count_tokens, /v1/embeddings).
 """
 
+import json
 import uuid
 
 import pytest
 from hamcrest import (
     assert_that,
+    contains_inanyorder,
     contains_string,
     ends_with,
     equal_to,
@@ -33,16 +35,22 @@ from hamcrest import (
 )
 
 from codemie_test_harness.tests.test_data.llm_proxy_test_data import (
+    BODY_UNREADABLE_DETAIL,
+    CLI_MODEL_HEADER,
     CLI_SELF_UPDATE_HINT,
     CLI_VERSION_HEADER,
     LEGACY_CLI_INSTALL_HINT,
+    NO_COMMON_MODEL_DETAIL,
     PROJECT_HEADER,
     REJECTED_INTEGRATION_ROWS,
+    UNREADABLE_BODIES,
     UNSUPPORTED_CLI_VERSION_ROWS,
     UNSUPPORTED_CLI_VERSION_STATUS,
+    not_allowed_by_cohort_detail,
     unsupported_cli_version_detail_pattern,
 )
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
+from codemie_test_harness.tests.utils.proxy_utils import ProxyUtils
 
 pytestmark = [
     pytest.mark.skipif(
@@ -450,3 +458,184 @@ def test_embeddings_endpoint_with_integration_header(
 
     assert_that(response.status_code, equal_to(200))
     assert_that(response.json(), has_key("data"))
+
+
+def _short_message():
+    return [
+        {
+            "role": "user",
+            "content": f"REQUEST_UUID: {uuid.uuid4()}; Say 'Hello' in one word",
+        }
+    ]
+
+
+@pytest.fixture
+def member_proxy_utils(cohort_user):
+    """Proxy calls as cohort_user, whom a test limits through cohort_factory."""
+    return ProxyUtils(cohort_user.client)
+
+
+# @case cohort-management_TC_059
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_messages_endpoint_serves_a_cohort_member_with_an_allowed_model(
+    member_proxy_utils, cohort_user, cohort_models, cohort_factory
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+
+    # The replaced B shows that the limit is in force when A is served as requested.
+    for_blocked = member_proxy_utils.send_messages_request(
+        model=cohort_models["B"], messages=_short_message()
+    )
+    for_allowed = member_proxy_utils.send_messages_request(
+        model=cohort_models["A"], messages=_short_message()
+    )
+
+    assert_that(for_blocked.status_code, equal_to(200), for_blocked.text)
+    assert_that(
+        for_blocked.json()["model"],
+        equal_to(cohort_models["A"]),
+        "a blocked model must be replaced by the one the cohort allows",
+    )
+    assert_that(for_allowed.status_code, equal_to(200), for_allowed.text)
+    assert_that(
+        for_allowed.json()["model"],
+        equal_to(cohort_models["A"]),
+        "an allowed model must be served as requested",
+    )
+
+
+# @case cohort-management_TC_060
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_proxy_refuses_a_blocked_model_named_in_the_url_path(
+    member_proxy_utils, cohort_user, cohort_models, cohort_factory
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+
+    response = member_proxy_utils.send_generate_content_request(
+        model=cohort_models["B"], text="Say hello"
+    )
+
+    assert_that(response.status_code, equal_to(403), response.text)
+    assert_that(
+        response.json()["detail"],
+        equal_to(not_allowed_by_cohort_detail(cohort_models["B"], cohort_models["A"])),
+    )
+
+
+# @case cohort-management_TC_060
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_proxy_refuses_a_blocked_model_named_in_the_cli_model_header(
+    member_proxy_utils, cohort_user, cohort_models, cohort_factory
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    # The header counts only when the body names no model.
+    body = {"max_tokens": 100, "messages": _short_message()}
+
+    response = member_proxy_utils.send_raw_messages_request(
+        json.dumps(body).encode(), extra_headers={CLI_MODEL_HEADER: cohort_models["B"]}
+    )
+
+    assert_that(response.status_code, equal_to(403), response.text)
+    assert_that(
+        response.json()["detail"],
+        equal_to(not_allowed_by_cohort_detail(cohort_models["B"], cohort_models["A"])),
+    )
+
+
+# @case cohort-management_TC_060
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_proxy_refuses_a_member_whose_cohorts_have_no_model_in_common(
+    member_proxy_utils, cohort_user, cohort_models, cohort_factory
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    cohort_factory([cohort_user.email], models=[cohort_models["B"]])
+
+    response = member_proxy_utils.send_messages_request(
+        model=cohort_models["A"], messages=_short_message()
+    )
+
+    assert_that(response.status_code, equal_to(403), response.text)
+    assert_that(response.json()["detail"], equal_to(NO_COMMON_MODEL_DETAIL))
+
+
+# @case cohort-management_TC_061
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_models_endpoint_lists_only_allowed_chat_models_and_every_embedding_model(
+    proxy_utils, member_proxy_utils, client, cohort_user, cohort_models, cohort_factory
+):
+    embedding_names = {
+        name
+        for model in client.llms.list_embeddings()
+        for name in (model.base_name, model.deployment_name)
+    }
+    unlimited = {
+        entry["id"] for entry in proxy_utils.send_models_request().json()["data"]
+    }
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+
+    response = member_proxy_utils.send_models_request()
+
+    assert_that(response.status_code, equal_to(200), response.text)
+    listed = [entry["id"] for entry in response.json()["data"]]
+    embeddings = unlimited & embedding_names
+    assert_that(len(embeddings), greater_than(0), "the proxy must list embeddings")
+    assert_that(listed, contains_inanyorder(cohort_models["A"], *embeddings))
+
+
+# @case cohort-management_TC_061
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+def test_embeddings_endpoint_is_not_limited_by_a_cohort(
+    member_proxy_utils,
+    cohort_user,
+    cohort_models,
+    cohort_factory,
+    default_embedding_llm,
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+
+    response = member_proxy_utils.send_embeddings_request(
+        model=default_embedding_llm.base_name, input_text="Test input"
+    )
+
+    assert_that(response.status_code, equal_to(200), response.text)
+    assert_that(len(response.json()["data"]), equal_to(1))
+
+
+# @case cohort-management_TC_062
+@pytest.mark.api
+@pytest.mark.llm
+@pytest.mark.proxy
+@pytest.mark.parametrize(
+    "encode, headers", UNREADABLE_BODIES.values(), ids=UNREADABLE_BODIES.keys()
+)
+def test_messages_endpoint_refuses_a_cohort_members_body_it_cannot_read(
+    member_proxy_utils, cohort_user, cohort_models, cohort_factory, encode, headers
+):
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    body = {
+        "model": cohort_models["A"],
+        "max_tokens": 100,
+        "messages": _short_message(),
+    }
+
+    response = member_proxy_utils.send_raw_messages_request(
+        encode(json.dumps(body).encode()), extra_headers=headers
+    )
+
+    assert_that(response.status_code, equal_to(403), response.text)
+    assert_that(response.json()["detail"], equal_to(BODY_UNREADABLE_DETAIL))

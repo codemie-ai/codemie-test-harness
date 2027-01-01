@@ -38,6 +38,7 @@ MANUAL_TRIGGER = "manual"
 SCHEDULED_TRIGGER = "scheduled"
 RUN_STATUS_RUNNING = "running"
 RUN_STATUS_COMPLETED = "completed"
+RUN_STATUS_FAILED = "failed"
 RUN_LOGS_OF_A_COMPLETED_RUN = ["Run started", "Run completed"]
 
 SCHEDULER_NOT_FOUND = "Scheduler not found"

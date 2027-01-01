@@ -39,8 +39,10 @@ import pytest
 from codemie_sdk.models.datasource import DataSourceStatus
 from codemie_sdk.models.integration import CredentialTypes, IntegrationType
 from codemie_sdk.models.scheduler import SchedulerRunNowResponse
+from codemie_sdk.models.workflow import ExecutionStatus
 from hamcrest import (
     assert_that,
+    contains_string,
     empty,
     equal_to,
     greater_than_or_equal_to,
@@ -54,6 +56,10 @@ from hamcrest import (
 )
 from requests import HTTPError
 
+from codemie_test_harness.tests.test_data.cohort_test_data import (
+    NO_COMMON_MODEL_MESSAGE,
+    REFUSAL_SOURCE_ONLY,
+)
 from codemie_test_harness.tests.test_data.project_change_trigger_test_data import (
     assert_cron_minute_still_ahead,
     shared_cron_schedule,
@@ -69,6 +75,7 @@ from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
     RUN_FINISH_TIMEOUT,
     RUN_LOGS_OF_A_COMPLETED_RUN,
     RUN_STATUS_COMPLETED,
+    RUN_STATUS_FAILED,
     RUN_STATUS_RUNNING,
     SCHEDULED_FIRE_TIMEOUT,
     SCHEDULED_TRIGGER,
@@ -76,13 +83,20 @@ from codemie_test_harness.tests.test_data.scheduler_run_now_test_data import (
     SCHEDULER_DISABLED,
     SCHEDULER_NOT_FOUND,
     not_found_body_without_id,
+    scheduler_credential_values,
     scheduler_prompt,
     unknown_scheduler_id,
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.cohort_utils import wrong_text_instead_of
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.integration_utils import IntegrationUtils
+from codemie_test_harness.tests.utils.member_assets import (
+    REFUSED_RUN_TEST_TIMEOUT,
+    REFUSED_RUN_TIMEOUT,
+    MemberWorkflows,
+)
 from codemie_test_harness.tests.utils.scheduler_utils import (
     OwnedScheduler,
     SchedulerUtils,
@@ -566,4 +580,141 @@ def test_run_now_on_a_datasource_scheduler_during_indexing_is_rejected(
         scheduler_utils.list_runs(scheduler.id),
         empty(),
         "A rejected Run now must create no run.",
+    )
+
+
+@pytest.fixture
+def cohort_user_scheduler(cohort_user, scoped_integrations):
+    """Factory ``(resource_type, resource_id)``: a scheduler cohort_user owns in the personal project."""
+
+    def _create(resource_type, resource_id):
+        return scoped_integrations.create(
+            IntegrationUtils(cohort_user.client),
+            IntegrationType.USER,
+            cohort_user.email,
+            get_random_name(),
+            credential_type=CredentialTypes.SCHEDULER,
+            credential_values=scheduler_credential_values(
+                resource_type, resource_id, scheduler_prompt()
+            ),
+        )
+
+    return _create
+
+
+@pytest.mark.scheduler
+@pytest.mark.api
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+def test_scheduled_assistant_runs_on_a_model_of_its_owners_cohort(
+    cohort_user,
+    cohort_models,
+    cohort_factory,
+    member_assistants,
+    cohort_user_scheduler,
+):
+    # @case cohort-management_TC_058
+    assistant = member_assistants.create(
+        cohort_user.client, cohort_models["B"], cohort_user.email
+    )
+    scheduler = cohort_user_scheduler("assistant", assistant.id)
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    schedulers = SchedulerUtils(cohort_user.client)
+
+    started = schedulers.run_scheduler(scheduler.id)
+    run = schedulers.wait_for_run_to_finish(started.id, RUN_FINISH_TIMEOUT)
+
+    assert_that(
+        run.status,
+        equal_to(RUN_STATUS_COMPLETED),
+        f"The run must switch to the model the owner may use; error: {run.error}",
+    )
+
+
+@pytest.mark.scheduler
+@pytest.mark.api
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+def test_scheduled_assistant_fails_when_its_owners_cohorts_have_no_common_model(
+    cohort_user,
+    cohort_models,
+    cohort_factory,
+    member_assistants,
+    cohort_user_scheduler,
+):
+    # @case cohort-management_TC_058
+    assistant = member_assistants.create(
+        cohort_user.client, cohort_models["A"], cohort_user.email
+    )
+    scheduler = cohort_user_scheduler("assistant", assistant.id)
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    cohort_factory([cohort_user.email], models=[cohort_models["B"]])
+    schedulers = SchedulerUtils(cohort_user.client)
+
+    started = schedulers.run_scheduler(scheduler.id)
+    run = schedulers.wait_for_run_to_finish(started.id, RUN_FINISH_TIMEOUT)
+
+    assert_that(run.status, equal_to(RUN_STATUS_FAILED))
+    # The failed run keeps no conversation id, so the chat is found by its assistant.
+    chats = cohort_user.client.conversations.list_by_assistant_id(assistant.id)
+    assert_that(
+        [chat.name for chat in chats],
+        equal_to([f"Scheduler: {assistant.id}"]),
+        "The run must open one scheduler conversation of the owner.",
+    )
+    history = cohort_user.client.conversations.get_conversation(chats[0].id).history
+    assert_that(
+        [item.message for item in history],
+        has_item(contains_string(NO_COMMON_MODEL_MESSAGE)),
+        "The conversation must tell the owner why the run failed.",
+    )
+
+
+@pytest.mark.scheduler
+@pytest.mark.api
+@pytest.mark.timeout(REFUSED_RUN_TEST_TIMEOUT)
+@pytest.mark.xfail(
+    strict=True,
+    raises=wrong_text_instead_of(NO_COMMON_MODEL_MESSAGE, REFUSAL_SOURCE_ONLY),
+    reason="known bug: a scheduled workflow refused for lack of an allowed model ends with the output 'cohort' instead of the reason",
+)
+@pytest.mark.skipif(
+    EnvironmentResolver.is_sandbox(),
+    reason="Scheduler is disabled on sandbox environments",
+)
+def test_scheduled_workflow_fails_when_its_owners_cohorts_have_no_common_model(
+    cohort_user,
+    cohort_models,
+    cohort_factory,
+    member_workflows,
+    cohort_user_scheduler,
+):
+    # @case cohort-management_TC_058
+    workflow = member_workflows.create(
+        cohort_user.client, cohort_models["A"], cohort_user.email
+    )
+    scheduler = cohort_user_scheduler("workflow", workflow.id)
+    cohort_factory([cohort_user.email], models=[cohort_models["A"]])
+    cohort_factory([cohort_user.email], models=[cohort_models["B"]])
+    schedulers = SchedulerUtils(cohort_user.client)
+
+    started = schedulers.run_scheduler(scheduler.id)
+    run = schedulers.wait_for_run_to_finish(started.id, REFUSED_RUN_TIMEOUT)
+    execution = MemberWorkflows.wait_for_end(
+        cohort_user.client,
+        workflow.id,
+        run.workflow_execution_id,
+        timeout=REFUSED_RUN_TIMEOUT,
+    )
+
+    assert_that(run.status, equal_to(RUN_STATUS_FAILED))
+    assert_that(execution.status, equal_to(ExecutionStatus.FAILED))
+    assert_that(
+        MemberWorkflows.failed_output(cohort_user.client, execution),
+        contains_string(NO_COMMON_MODEL_MESSAGE),
+        "The failed state must say why the run failed.",
     )

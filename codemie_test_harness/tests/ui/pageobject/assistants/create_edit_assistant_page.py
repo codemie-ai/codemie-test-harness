@@ -1147,6 +1147,19 @@ class CreateEditAssistantPage(BasePage):
         return self
 
     @step
+    def should_offer_only_llm_models(self, labels: list[str]):
+        """Assert the open LLM model list has exactly these models; the default one is shown
+        as 'Default: <label>'."""
+        expect(self.llm_model_options).to_have_count(len(labels), timeout=10000)
+        for label in labels:
+            expect(
+                self.llm_model_options.filter(
+                    has_text=re.compile(rf"^\s*(Default: )?{re.escape(label)}\s*$")
+                )
+            ).to_have_count(1)
+        return self
+
+    @step
     def should_not_offer_llm_model(self, label: str):
         """Assert the open LLM model list has options but none for this model label."""
         expect(self.llm_model_options.first).to_be_visible(timeout=10000)
