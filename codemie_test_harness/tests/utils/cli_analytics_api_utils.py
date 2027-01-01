@@ -348,6 +348,19 @@ def assert_stored_roles(user_utils, user_id: str, **expected: bool) -> None:
     assert_that(actual, equal_to(expected), f"roles of user {user_id}")
 
 
+def stored_platform_roles(client: CodeMieClient, user_id: str) -> dict:
+    """is_admin, is_maintainer and is_auditor of the admin user detail, read raw with `client`:
+    the SDK's `get_admin_user()` drops is_auditor."""
+    response = CliAnalyticsApi(client).request("GET", f"/v1/admin/users/{user_id}")
+    assert_that(
+        response.status_code,
+        equal_to(200),
+        f"user detail: {response.status_code} {response.text[:200]}",
+    )
+    detail = response.json()
+    return {flag: detail[flag] for flag in ("is_admin", "is_maintainer", "is_auditor")}
+
+
 def parse_discard_response(
     response: requests.Response, signal: str, request_content_type: str
 ) -> Discard:

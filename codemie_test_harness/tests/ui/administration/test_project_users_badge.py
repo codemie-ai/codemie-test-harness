@@ -26,6 +26,7 @@ back through the SDK. Role accounts of the non-link case come from the module-sc
 """
 
 import pytest
+from codemie_sdk.models.project import BulkAssignmentUserItem
 from hamcrest import assert_that, greater_than
 from playwright.sync_api import expect
 
@@ -397,3 +398,44 @@ def test_member_details_single_search_result_is_not_highlighted(
     users_page.should_be_seeded_with_member(platform_user.email, platform_user.user_id)
     users_page.should_list_only_users([platform_user.email])
     users_page.should_not_highlight_any_member()
+
+
+# @case translator-of-users-projects-memberships_TC_009
+@pytest.mark.prod_regression
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_members_tab_shows_role_after_bulk_add_and_after_revoke(
+    page, project_utils, platform_user, second_platform_user, project
+):
+    """Two users added in one bulk call show 'Project Admin' and 'User' on the Members tab; the
+    first shows 'User' after its project admin role is revoked."""
+    created = project()
+    project_utils.bulk_assign_users_to_project(
+        project_name=created.name,
+        users=[
+            BulkAssignmentUserItem(
+                user_id=platform_user.user_id, is_project_admin=True
+            ),
+            BulkAssignmentUserItem(
+                user_id=second_platform_user.user_id, is_project_admin=False
+            ),
+        ],
+    )
+    details_page = ProjectDetailsPage(page).navigate_to_members(created.name)
+
+    details_page.should_show_member_role(
+        platform_user.email, platform_user.user_id, "Project Admin"
+    )
+    details_page.should_show_member_role(
+        second_platform_user.email, second_platform_user.user_id, "User"
+    )
+
+    project_utils.update_user_project_assignment(
+        created.name, platform_user.user_id, is_project_admin=False
+    )
+    details_page.reload()
+
+    details_page.should_show_member_role(
+        platform_user.email, platform_user.user_id, "User"
+    )

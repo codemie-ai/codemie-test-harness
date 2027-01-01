@@ -129,3 +129,27 @@ def test_user_management_hides_deactivate_on_own_row(page, user_utils):
     users_page.search_user(own_email)
 
     users_page.should_not_offer_row_action(own_email, "Deactivate user")
+
+
+# @case translator-of-users-projects-memberships_TC_010
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.ui
+def test_user_management_shows_changed_user_type_and_super_admin(
+    page, user_utils, platform_user, second_platform_user
+):
+    """The users list shows a user changed to external as 'External User' without Super Admin,
+    and a user made platform admin as 'Regular' with Super Admin."""
+    user_utils.update_admin_user(platform_user.user_id, user_type="external")
+    user_utils.update_admin_user(second_platform_user.user_id, is_admin=True)
+    users_page = UserManagementPage(page).navigate_to()
+
+    users_page.search_user(platform_user.email)
+
+    users_page.should_show_in_column(platform_user.email, "User Type", "External User")
+    users_page.should_show_in_column(platform_user.email, "Super Admin", "No")
+
+    users_page.search_user(second_platform_user.email)
+
+    users_page.should_show_in_column(second_platform_user.email, "User Type", "Regular")
+    users_page.should_show_in_column(second_platform_user.email, "Super Admin", "Yes")

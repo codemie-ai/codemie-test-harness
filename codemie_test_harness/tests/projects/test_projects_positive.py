@@ -15,6 +15,7 @@
 """Positive flow tests for project management API endpoints."""
 
 import logging
+import time
 
 import pytest
 from hamcrest import (
@@ -40,8 +41,12 @@ from codemie_test_harness.tests.test_data.projects_test_data import (
 )
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.client_factory import get_client
+from codemie_test_harness.tests.utils.cost_center_utils import (
+    get_random_cost_center_name,
+)
 from codemie_test_harness.tests.utils.credentials_manager import CredentialsManager
 from codemie_test_harness.tests.utils.project_utils import ProjectUtils
+from codemie_test_harness.tests.utils.user_utils import wait_until_auth_cache_expired
 
 logger = logging.getLogger(__name__)
 
@@ -900,3 +905,102 @@ def test_import_users_from_csv(project_utils, project, user_utils):
     result = response.results[0]
     assert_that(result.action, is_in(["assigned", "updated"]))
     assert_that(result.is_project_admin, equal_to(True))
+
+
+# @case translator-of-users-projects-memberships_TC_007
+@pytest.mark.project
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_update_project_links_changes_and_clears_cost_center(
+    cost_center, project, project_utils
+):
+    """An existing project gets a cost center, then another one, then none; each update answers
+    with the new link and the project detail shows it."""
+    first_name, second_name = (get_random_cost_center_name() for _ in range(2))
+    first_id, second_id = cost_center(name=first_name), cost_center(name=second_name)
+    project_name = project().name
+
+    linked = project_utils.update_project(project_name, cost_center_id=first_id)
+    linked_detail = project_utils.get_project_detail(project_name)
+    changed = project_utils.update_project(project_name, cost_center_id=second_id)
+    changed_detail = project_utils.get_project_detail(project_name)
+    cleared = project_utils.update_project(project_name, clear_cost_center=True)
+    cleared_detail = project_utils.get_project_detail(project_name)
+
+    assert_that(
+        [(p.cost_center_id, p.cost_center_name) for p in (linked, linked_detail)],
+        equal_to([(first_id, first_name)] * 2),
+        "The answer and the detail must hold the first cost center after linking it",
+    )
+    assert_that(
+        [(p.cost_center_id, p.cost_center_name) for p in (changed, changed_detail)],
+        equal_to([(second_id, second_name)] * 2),
+        "The answer and the detail must hold the second cost center after the change",
+    )
+    assert_that(
+        [(p.cost_center_id, p.cost_center_name) for p in (cleared, cleared_detail)],
+        equal_to([(None, None)] * 2),
+        "The answer and the detail must hold no cost center after clearing it",
+    )
+
+
+# @case translator-of-users-projects-memberships_TC_008
+@pytest.mark.project
+@pytest.mark.prod_regression
+@pytest.mark.oss_standalone
+@pytest.mark.api
+def test_member_edits_project_only_while_project_admin(
+    platform_user, project, project_utils
+):
+    """A member changes the project description only while it is project admin, and no longer
+    sees the project after it is removed."""
+    created, user_id = project(), platform_user.user_id
+    member_projects = ProjectUtils(platform_user.client)
+    project_utils.assign_user_to_project(created.name, user_id, is_project_admin=False)
+
+    with pytest.raises(HTTPError) as refused_as_member:
+        member_projects.update_project(created.name, description=get_random_name())
+    assert_that(
+        refused_as_member.value.response.status_code,
+        equal_to(403),
+        "A plain member must not edit the project",
+    )
+
+    project_utils.update_user_project_assignment(
+        created.name, user_id, is_project_admin=True
+    )
+    wait_until_auth_cache_expired(time.monotonic())
+    admin_description = f"Edited by the project admin {get_random_name()}"
+    member_projects.update_project(created.name, description=admin_description)
+    assert_that(
+        project_utils.get_project_detail(created.name).description,
+        equal_to(admin_description),
+        "The project admin's description must be stored",
+    )
+
+    project_utils.update_user_project_assignment(
+        created.name, user_id, is_project_admin=False
+    )
+    wait_until_auth_cache_expired(time.monotonic())
+    with pytest.raises(HTTPError) as refused_after_revoke:
+        member_projects.update_project(created.name, description=get_random_name())
+    assert_that(
+        refused_after_revoke.value.response.status_code,
+        equal_to(403),
+        "The member must not edit the project after the role was revoked",
+    )
+    assert_that(
+        project_utils.get_project_detail(created.name).description,
+        equal_to(admin_description),
+        "The refused update must leave the description unchanged",
+    )
+
+    project_utils.remove_user_from_project(created.name, user_id)
+    wait_until_auth_cache_expired(time.monotonic())
+    with pytest.raises(HTTPError) as hidden:
+        member_projects.get_project_detail(created.name)
+    assert_that(
+        hidden.value.response.status_code,
+        equal_to(404),
+        "A removed member must not see the project",
+    )

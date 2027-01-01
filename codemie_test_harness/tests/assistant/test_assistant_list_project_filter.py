@@ -12,18 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""API tests for the project filter of the assistant list (GET /v1/assistants)."""
+"""API tests for the assistants a caller gets by project: the project filter of the list
+(GET /v1/assistants) and the project limit of an external user on global assistants."""
 
 from typing import NamedTuple
 
 import pytest
 from hamcrest import assert_that, equal_to, has_item, has_items, not_
+from requests import HTTPError
 
 from codemie_test_harness.tests.test_data.assistant_project_filter_test_data import (
     MARKETPLACE_SCOPE,
 )
+from codemie_test_harness.tests.test_data.marketplace_approval_gate_test_data import (
+    publish_ready_content,
+)
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
+from codemie_test_harness.tests.utils.base_utils import assert_error_details
+from codemie_test_harness.tests.utils.client_factory import get_client
 from codemie_test_harness.tests.utils.logger_util import setup_logger
+from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    LoggedInUser,
+    delete_user_records,
+    new_user,
+    user_email,
+)
 
 logger = setup_logger(__name__)
 
@@ -125,4 +138,101 @@ def test_marketplace_list_filtered_by_several_projects_returns_each_projects_ass
         list(by_id),
         not_(has_item(member_assistants.in_personal_project)),
         "the list filtered by two projects should not hold the assistant of a third project",
+    )
+
+
+@pytest.fixture
+def external_user(keycloak_utils, user_utils):
+    """A fresh external user, signed in once; deleted after the test."""
+    email = user_email("external")
+    with new_user(keycloak_utils, email, admin=False, external=True) as password:
+        user_client = get_client(username=email, password=password)
+        user_id = user_client.users.about_me().user_id
+        try:
+            yield LoggedInUser(email, password, user_id, user_client)
+        finally:
+            delete_user_records(
+                keycloak_utils, email, user_utils, user_id, identity=False
+            )
+
+
+@pytest.fixture
+def global_assistants(
+    external_user,
+    project,
+    project_utils,
+    assistant_factory,
+    assistant_utils,
+    default_llm,
+    marketplace_core_gates,
+):
+    """Two assistants the harness admin published to the marketplace: one of a project
+    external_user is a member of, one of a project it is not. Returned in this order."""
+    own_project, other_project = project().name, project().name
+    project_utils.assign_user_to_project(
+        own_project, external_user.user_id, is_project_admin=False
+    )
+    # No pod has cached the user under the new token.
+    external_user.client.refresh_token()
+    published = []
+    for project_name in (own_project, other_project):
+        assistant = assistant_factory.create(
+            llm_model_type=default_llm.base_name,
+            project_name=project_name,
+            **publish_ready_content(marketplace_core_gates),
+        )
+        assistant_utils.publish_assistant_to_marketplace(
+            assistant.id, categories=["quality-assurance"], ignore_recommendations=True
+        )
+        published.append(assistant)
+    return published
+
+
+def _marketplace_ids(list_client, name: str) -> list[str]:
+    """Ids of the marketplace assistants the caller finds by name."""
+    listed = list_client.assistants.list(
+        scope="marketplace", filters={"search": name}, per_page=200
+    )
+    return [assistant.id for assistant in listed]
+
+
+# @case translator-of-users-projects-memberships_TC_014
+@pytest.mark.assistant
+@pytest.mark.api
+def test_external_user_gets_global_assistant_of_own_project_only(
+    external_user, platform_user, global_assistants
+):
+    """An external user opens and finds a global assistant of a project it belongs to, and
+    neither opens nor finds one of another project; an internal user opens both."""
+    own, other = global_assistants
+    external, internal = external_user.client, platform_user.client
+
+    assert_that(
+        external.assistants.get(own.id).id,
+        equal_to(own.id),
+        "The external user must open the global assistant of its project",
+    )
+    with pytest.raises(HTTPError) as refused:
+        external.assistants.get(other.id)
+    assert_error_details(
+        refused.value.response,
+        401,
+        "You do not have the necessary permissions to view this entity.",
+    )
+
+    assert_that(
+        _marketplace_ids(external, own.name),
+        has_item(own.id),
+        "The external user must find the global assistant of its project",
+    )
+    assert_that(
+        _marketplace_ids(external, other.name),
+        not_(has_item(other.id)),
+        "The external user must not find the global assistant of another project",
+    )
+
+    assert_that(
+        [internal.assistants.get(assistant.id).id for assistant in (own, other)],
+        equal_to([own.id, other.id]),
+        "An internal user must open both global assistants",
     )
