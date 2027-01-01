@@ -17,10 +17,16 @@
 Opened from the 'Change ownership' item of a project row on /settings/administration/projects.
 """
 
+import json
+import re
+
 from playwright.sync_api import Locator, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
+
+# The user search of the New owner select (the users list requested with a search term).
+_USER_SEARCH_REQUEST = re.compile(r"/v1/admin/users\?(.*&)?search=")
 
 
 class ChangeOwnershipModalPage(BasePage):
@@ -52,6 +58,16 @@ class ChangeOwnershipModalPage(BasePage):
         """A search result whose label ('<name> (<email>)') contains the given text."""
         return self.page.get_by_role("option", name=text)
 
+    @property
+    def no_users_found_message(self) -> Locator:
+        """The empty-result message of the open select panel."""
+        return self.page.get_by_text("No users found", exact=True)
+
+    @staticmethod
+    def is_user_search(request) -> bool:
+        """Whether a browser request is the user search of the New owner select."""
+        return bool(_USER_SEARCH_REQUEST.search(request.url))
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -63,6 +79,57 @@ class ChangeOwnershipModalPage(BasePage):
         expect(option).to_be_visible(timeout=15000)
         option.click()
         return self
+
+    @step
+    def type_user_search(self, text: str):
+        """Open the New owner select and type a search text, without waiting for results."""
+        self.new_owner_select.click()
+        self.user_filter_input.fill(text)
+        return self
+
+    @step
+    def hold_user_search(self):
+        """Hold the user search the browser sends, without answering it.
+
+        release_user_search() later sends it unchanged to the real backend.
+        """
+        self._held_searches = []
+        self.page.route(
+            _USER_SEARCH_REQUEST, lambda route: self._held_searches.append(route)
+        )
+        return self
+
+    @step
+    def release_user_search(self):
+        """Send every held user search to the real backend and stop holding."""
+        for held in self._held_searches:
+            held.continue_()
+        self._held_searches.clear()
+        self.page.unroute(_USER_SEARCH_REQUEST)
+        return self
+
+    @step
+    def fail_user_search(self, message: str):
+        """Answer the user search with HTTP 500 carrying `message`.
+
+        Nothing changes on the platform: only this page sees the failed request.
+        """
+        self.page.route(
+            _USER_SEARCH_REQUEST,
+            lambda route: route.fulfill(
+                status=500,
+                content_type="application/json",
+                body=json.dumps({"error": {"message": message}}),
+            ),
+        )
+        return self
+
+    @step
+    def is_no_users_found_shown(self) -> bool:
+        """Whether the open select panel shows 'No users found', read once it has settled."""
+        expect(self.user_filter_input).to_be_visible()
+        self.page.wait_for_timeout(500)
+        return self.no_users_found_message.is_visible()
 
     @step
     def confirm(self):
@@ -97,6 +164,12 @@ class ChangeOwnershipModalPage(BasePage):
         """Verify the 'New owner' select is shown."""
         expect(self.modal.get_by_text("New owner", exact=True)).to_be_visible()
         expect(self.new_owner_select).to_be_visible()
+        return self
+
+    @step
+    def should_offer_user(self, email: str):
+        """Verify the search results contain the user with this email."""
+        expect(self._user_option(email)).to_be_visible(timeout=30000)
         return self
 
     @step

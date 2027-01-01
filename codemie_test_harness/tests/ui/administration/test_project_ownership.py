@@ -18,6 +18,8 @@ Covers:
   TC-001  "Change ownership" in the row actions menu: shown to a platform admin and to a
           project admin of the project, hidden from a plain member
   TC-002  Changing the owner through the popup: toast, closed popup, new owner on the details page
+  TC-003  "No users found" is not shown while the user search is still running (known bug)
+  TC-004  "No users found" is not shown after the user search failed (known bug)
 
 Projects and users are created through the API (`ownership_project`, `platform_user`) and
 removed by their fixtures; the browser only drives the flow under test.
@@ -38,7 +40,11 @@ from codemie_test_harness.tests.ui.pageobject.administration.project_management_
 from codemie_test_harness.tests.ui.test_data.project_ownership_ui_test_data import (
     CHANGE_OWNERSHIP_VISIBILITY,
     CHANGE_OWNERSHIP_VISIBILITY_IDS,
+    NO_USERS_FOUND_AFTER_FAILURE_DEFECT,
+    NO_USERS_FOUND_WHILE_LOADING_DEFECT,
+    USER_SEARCH_FAILURE_MESSAGE,
 )
+from codemie_test_harness.tests.utils.cli_insights_utils import KnownDefectSymptom
 
 
 @pytest.mark.ui
@@ -108,3 +114,66 @@ def test_change_project_owner_through_popup(
     details_page = ProjectDetailsPage(page)
     details_page.navigate_to(ownership_project.name)
     details_page.should_show_owner(new_owner_name)
+
+
+def _open_change_ownership_popup(page, project_name: str) -> ChangeOwnershipModalPage:
+    """Open the Change Ownership popup of a project from the projects list."""
+    projects_page = ProjectManagementPage(page).navigate_to()
+    projects_page.search_for(project_name)
+    projects_page.click_change_ownership(project_name)
+    modal = ChangeOwnershipModalPage(page)
+    modal.should_be_visible()
+    return modal
+
+
+@pytest.mark.ui
+@pytest.mark.project
+@pytest.mark.xfail(
+    raises=KnownDefectSymptom, strict=True, reason=NO_USERS_FOUND_WHILE_LOADING_DEFECT
+)
+def test_new_owner_search_does_not_say_no_users_found_while_loading(
+    page, client, ownership_project
+):
+    """
+    While the user search is still running, the New owner select must not claim that no user
+    was found: the searched user exists.
+    """
+    existing_user_email = client.users.about_me().email
+    modal = _open_change_ownership_popup(page, ownership_project.name)
+    modal.hold_user_search()
+
+    with page.expect_request(modal.is_user_search):
+        modal.type_user_search(existing_user_email)
+    shown_while_loading = modal.is_no_users_found_shown()
+    modal.release_user_search()
+
+    modal.should_offer_user(existing_user_email)
+    if shown_while_loading:
+        raise KnownDefectSymptom(
+            "'No users found' is shown while the search for an existing user is running"
+        )
+
+
+@pytest.mark.ui
+@pytest.mark.project
+@pytest.mark.xfail(
+    raises=KnownDefectSymptom, strict=True, reason=NO_USERS_FOUND_AFTER_FAILURE_DEFECT
+)
+def test_new_owner_search_does_not_say_no_users_found_after_failure(
+    page, client, ownership_project
+):
+    """
+    After a failed user search the error is shown, and the New owner select must not claim that
+    no user was found.
+    """
+    existing_user_email = client.users.about_me().email
+    modal = _open_change_ownership_popup(page, ownership_project.name)
+    modal.fail_user_search(USER_SEARCH_FAILURE_MESSAGE)
+
+    modal.type_user_search(existing_user_email)
+    modal.toast.should_show_error_text(USER_SEARCH_FAILURE_MESSAGE)
+
+    if modal.is_no_users_found_shown():
+        raise KnownDefectSymptom(
+            "'No users found' is shown after the search for an existing user failed"
+        )
