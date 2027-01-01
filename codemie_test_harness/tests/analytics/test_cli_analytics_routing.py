@@ -395,6 +395,12 @@ def test_first_request_of_a_new_user_may_be_a_personal_session(
     response = send_evidence(sender_client, batch, organization=unique_organization())
 
     assert_accepted(response, "event-hooks", CT_NDJSON)
+    # Read as the admin: any request of the user itself would create a missing personal project.
+    assert_that(
+        user_utils.get_user_project_names(user_utils.find_user_id(email)),
+        has_item(email),
+        "The CLI request itself must create the personal project",
+    )
     assert_that(
         [project.name for project in sender_client.users.about_me().projects],
         has_item(email),

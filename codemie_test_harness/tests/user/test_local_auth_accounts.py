@@ -34,6 +34,9 @@ from codemie_test_harness.tests.test_data.local_account_test_data import (
     EMAIL_CHANGES,
     new_local_account,
 )
+from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
+    stored_platform_roles,
+)
 from codemie_test_harness.tests.utils.client_factory import sign_in_or_fail
 from codemie_test_harness.tests.utils.env_resolver import EnvironmentResolver
 from codemie_test_harness.tests.utils.local_user_utils import LocalUserUtils
@@ -80,10 +83,11 @@ def user_changing_email(client, platform_user):
 @pytest.mark.user
 @pytest.mark.api
 def test_sign_up_creates_account_that_logs_in_with_a_personal_project(
-    client, local_account
+    client, user_utils, local_account
 ):
-    """A sign-up without e-mail verification returns a token and the new user; the user then
-    logs in with e-mail and password and has one project named like the e-mail."""
+    """A sign-up without e-mail verification returns a token and the new user and creates the
+    personal project; the user then logs in with e-mail and password and has one project named
+    like the e-mail."""
     registration = client.users.register_local_account(
         email=local_account.email,
         username=local_account.username,
@@ -101,6 +105,12 @@ def test_sign_up_creates_account_that_logs_in_with_a_personal_project(
         registration.user.email,
         equal_to(local_account.email),
         "The sign-up must return the user with the e-mail that was sent",
+    )
+    # Read as the admin before the login: the login would create a missing personal project.
+    assert_that(
+        user_utils.get_user_project_names(registration.user.id),
+        has_item(local_account.email),
+        "The sign-up itself must create the personal project",
     )
 
     user_client = sign_in_or_fail(
@@ -186,8 +196,8 @@ def test_user_created_by_admin_has_requested_role_and_personal_project(
 
     assert_that(
         created,
-        has_properties(is_admin=is_admin, is_active=True),
-        "The create answer must hold an active user with the requested role",
+        has_properties(is_admin=is_admin, is_auditor=False, is_active=True),
+        "The create answer must hold an active user with the requested role and no auditor role",
     )
     assert_that(
         user_utils.get_admin_user(created.id),
@@ -197,7 +207,12 @@ def test_user_created_by_admin_has_requested_role_and_personal_project(
             is_maintainer=False,
             is_active=True,
         ),
-        "The stored user must be active and have the requested role only",
+        "The stored user must be active, with the requested admin flag and no maintainer role",
+    )
+    assert_that(
+        stored_platform_roles(client, created.id),
+        equal_to({"is_admin": is_admin, "is_maintainer": False, "is_auditor": False}),
+        "The stored user must have the requested role only",
     )
     user_client = sign_in_or_fail(
         local_account.email, local_account.password, "The login of the created user"

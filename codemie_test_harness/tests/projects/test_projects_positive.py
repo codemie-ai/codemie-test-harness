@@ -22,6 +22,7 @@ from hamcrest import (
     assert_that,
     equal_to,
     greater_than,
+    has_entry,
     has_length,
     instance_of,
     not_none,
@@ -993,6 +994,13 @@ def test_member_edits_project_only_while_project_admin(
         project_utils.get_project_detail(created.name).description,
         equal_to(admin_description),
         "The refused update must leave the description unchanged",
+    )
+    # The 403 alone does not show this: a user who is not a member gets it too.
+    members = project_utils.get_project_detail(created.name).members
+    assert_that(
+        {m.user_id: m.is_project_admin for m in members},
+        has_entry(user_id, False),
+        "After the revoke the user must still be a member, without the project admin role",
     )
 
     project_utils.remove_user_from_project(created.name, user_id)
