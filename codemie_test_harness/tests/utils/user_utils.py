@@ -103,6 +103,19 @@ class UserUtils(BaseUtils):
     def get_user_projects(self, user_id: str) -> List[AdminUserProject]:
         return self.client.users.get_user_projects(user_id)
 
+    def get_user_projects_status_code(self, user_id: str) -> int:
+        """Status of reading a user's memberships; only platform roles may do it."""
+        try:
+            self.get_user_projects(user_id)
+            return 200
+        except HTTPError as e:
+            return e.response.status_code
+
+    def find_user_id(self, email: str) -> Optional[str]:
+        """Id of the stored user with this e-mail, or None when the platform has none."""
+        users = self.list_admin_users(search=email).data
+        return next((user.id for user in users if user.email == email), None)
+
     def get_user_project_names(self, user_id: str) -> List[str]:
         return [p.project_name for p in self.get_user_projects(user_id)]
 

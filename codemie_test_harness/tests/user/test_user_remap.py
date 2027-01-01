@@ -21,9 +21,13 @@ from hamcrest import (
     assert_that,
     contains_string,
     equal_to,
+    has_entry,
     has_item,
+    has_items,
+    has_key,
     instance_of,
     is_not,
+    not_,
 )
 from requests import HTTPError
 
@@ -33,6 +37,7 @@ from codemie_sdk.models.workflow import WorkflowMode
 from codemie_test_harness.tests.utils.assistant_utils import AssistantUtils
 from codemie_test_harness.tests.utils.base_utils import get_random_name
 from codemie_test_harness.tests.utils.conversation_utils import ConversationUtils
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.workflow_utils import WorkflowUtils
 from codemie_test_harness.tests.utils.yaml_utils import (
     AssistantModel,
@@ -413,4 +418,61 @@ def test_remap_old_user_id_ceases_to_resolve(
         equal_to(404),
         "old_user_id should no longer resolve: its row's primary key was rewritten "
         "to new_user_id in place rather than the row being retained as a deactivated record",
+    )
+
+
+@pytest.fixture
+def project_owned_by_admin_user(admin_user, new_user_id_factory, project_utils):
+    """Name of a shared project admin_user created itself.
+
+    new_user_id_factory is requested here so that the project is deleted before the remapped
+    user, its creator by then, is deactivated.
+    """
+    name = get_random_name()
+    ProjectUtils(admin_user.client).create_project(name)
+    yield name
+    project_utils.delete_project_cascade_quietly(name)
+
+
+# @case translator-of-users-projects-memberships_TC_013
+@pytest.mark.user
+@pytest.mark.api
+def test_remap_moves_owned_project_and_personal_project_to_new_user_id(
+    user_utils,
+    project_utils,
+    admin_user,
+    new_user_id_factory,
+    project_owned_by_admin_user,
+):
+    """After a remap the project the user created belongs to the new id, which is its project
+    admin instead of the old one, and the personal project is listed for the new id."""
+    project_name, old_user_id = project_owned_by_admin_user, admin_user.user_id
+    new_user_id = new_user_id_factory()
+    before = project_utils.get_project_detail(project_name)
+    assert_that(
+        (before.created_by, {m.user_id: m.is_project_admin for m in before.members}),
+        equal_to((old_user_id, {old_user_id: True})),
+        "Precondition: the old id is the creator and the only member, as project admin",
+    )
+
+    remapped = user_utils.remap_user(old_user_id, new_user_id)
+
+    assert_that(remapped.id, equal_to(new_user_id), "The remap must return the new id")
+    after = project_utils.get_project_detail(project_name)
+    assert_that(
+        after.created_by,
+        equal_to(new_user_id),
+        "The new id must be the project creator",
+    )
+    members = {member.user_id: member.is_project_admin for member in after.members}
+    assert_that(
+        members, has_entry(new_user_id, True), "The new id must be project admin"
+    )
+    assert_that(
+        members, not_(has_key(old_user_id)), "The old id must not be a member any more"
+    )
+    assert_that(
+        user_utils.get_user_project_names(new_user_id),
+        has_items(project_name, admin_user.email),
+        "The new id must have the shared project and the personal project",
     )

@@ -12,8 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import time
+
 import pytest
 from hamcrest import assert_that, equal_to, is_not, empty
+
+from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
+    stored_platform_roles,
+)
+from codemie_test_harness.tests.utils.user_utils import (
+    UserUtils,
+    wait_until_auth_cache_expired,
+)
 
 
 @pytest.mark.user
@@ -163,4 +173,44 @@ def test_maintainer_can_set_maintainer_flag(user_utils, platform_user):
         detail.is_maintainer,
         equal_to(True),
         "Maintainer should be able to set is_maintainer flag on another user",
+    )
+
+
+# @case translator-of-users-projects-memberships_TC_011
+@pytest.mark.user
+@pytest.mark.oss_standalone
+@pytest.mark.parametrize("role", ["is_admin", "is_auditor"])
+@pytest.mark.api
+def test_platform_role_is_effective_only_between_grant_and_revoke(
+    client, user_utils, platform_user, second_platform_user, role
+):
+    """Reading another user's memberships needs a platform role: the user is refused before the
+    grant, allowed after it and refused again after the revoke."""
+    acting_utils = UserUtils(platform_user.client)
+    other_user_id = second_platform_user.user_id
+    assert_that(
+        acting_utils.get_user_projects_status_code(other_user_id),
+        equal_to(403),
+        "A user without a platform role must be refused",
+    )
+
+    user_utils.update_admin_user(platform_user.user_id, **{role: True})
+    wait_until_auth_cache_expired(time.monotonic())
+    assert_that(
+        acting_utils.get_user_projects_status_code(other_user_id),
+        equal_to(200),
+        f"The user must be allowed after {role} is granted",
+    )
+
+    user_utils.update_admin_user(platform_user.user_id, **{role: False})
+    wait_until_auth_cache_expired(time.monotonic())
+    assert_that(
+        acting_utils.get_user_projects_status_code(other_user_id),
+        equal_to(403),
+        f"The user must be refused after {role} is revoked",
+    )
+    assert_that(
+        stored_platform_roles(client, platform_user.user_id)[role],
+        equal_to(False),
+        f"The user detail must show {role} as false after the revoke",
     )

@@ -107,6 +107,25 @@ class KeycloakUtils:
             extra_attributes={"applications": [personal_project_name or email]},
         )
 
+    def create_user_with_project_claims(
+        self, email: str, projects: list[str], admin_projects: list[str]
+    ) -> str:
+        """Create a developer-role user whose token names these projects on its first sign-in.
+
+        ``applications`` holds every project of the user, ``applications_admin`` those it
+        administers. Each is one comma-joined value, which the platform splits, so the claim is
+        complete whether or not the realm's mapper is multivalued.
+        """
+        return self._create_user(
+            email,
+            None,
+            role_names=("developer",),
+            extra_attributes={
+                "applications": [",".join(projects)],
+                "applications_admin": [",".join(admin_projects)],
+            },
+        )
+
     def _create_user(
         self,
         email: str,
@@ -245,6 +264,30 @@ class KeycloakUtils:
         user_data["lastName"] = last_name
 
         put_response = self._session.put(get_user_url, json=user_data, headers=headers)
+        put_response.raise_for_status()
+
+    def set_email(self, email: str, new_email: str) -> None:
+        """Change a user's e-mail in the auth server; the login name stays as it was.
+
+        The platform takes the new e-mail over on the user's next sign-in. Delete the user by
+        the new e-mail afterwards: `delete_user` finds it by its current one.
+        """
+        headers = self._get_headers()
+        users_url = f"{self._server_url}admin/realms/{self._realm}/users"
+        search_response = self._session.get(
+            users_url, params={"email": email, "exact": "true"}, headers=headers
+        )
+        search_response.raise_for_status()
+        users = search_response.json()
+        if not users:
+            raise RuntimeError(f"Keycloak user with email {email!r} not found")
+        user_url = f"{users_url}/{users[0]['id']}"
+
+        get_response = self._session.get(user_url, headers=headers)
+        get_response.raise_for_status()
+        put_response = self._session.put(
+            user_url, json={**get_response.json(), "email": new_email}, headers=headers
+        )
         put_response.raise_for_status()
 
     def ensure_seed(self) -> SeedUser:

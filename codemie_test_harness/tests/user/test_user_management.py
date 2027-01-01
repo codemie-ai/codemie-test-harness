@@ -48,6 +48,8 @@ from codemie_test_harness.tests.test_data.user_list_visibility_test_data import 
     SERVICE_ACCOUNT_USER_TYPE,
     UserListScope,
 )
+from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
 from codemie_test_harness.tests.utils.user_utils import UserUtils
 
 
@@ -545,3 +547,50 @@ def test_plain_member_user_listing_excludes_service_accounts(
         equal_to(0),
         "A plain member's total must not count the service account",
     )
+
+
+@pytest.fixture
+def names_of_user_projects(platform_user, project_utils):
+    """Names of two projects platform_user creates in the test; they are deleted before the user."""
+    names = [get_random_name() for _ in range(2)]
+    yield names
+    for name in names:
+        project_utils.delete_project_cascade_quietly(name)
+
+
+# @case translator-of-users-projects-memberships_TC_012
+@pytest.mark.user
+@pytest.mark.api
+def test_changed_project_limit_is_enforced_on_project_creation(
+    user_utils, platform_user, names_of_user_projects
+):
+    """With a limit of 1 the user creates one shared project and is refused the second; after
+    the limit is raised to 2 the same project is created."""
+    first_name, second_name = names_of_user_projects
+    user_projects = ProjectUtils(platform_user.client)
+
+    limited = user_utils.update_admin_user(platform_user.user_id, project_limit=1)
+    assert_that(limited.project_limit, equal_to(1), "The update must return the limit")
+
+    first = user_projects.create_project(first_name)
+    assert_that(first.name, equal_to(first_name), "A project below the limit")
+    with pytest.raises(HTTPError) as refused:
+        user_projects.create_project(second_name)
+    assert_that(
+        refused.value.response.status_code,
+        equal_to(403),
+        "A project above the limit must be refused",
+    )
+    assert_that(
+        UserUtils.error_text(refused.value),
+        contains_string(
+            "Project creation limit reached (1/1). "
+            "Contact administrator to increase your limit."
+        ),
+        "The refusal must name the reached limit",
+    )
+
+    raised = user_utils.update_admin_user(platform_user.user_id, project_limit=2)
+    assert_that(raised.project_limit, equal_to(2), "The update must return the limit")
+    second = user_projects.create_project(second_name)
+    assert_that(second.name, equal_to(second_name), "A project within the raised limit")

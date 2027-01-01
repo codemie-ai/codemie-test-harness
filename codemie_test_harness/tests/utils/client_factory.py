@@ -38,6 +38,43 @@ class _LocalAuthClient(CodeMieClient):
         return True
 
 
+def sign_in(username: str, password: str) -> CodeMieClient:
+    """Sign in and return the client; a refused sign-in raises ``requests.HTTPError``.
+
+    The login is chosen by domain: local-auth via `_LocalAuthClient` on localhost and OSS
+    standalone (local IdP), Keycloak on every other stand.
+    """
+    client_cls = (
+        _LocalAuthClient if EnvironmentResolver.uses_local_auth() else CodeMieClient
+    )
+    return client_cls(
+        auth_server_url=CredentialsManager.get_parameter("AUTH_SERVER_URL", ""),
+        auth_client_id=CredentialsManager.get_parameter("AUTH_CLIENT_ID", ""),
+        auth_client_secret=CredentialsManager.get_parameter("AUTH_CLIENT_SECRET", ""),
+        auth_realm_name=CredentialsManager.get_parameter("AUTH_REALM_NAME", ""),
+        codemie_api_domain=CredentialsManager.get_parameter("CODEMIE_API_DOMAIN"),
+        verify_ssl=CredentialsManager.get_parameter("VERIFY_SSL", "false").lower()
+        == "true",
+        username=username,
+        password=password,
+    )
+
+
+def sign_in_or_fail(username: str, password: str, what: str) -> CodeMieClient:
+    """`sign_in` for a test whose subject is the sign-in itself.
+
+    A refusal fails that one test with `what`, the status and the server's answer, while
+    `get_client` stops the whole session on it, as it means wrong settings there.
+    """
+    try:
+        return sign_in(username, password)
+    except requests.HTTPError as error:
+        raise AssertionError(
+            f"{what} was refused: HTTP {error.response.status_code} "
+            f"{error.response.text[:300]}"
+        ) from error
+
+
 def get_client(
     username: Optional[str] = None,
     password: Optional[str] = None,
@@ -45,27 +82,12 @@ def get_client(
     """Create a test client instance.
 
     The login is chosen by domain, like the user-lifecycle helper
-    (`get_user_lifecycle_utils`): local-auth via `_LocalAuthClient` on localhost and
-    OSS standalone (local IdP), Keycloak on every other stand.
+    (`get_user_lifecycle_utils`); see `sign_in`.
     """
-    auth_server_url = CredentialsManager.get_parameter("AUTH_SERVER_URL", "")
-    auth_realm_name = CredentialsManager.get_parameter("AUTH_REALM_NAME", "")
-    client_cls = (
-        _LocalAuthClient if EnvironmentResolver.uses_local_auth() else CodeMieClient
-    )
     try:
-        return client_cls(
-            auth_server_url=auth_server_url,
-            auth_client_id=CredentialsManager.get_parameter("AUTH_CLIENT_ID", ""),
-            auth_client_secret=CredentialsManager.get_parameter(
-                "AUTH_CLIENT_SECRET", ""
-            ),
-            auth_realm_name=auth_realm_name,
-            codemie_api_domain=CredentialsManager.get_parameter("CODEMIE_API_DOMAIN"),
-            verify_ssl=CredentialsManager.get_parameter("VERIFY_SSL", "false").lower()
-            == "true",
-            username=username or CredentialsManager.get_parameter("AUTH_USERNAME"),
-            password=password or CredentialsManager.get_parameter("AUTH_PASSWORD"),
+        return sign_in(
+            username or CredentialsManager.get_parameter("AUTH_USERNAME"),
+            password or CredentialsManager.get_parameter("AUTH_PASSWORD"),
         )
     except requests.HTTPError as e:
         status = e.response.status_code if e.response is not None else None

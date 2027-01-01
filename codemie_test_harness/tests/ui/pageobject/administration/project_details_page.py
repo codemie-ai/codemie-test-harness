@@ -124,6 +124,10 @@ class ProjectDetailsPage(BasePage):
         """Row of the Members tab table whose text holds the member's e-mail."""
         return self.page.get_by_role("row").filter(has_text=email)
 
+    def member_role_control(self, email: str, user_id: str):
+        """Role select in the member's row; its text is the role shown to the user."""
+        return self.member_row(email).locator(f'[id="role-{user_id}"]')
+
     @property
     def users_value(self):
         """Users count rendered in the Project information card."""
@@ -662,6 +666,17 @@ class ProjectDetailsPage(BasePage):
     def should_list_member(self, email: str):
         """Verify the Members tab table lists a member with this e-mail."""
         expect(self.member_row(email)).to_be_visible(timeout=15000)
+        return self
+
+    @step
+    def should_show_member_role(self, email: str, user_id: str, role: str):
+        """Verify the member's role control shows exactly this role ('Project Admin' or 'User')."""
+        control = self.member_role_control(email, user_id)
+        expect(control).to_be_visible(timeout=15000)
+        expect(control).to_contain_text(role, timeout=15000)
+        expect(
+            self.member_row(email).locator(f'[id="role-{user_id}-input"]')
+        ).to_have_value(role, timeout=15000)
         return self
 
     @step

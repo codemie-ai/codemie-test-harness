@@ -24,7 +24,14 @@ test_cli_analytics_unlisted_sessions.py.
 """
 
 import pytest
-from hamcrest import assert_that, empty, equal_to, equal_to_ignoring_case
+from hamcrest import (
+    assert_that,
+    empty,
+    equal_to,
+    equal_to_ignoring_case,
+    has_item,
+    none,
+)
 
 from codemie_test_harness.tests.test_data.cli_classification_test_data import (
     CORPORATE,
@@ -42,6 +49,7 @@ from codemie_test_harness.tests.test_data.cli_classification_test_data import (
 )
 from codemie_test_harness.tests.utils.cli_analytics_api_utils import (
     CT_NDJSON,
+    CliAnalyticsApi,
     assert_accepted,
 )
 from codemie_test_harness.tests.utils.cli_classification_utils import (
@@ -61,7 +69,13 @@ from codemie_test_harness.tests.utils.cli_classification_utils import (
     send_with_headers,
     session_rows,
     stable_projection,
+    unique_organization,
     wait_for_session_row,
+)
+from codemie_test_harness.tests.utils.client_factory import get_client
+from codemie_test_harness.tests.utils.user_lifecycle_utils import (
+    delete_user_records,
+    user_email,
 )
 
 # ── TC-005: destination order and accessibility ─────────────────────────────────
@@ -337,4 +351,69 @@ def test_batch_mixing_two_sessions_is_discarded_with_evidence_session_conflict(
 
     assert_session_discarded(
         response, mixed.wire_count, EVIDENCE_SESSION_CONFLICT, other_sessions=1
+    )
+
+
+# ── A user the platform does not know yet ───────────────────────────────────────
+
+
+@pytest.fixture
+def unknown_sender(cli_analytics_enabled, keycloak_utils, user_utils):
+    """(e-mail, client) of an ordinary account without a project claim that has sent no request
+    to the platform yet. The account and its user are deleted after the test."""
+    email = user_email("clifirst")
+    try:
+        password = keycloak_utils.create_platform_user_of_type(
+            email, "regular", personal_project=False
+        )
+        yield email, get_client(username=email, password=password)
+    finally:
+        delete_user_records(
+            keycloak_utils, email, user_utils, user_utils.find_user_id(email)
+        )
+
+
+# @case translator-of-users-projects-memberships_TC_006
+@pytest.mark.cli_analytics
+@pytest.mark.xdist_group(name="cli_corporate_list")
+@pytest.mark.api
+def test_first_request_of_a_new_user_may_be_a_personal_session(
+    unknown_sender, corporate_list, user_utils
+):
+    """A Personal session sent as the very first request of a user is accepted; the user then has
+    the personal project named like the e-mail, and the session is stored in it."""
+    email, sender_client = unknown_sender
+    # Personal needs a non-empty corporate list that does not name the sender's organization.
+    corporate_list([unique_organization()])
+    batch = new_session()
+    assert_that(
+        user_utils.find_user_id(email),
+        none(),
+        "Precondition: the platform must not know the user before the session is sent",
+    )
+
+    response = send_evidence(sender_client, batch, organization=unique_organization())
+
+    assert_accepted(response, "event-hooks", CT_NDJSON)
+    # Read as the admin: any request of the user itself would create a missing personal project.
+    assert_that(
+        user_utils.get_user_project_names(user_utils.find_user_id(email)),
+        has_item(email),
+        "The CLI request itself must create the personal project",
+    )
+    assert_that(
+        [project.name for project in sender_client.users.about_me().projects],
+        has_item(email),
+        "The user must have the personal project named like the e-mail",
+    )
+    stored = wait_for_session_row(
+        CliAnalyticsApi(sender_client),
+        batch.session_id,
+        batch.repo,
+        personal_only="true",
+    )
+    assert_that(
+        routing_of(stored),
+        equal_to(expected_routing(PERSONAL, PERSONAL)),
+        "the session must be stored in the sender's personal project",
     )

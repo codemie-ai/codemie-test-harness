@@ -1072,6 +1072,25 @@ class UserManagementPage(BasePage):
         return self
 
     @step
+    def should_show_in_column(self, email: str, column: str, value: str):
+        """Verify the user's row shows exactly this value in the column with this header.
+
+        The cell is found by the header's position: 'Project Admin' and 'Super Admin' are
+        neighbours and both show Yes or No.
+        """
+        expect(
+            self.user_table.locator("thead th").filter(has_text=column)
+        ).to_be_visible(timeout=15000)
+        headers = [
+            text.strip()
+            for text in self.user_table.locator("thead th").all_inner_texts()
+        ]
+        assert_that(headers, has_item(column), "The users table must have the column")
+        cell = self._user_row(email).locator("td").nth(headers.index(column))
+        expect(cell).to_have_text(value, timeout=15000)
+        return self
+
+    @step
     def should_show_empty_list_without_error(self):
         """Assert the users table shows its empty state ('No data available') and that no
         error toast or 'Not found' page is shown instead.
