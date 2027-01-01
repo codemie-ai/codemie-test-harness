@@ -17,6 +17,7 @@
 Covers:
     TC-001  user.created event stored when user is added
     TC-002  user.updated event stored when user profile is changed
+    user.updated event names the acting account when a role flag or the project limit changes
     TC-003  user.deactivated event stored when user is deactivated
     TC-003b user.reactivated event stored when user is reactivated
     TC-005  user.project.assigned and user.project.removed events stored in sequence
@@ -34,6 +35,7 @@ from hamcrest import (
     assert_that,
     equal_to,
     greater_than_or_equal_to,
+    has_entry,
     has_key,
     is_not,
     none,
@@ -132,6 +134,56 @@ def test_user_updated_audit_record_stored(activity_utils, user_utils, admin_user
         record.domain,
         equal_to("user_management"),
         "domain should be user_management",
+    )
+
+
+# @case role-administration-guards-overrides-defaults_TC_006
+@pytest.mark.activity
+@pytest.mark.parametrize(
+    "field, value",
+    [("is_admin", True), ("project_limit", 7)],
+    ids=["admin-flag", "project-limit"],
+)
+@pytest.mark.api
+def test_user_updated_audit_record_names_actor_and_changed_field(
+    activity_utils, user_utils, platform_user, field, value
+):
+    """The user.updated event of a role or limit edit holds the acting account and the edit."""
+    user_id = platform_user.user_id
+    actor = user_utils.get_about_me()
+
+    user_utils.update_admin_user(user_id, **{field: value})
+
+    response = activity_utils.list_activity_events(
+        entity_id=user_id,
+        event_type=["user.updated"],
+        sort_dir="desc",
+    )
+    assert_that(
+        len(response.data),
+        greater_than_or_equal_to(1),
+        "At least one user.updated event should exist for the user",
+    )
+    newest = response.data[0]
+    assert_that(
+        newest.attributes,
+        has_entry(field, value),
+        "attributes of the newest event should hold the changed field",
+    )
+    assert_that(
+        newest.actor_id,
+        equal_to(actor.user_id),
+        "actor_id should be the account that made the edit",
+    )
+    assert_that(
+        newest.actor_email,
+        equal_to(actor.email),
+        "actor_email should be the e-mail of the account that made the edit",
+    )
+    assert_that(
+        newest.actor_name,
+        equal_to(actor.name),
+        "actor_name should be the name of the account that made the edit",
     )
 
 

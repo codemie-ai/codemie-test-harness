@@ -22,6 +22,9 @@ from pydantic import ValidationError
 from requests import HTTPError
 
 from codemie_test_harness.tests.utils.base_utils import get_random_name
+from codemie_test_harness.tests.utils.project_utils import ProjectUtils
+
+PERSONAL_PROJECT_MEMBERSHIP_MESSAGE = "Cannot modify membership of a personal project"
 
 
 # CRUD Operations - Negative Flows
@@ -226,6 +229,139 @@ def test_assign_nonexistent_user_to_project(project_utils, project):
         exc_info.value.response.status_code,
         equal_to(404),
         "Expected 404 Not Found for non-existent user",
+    )
+
+
+# @case role-administration-guards-overrides-defaults_TC_001
+@pytest.mark.project
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.oss_standalone
+def test_assign_existing_member_to_project_again_returns_409(
+    second_platform_user, default_project_member, fresh_project_admin_client
+):
+    """A project admin adds a user to the project once; adding the same user again is refused."""
+    # second_platform_user goes first in the signature, so the project is deleted before the user.
+    project_name = default_project_member.project_a
+    user_id = second_platform_user.user_id
+    project_admin_utils = ProjectUtils(fresh_project_admin_client)
+
+    first = project_admin_utils.assign_user_to_project(
+        project_name=project_name, user_id=user_id, is_project_admin=False
+    )
+    assert_that(
+        (first.project_name, first.user_id),
+        equal_to((project_name, user_id)),
+        "The first add by the project admin must succeed",
+    )
+
+    with pytest.raises(HTTPError) as exc_info:
+        project_admin_utils.assign_user_to_project(
+            project_name=project_name, user_id=user_id, is_project_admin=False
+        )
+
+    assert_that(
+        exc_info.value.response.status_code,
+        equal_to(409),
+        "Expected 409 Conflict when adding an existing member again",
+    )
+    error = exc_info.value.response.json()["error"]
+    assert_that(
+        error["message"],
+        equal_to("User already assigned to project"),
+        "Message of the refused second add",
+    )
+    assert_that(
+        error["help"],
+        equal_to("Use PUT endpoint to update user's role instead"),
+        "Help of the refused second add",
+    )
+
+
+# @case role-administration-guards-overrides-defaults_TC_002
+@pytest.mark.project
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.oss_standalone
+def test_assign_user_to_personal_project_returns_403_for_owner_and_platform_admin(
+    client, project_utils, platform_user, second_platform_user
+):
+    """Nobody can be added to a personal project, neither by its owner nor by a platform admin."""
+    # The harness account is the platform admin, so the test grants no platform role.
+    assert_that(
+        client.users.about_me().is_admin,
+        equal_to(True),
+        "Precondition: the harness account is a platform admin",
+    )
+    personal_project = platform_user.email
+    user_id = second_platform_user.user_id
+
+    with pytest.raises(HTTPError) as owner_refusal:
+        ProjectUtils(platform_user.client).assign_user_to_project(
+            project_name=personal_project, user_id=user_id, is_project_admin=False
+        )
+
+    assert_that(
+        owner_refusal.value.response.status_code,
+        equal_to(403),
+        "Expected 403 Forbidden for the owner of the personal project",
+    )
+    assert_that(
+        owner_refusal.value.response.json()["error"]["message"],
+        equal_to(PERSONAL_PROJECT_MEMBERSHIP_MESSAGE),
+        "Message of the refusal for the owner",
+    )
+
+    with pytest.raises(HTTPError) as admin_refusal:
+        project_utils.assign_user_to_project(
+            project_name=personal_project, user_id=user_id, is_project_admin=False
+        )
+
+    assert_that(
+        admin_refusal.value.response.status_code,
+        equal_to(403),
+        "Expected 403 Forbidden for a platform admin",
+    )
+    assert_that(
+        admin_refusal.value.response.json()["error"]["message"],
+        equal_to(PERSONAL_PROJECT_MEMBERSHIP_MESSAGE),
+        "Message of the refusal for the platform admin",
+    )
+
+
+# @case role-administration-guards-overrides-defaults_TC_003
+@pytest.mark.project
+@pytest.mark.prod_regression
+@pytest.mark.api
+@pytest.mark.oss_standalone
+def test_assign_user_to_personal_project_of_another_user_returns_404(
+    project_utils, platform_user, second_platform_user
+):
+    """An unrelated user who tries to join a personal project is not told that it exists."""
+    personal_project = platform_user.email
+    # Without this check a 404 could also mean that there is no such project.
+    assert_that(
+        project_utils.get_project_detail(personal_project).project_type,
+        equal_to("personal"),
+        "Precondition: the personal project exists",
+    )
+
+    with pytest.raises(HTTPError) as exc_info:
+        ProjectUtils(second_platform_user.client).assign_user_to_project(
+            project_name=personal_project,
+            user_id=second_platform_user.user_id,
+            is_project_admin=False,
+        )
+
+    assert_that(
+        exc_info.value.response.status_code,
+        equal_to(404),
+        "Expected 404 Not Found, not 403, for an unrelated user",
+    )
+    assert_that(
+        exc_info.value.response.json()["error"]["message"],
+        equal_to("Project not found"),
+        "Message of the refusal for an unrelated user",
     )
 
 

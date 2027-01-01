@@ -205,6 +205,24 @@ def _ids_under_project_filter(list_client, scope, project, search):
     ]
 
 
+def _assert_listed_and_opens(reader_client, assistant, reader):
+    """`reader_client` finds the assistant in a search by its name and opens it by id."""
+    listed = reader_client.assistants.list(
+        filters={"search": assistant.name}, per_page=200
+    )
+    assert_that(
+        [a.id for a in listed],
+        has_item(assistant.id),
+        f"the assistant should be listed for the {reader}",
+    )
+    opened = reader_client.assistants.get(assistant.id)
+    assert_that(
+        (opened.id, opened.name),
+        equal_to((assistant.id, assistant.name)),
+        f"the assistant should open for the {reader}",
+    )
+
+
 def _find_active_external_user(user_utils):
     """An existing active user whose user_type is not internal, if any exists.
 
@@ -285,6 +303,65 @@ def test_shared_assistant_visible_only_to_granted_user(
         is_not(has_item(assistant.id)),
         "an unrelated user must not see the assistant",
     )
+
+
+# ---------------------------------------------------------------------------
+# Access by role: project member, project admin, platform admin
+# ---------------------------------------------------------------------------
+
+
+# @case role-administration-guards-overrides-defaults_TC_008
+@pytest.mark.assistant
+@pytest.mark.api
+def test_assistants_are_listed_and_open_by_project_and_platform_role(
+    client,
+    user_utils,
+    platform_user,
+    second_platform_user,
+    admin_user,
+    admin_client,
+    project,
+    assistant_factory,
+):
+    """A member reaches a shared assistant; a project admin and a platform admin reach one that
+    is not shared, by their role alone.
+
+    `client` creates both assistants and is none of the three readers. The users come before
+    `project` in the signature, so the project is deleted before they are.
+    """
+    project_name = project().name
+    user_utils.assign_user_to_project(platform_user.user_id, project_name)
+    user_utils.assign_user_to_project(
+        second_platform_user.user_id, project_name, is_project_admin=True
+    )
+    # Logged in after the assignment: the backend caches the memberships per token.
+    member_client, project_admin_client = (
+        get_client(username=user.email, password=user.password)
+        for user in (platform_user, second_platform_user)
+    )
+    shared = assistant_factory.create(project_name=project_name, shared=True)
+    not_shared = assistant_factory.create(project_name=project_name, shared=False)
+
+    stored = client.assistants.get(not_shared.id)
+    assert_that(
+        (stored.project, stored.shared),
+        equal_to((project_name, False)),
+        "precondition: the second assistant is in the project and not shared with it",
+    )
+    assert_that(
+        user_utils.get_user_project_names(admin_user.user_id),
+        is_not(has_item(project_name)),
+        "precondition: the platform admin is not a member of the project",
+    )
+    assert_that(
+        stored.created_by.user_id,
+        equal_to(client.users.about_me().user_id),
+        "precondition: the creator is the harness account, not one of the readers",
+    )
+
+    _assert_listed_and_opens(member_client, shared, "project member")
+    _assert_listed_and_opens(project_admin_client, not_shared, "project admin")
+    _assert_listed_and_opens(admin_client, not_shared, "platform admin")
 
 
 # ---------------------------------------------------------------------------
