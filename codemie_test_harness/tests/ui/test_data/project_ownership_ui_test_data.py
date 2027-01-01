@@ -23,3 +23,12 @@ CHANGE_OWNERSHIP_VISIBILITY = [
 ]
 
 CHANGE_OWNERSHIP_VISIBILITY_IDS = ["admin", "project_admin", "plain_member"]
+
+NO_USERS_FOUND_WHILE_LOADING_DEFECT = (
+    "known bug: change-ownership-shows-no-users-found-while-the-search-is-loading"
+)
+NO_USERS_FOUND_AFTER_FAILURE_DEFECT = (
+    "known bug: change-ownership-shows-no-users-found-after-a-failed-search"
+)
+
+USER_SEARCH_FAILURE_MESSAGE = "Simulated user search failure"
