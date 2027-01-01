@@ -24,8 +24,10 @@ The sidebar renders as a complementary landmark with nested navigation lists.
 """
 
 import re
+from urllib.parse import urlparse
 
-from playwright.sync_api import expect
+from hamcrest import assert_that, is_
+from playwright.sync_api import Response, expect
 from reportportal_client import step
 
 from codemie_test_harness.tests.ui.pageobject.base_page import BasePage
@@ -42,6 +44,11 @@ class SettingsSidebarPage(BasePage):
     # The Settings page itself: '/settings/administration' alone is not a page, the
     # sidebar with the Administration items is rendered on the profile tab.
     PATH = "/settings/profile"
+
+    # Responses the feature-flagged and permission-based items are built from.
+    CONFIG_API_PATH = "/v1/config"
+    CAPABILITIES_API_PATH = "/v1/acs/capabilities"
+    RESPONSE_TIMEOUT_MS = 30000
 
     # ── Locators ──────────────────────────────────────────────────────────────
 
@@ -111,6 +118,15 @@ class SettingsSidebarPage(BasePage):
         """Locate a sidebar navigation button by its exact label."""
         return self.page.get_by_role("button", name=item_name)
 
+    def _is_settings_page_response(self, response: Response, api_path: str) -> bool:
+        """True for the answer to GET ``api_path`` requested by the Settings page itself, not
+        by the page that was open before it."""
+        return (
+            response.request.method == "GET"
+            and urlparse(response.url).path.endswith(api_path)
+            and urlparse(self.page.url).path == self.PATH
+        )
+
     # ── Actions ───────────────────────────────────────────────────────────────
 
     @step
@@ -154,6 +170,35 @@ class SettingsSidebarPage(BasePage):
         expect(btn).to_have_attribute("aria-expanded", "true")
         return self
 
+    @step
+    def open_with_config_and_permissions_loaded(self):
+        """Open the Settings page with Administration expanded and wait for the deployment
+        config (feature flags) and the user's permissions it requests.
+
+        An item that depends on a flag or a permission stays hidden until both have arrived,
+        and also when either request fails, so both must succeed before an absence check."""
+        with (
+            self.page.expect_response(
+                lambda r: self._is_settings_page_response(r, self.CONFIG_API_PATH),
+                timeout=self.RESPONSE_TIMEOUT_MS,
+            ) as config,
+            self.page.expect_response(
+                lambda r: self._is_settings_page_response(
+                    r, self.CAPABILITIES_API_PATH
+                ),
+                timeout=self.RESPONSE_TIMEOUT_MS,
+            ) as capabilities,
+        ):
+            self.open_with_administration_expanded()
+        for response in (config.value, capabilities.value):
+            assert_that(
+                response.ok,
+                is_(True),
+                f"GET {urlparse(response.url).path} failed with HTTP {response.status}",
+            )
+            response.finished()
+        return self
+
     # ── Assertions ────────────────────────────────────────────────────────────
 
     @step
@@ -189,6 +234,13 @@ class SettingsSidebarPage(BasePage):
         return self
 
     @step
+    def should_not_have_sidebar_items(self, items: list[str]):
+        """None of ``items`` is in the sidebar. Matched like should_have_sidebar_items: inside
+        the sidebar sections, by exact label. Run after the sidebar data is loaded."""
+        expect(self.sidebar_items.filter(has_text=_exact(items))).to_have_count(0)
+        return self
+
+    @step
     def should_have_no_item_outside(
         self, known_items: list[str], known_groups: list[str]
     ):
@@ -198,9 +250,9 @@ class SettingsSidebarPage(BasePage):
         A new group is rejected by its header, because its pages are not in the DOM while
         it is collapsed. Run after open_with_administration_expanded."""
         expect(self.sidebar_items.first).to_be_visible(timeout=10000)
-        expect(self.sidebar_items.filter(has_not_text=_exact(known_items))).to_have_count(
-            0
-        )
+        expect(
+            self.sidebar_items.filter(has_not_text=_exact(known_items))
+        ).to_have_count(0)
         expect(self.sidebar_groups.first).to_be_visible(timeout=10000)
         expect(
             self.sidebar_groups.filter(has_not_text=_exact(known_groups))
